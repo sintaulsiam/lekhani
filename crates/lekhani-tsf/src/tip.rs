@@ -15,7 +15,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 
 use crate::com::*;
 use crate::guid::guid_eq;
-use lekhani_core::{ActiveLayoutType, InputSession, KeycodeMapper};
+use lekhani_core::{InputSession, KeycodeMapper};
 use lekhani_settings::{ConfigManager, LayoutManager};
 
 #[repr(C)]
@@ -34,6 +34,24 @@ pub struct TipInner {
     pub mapper: KeycodeMapper,
     pub bengali_active: bool,
     pub active_composition: *mut c_void,
+    pub config_mgr: ConfigManager,
+    pub commit_counter: usize,
+}
+
+impl TipInner {
+    fn flush_learned(&self) {
+        let learned_path = self.config_mgr.get_user_learned_path();
+        let _ = self.session.save_user_learned(&learned_path);
+        let stats_path = self.config_mgr.get_user_stats_path();
+        let _ = self.session.save_stats(&stats_path);
+    }
+
+    fn on_commit(&mut self) {
+        self.commit_counter += 1;
+        if self.commit_counter.is_multiple_of(60) {
+            self.flush_learned();
+        }
+    }
 }
 
 impl LekhaniTextInputProcessor {
@@ -44,25 +62,9 @@ impl LekhaniTextInputProcessor {
             ConfigManager::get_system_layout_dir(),
             config_mgr.get_user_layout_dir(),
         );
-        let mut session = InputSession::new();
-        let system_data = ConfigManager::get_system_data_dir();
-        session.load_database(&system_data);
-        session.load_user_autocorrect(config_mgr.get_user_autocorrect_path());
-        session.load_user_learned(config_mgr.get_user_learned_path());
-        config_mgr.config.apply_to_session(&mut session);
         let active_name = &config_mgr.config.general.active_layout;
-        if let Some(json) = layout_mgr.load_layout_json(active_name) {
-            let layout_type = if layout_mgr
-                .get_layout(active_name)
-                .map(|i| i.layout_type.as_str())
-                == Some("fixed")
-            {
-                ActiveLayoutType::Fixed
-            } else {
-                ActiveLayoutType::Phonetic
-            };
-            session.set_layout(layout_type, &json);
-        }
+        let session =
+            lekhani_settings::init_session_from_config(&config_mgr, &layout_mgr, active_name);
 
         let inner = TipInner {
             thread_mgr: std::ptr::null_mut(),
@@ -71,6 +73,8 @@ impl LekhaniTextInputProcessor {
             mapper: KeycodeMapper::new(),
             bengali_active: true,
             active_composition: std::ptr::null_mut(),
+            config_mgr,
+            commit_counter: 0,
         };
 
         let obj = Box::new(Self {
@@ -242,6 +246,7 @@ unsafe extern "system" fn tip_activate_ex(
 unsafe extern "system" fn tip_deactivate(this: *mut c_void) -> HRESULT {
     let p_this = this as *mut LekhaniTextInputProcessor;
     if let Ok(mut inner) = (*p_this).inner.lock() {
+        inner.flush_learned();
         inner.thread_mgr = std::ptr::null_mut();
         inner.client_id = 0;
         inner.session.clear_context();
@@ -663,6 +668,7 @@ unsafe extern "system" fn key_sink_on_key_down(
                 if !shift_down && (0x31..=0x35).contains(&vk) {
                     let idx = (vk - 0x31) as usize;
                     if let Some(committed) = inner.session.commit(idx) {
+                        inner.on_commit();
                         let client_id = inner.client_id;
                         let comp_ptr = &mut inner.active_composition as *mut *mut c_void;
                         tsf_commit_text(pic, client_id, comp_ptr, &committed);
@@ -695,6 +701,7 @@ unsafe extern "system" fn key_sink_on_key_down(
                     VK_RETURN => {
                         let sel = inner.session.get_selected_index();
                         if let Some(committed) = inner.session.commit(sel) {
+                            inner.on_commit();
                             let client_id = inner.client_id;
                             let comp_ptr = &mut inner.active_composition as *mut *mut c_void;
                             tsf_commit_text(pic, client_id, comp_ptr, &committed);
@@ -705,6 +712,7 @@ unsafe extern "system" fn key_sink_on_key_down(
                     VK_SPACE => {
                         let sel = inner.session.get_selected_index();
                         if let Some(mut committed) = inner.session.commit(sel) {
+                            inner.on_commit();
                             committed.push(' ');
                             let client_id = inner.client_id;
                             let comp_ptr = &mut inner.active_composition as *mut *mut c_void;

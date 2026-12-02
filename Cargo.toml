@@ -17,7 +17,7 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/sintaulsiam/lekhani"
 homepage = "https://github.com/sintaulsiam/lekhani"
-description = "Modern, ultra-fast pure Rust Bengali input method framework and desktop suite for IBus, Fcitx5, and KDE. © 2026 Syntenieum. With special thanks to Avro Keyboard (OmicronLab) and OpenBangla Keyboard."
+description = "Modern, ultra-fast pure Rust Bengali input method framework and desktop suite for Windows (TSF / Global Hook), IBus, Fcitx5, and KDE. © 2026 Syntenieum. With special thanks to Avro Keyboard (OmicronLab) and OpenBangla Keyboard."
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }
@@ -40,10 +40,10 @@ lekhani-ai     = { version = "1.2.3", git = "https://github.com/sintaulsiam/lekh
 lekhani-core   = { version = "1.2.3", git = "https://github.com/sintaulsiam/lekhani-engine", tag = "v1.2.13" }
 
 # ── Local override for simultaneous engine development ───────────────────────
-# [patch."https://github.com/sintaulsiam/lekhani-engine"]
-# lekhani-parser = { path = "/mnt/data/lekhani-engine/lekhani-parser" }
-# lekhani-core   = { path = "/mnt/data/lekhani-engine/lekhani-core" }
-# lekhani-ai     = { path = "/mnt/data/lekhani-engine/lekhani-ai" }
+[patch."https://github.com/sintaulsiam/lekhani-engine"]
+lekhani-parser = { path = "/mnt/data/lekhani-engine/lekhani-parser" }
+lekhani-core   = { path = "/mnt/data/lekhani-engine/lekhani-core" }
+lekhani-ai     = { path = "/mnt/data/lekhani-engine/lekhani-ai" }
 
 [profile.dev]
 debug = 1

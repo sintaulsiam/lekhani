@@ -636,6 +636,33 @@ impl ConfigManager {
     }
 }
 
+/// Shared IME session bootstrap helper for desktop backends (Windows TSF, Windows Hook, etc.).
+/// Loads dictionary, user autocorrect, user learned weights, applies config, and sets the active layout.
+pub fn init_session_from_config(
+    config_mgr: &ConfigManager,
+    layout_mgr: &LayoutManager,
+    layout_name: &str,
+) -> lekhani_core::InputSession {
+    let mut session = lekhani_core::InputSession::new();
+    let system_data = ConfigManager::get_system_data_dir();
+    session.load_database(&system_data);
+    session.load_user_autocorrect(config_mgr.get_user_autocorrect_path());
+    session.load_user_learned(config_mgr.get_user_learned_path());
+    config_mgr.config.apply_to_session(&mut session);
+
+    if let Some(info) = layout_mgr.get_layout(layout_name) {
+        if let Some(json) = layout_mgr.load_layout_json(layout_name) {
+            let layout_type = if info.layout_type == "fixed" {
+                lekhani_core::ActiveLayoutType::Fixed
+            } else {
+                lekhani_core::ActiveLayoutType::Phonetic
+            };
+            session.set_layout(layout_type, &json);
+        }
+    }
+    session
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupBundle {
     pub version: String,

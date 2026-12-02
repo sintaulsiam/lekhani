@@ -62,6 +62,104 @@ pub fn record_mouse_click(pt: POINT) {
     }
 }
 
+pub fn clear_mouse_click() {
+    if let Ok(mut guard) = LAST_CLICK_POS.lock() {
+        *guard = None;
+    }
+}
+
+/// Queries Windows UI Automation (IUIAutomationTextPattern2 / TextPattern) for the live
+/// text caret rectangle in modern Chromium, Electron, VS Code, WinUI3, and Office apps.
+unsafe fn get_uia_caret_rect() -> Option<(i32, i32, i32)> {
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData};
+    use windows::Win32::UI::Accessibility::{
+        CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationTextPattern2,
+        UIA_TextPattern2Id, UIA_TextPatternId,
+    };
+
+    let hr_init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    let did_init = hr_init.is_ok();
+
+    let result = (|| -> Option<(i32, i32, i32)> {
+        let uia: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let focused = uia.GetFocusedElement().ok()?;
+
+        let extract_first_rect = |sa: *mut windows::Win32::System::Com::SAFEARRAY| -> Option<(i32, i32, i32)> {
+            if sa.is_null() {
+                return None;
+            }
+            let lbound = SafeArrayGetLBound(sa, 1).ok()?;
+            let ubound = SafeArrayGetUBound(sa, 1).ok()?;
+            let count = ubound - lbound + 1;
+            let mut rect_opt = None;
+            if count >= 4 {
+                let mut data_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+                if SafeArrayAccessData(sa, &mut data_ptr).is_ok() && !data_ptr.is_null() {
+                    let slice = std::slice::from_raw_parts(data_ptr as *const f64, count as usize);
+                    let left = slice[0].round() as i32;
+                    let top = slice[1].round() as i32;
+                    let width = slice[2].round() as i32;
+                    let height = slice[3].round() as i32;
+                    if height > 2 && height < 300 && width >= 0 {
+                        rect_opt = Some((left, top + height + 4, height));
+                    }
+                    let _ = SafeArrayUnaccessData(sa);
+                }
+            }
+            let _ = SafeArrayDestroy(sa);
+            rect_opt
+        };
+
+        // 1. Prefer TextPattern2::GetCaretRange (exact caret even with no selection)
+        if let Ok(pat2) = focused.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id) {
+            let mut is_active = windows::core::BOOL(0);
+            if let Ok(range) = pat2.GetCaretRange(&mut is_active) {
+                if let Ok(sa) = range.GetBoundingRectangles() {
+                    if let Some(r) = extract_first_rect(sa) {
+                        return Some(r);
+                    }
+                }
+            }
+        }
+
+        // 2. Fallback to TextPattern::GetSelection
+        if let Ok(pat) = focused.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) {
+            if let Ok(sel) = pat.GetSelection() {
+                if sel.Length().unwrap_or(0) > 0 {
+                    if let Ok(range) = sel.GetElement(0) {
+                        if let Ok(sa) = range.GetBoundingRectangles() {
+                            if let Some(r) = extract_first_rect(sa) {
+                                return Some(r);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Fallback to focused element bounding box if compact input control
+        if let Ok(rc) = focused.CurrentBoundingRectangle() {
+            let w = rc.right - rc.left;
+            let h = rc.bottom - rc.top;
+            if w > 20 && h > 10 && h < 180 {
+                return Some((rc.left + 4, rc.bottom + 4, h));
+            }
+        }
+
+        None
+    })();
+
+    if did_init {
+        CoUninitialize();
+    }
+    result
+}
+
 unsafe fn get_window_dpi(hwnd: HWND) -> u32 {
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     let dpi = GetDpiForWindow(hwnd);
@@ -171,7 +269,9 @@ impl CandidateWindow {
             return;
         }
 
-        let scale = unsafe { (get_window_dpi(self.hwnd) as f32 / 96.0).max(1.0) };
+        let fg_hwnd = unsafe { GetForegroundWindow() };
+        let dpi_hwnd = if fg_hwnd != 0 as _ { fg_hwnd } else { self.hwnd };
+        let scale = unsafe { (get_window_dpi(dpi_hwnd) as f32 / 96.0).max(1.0) };
         let display_cands: Vec<String> = candidates.iter().take(5).cloned().collect();
         let count = display_cands.len().max(1);
 
@@ -297,7 +397,6 @@ impl CandidateWindow {
 
         unsafe {
             let mut pt = POINT { x: 0, y: 0 };
-            let fg_hwnd = GetForegroundWindow();
             let mut fg_rect: RECT = std::mem::zeroed();
             let fg_valid = fg_hwnd != 0 as _ && GetWindowRect(fg_hwnd, &mut fg_rect) != 0;
 
@@ -363,7 +462,26 @@ impl CandidateWindow {
                 }
             }
 
-            // 2. High-precision Last Click Hint for modern apps (Chrome, Edge, VS Code, Slack, Word)
+            // 2. UI Automation Caret Resolution (Chrome, Edge, VS Code, Electron, Win11 Notepad, Office)
+            if !caret_found {
+                if let Some((uia_x, uia_y, uia_h)) = get_uia_caret_rect() {
+                    let is_plausible = if fg_valid {
+                        uia_x >= fg_rect.left - 50
+                            && uia_x <= fg_rect.right + 50
+                            && uia_y >= fg_rect.top - 50
+                            && uia_y <= fg_rect.bottom + 50
+                    } else {
+                        true
+                    };
+                    if is_plausible {
+                        pt = POINT { x: uia_x, y: uia_y };
+                        caret_h = uia_h.max((16.0 * scale).round() as i32);
+                        caret_found = true;
+                    }
+                }
+            }
+
+            // 3. High-precision Last Click Hint for apps without UIA TextPattern
             if !caret_found && fg_valid {
                 if let Ok(guard) = LAST_CLICK_POS.lock() {
                     if let Some((hint_hwnd, hint_pt)) = *guard {
@@ -405,22 +523,13 @@ impl CandidateWindow {
                 }
             }
 
-            // 4. Fallback: Mouse cursor position if strictly inside foreground window
+            // 5. Fallback: Predictable foreground window anchor (avoid jumping to stray mouse cursor)
             if !caret_found {
-                GetCursorPos(&mut pt);
                 if fg_valid {
-                    let inside_fg = pt.x >= fg_rect.left + 10
-                        && pt.x <= fg_rect.right - 10
-                        && pt.y >= fg_rect.top + 20
-                        && pt.y <= fg_rect.bottom - 20;
-                    if inside_fg {
-                        pt.y += (22.0 * scale).round() as i32;
-                    } else {
-                        // Position predictably near upper third of active document area
-                        pt.x = fg_rect.left + (40.0 * scale).round() as i32;
-                        pt.y = fg_rect.top + (80.0 * scale).round() as i32;
-                    }
+                    pt.x = fg_rect.left + (40.0 * scale).round() as i32;
+                    pt.y = fg_rect.top + (80.0 * scale).round() as i32;
                 } else {
+                    GetCursorPos(&mut pt);
                     pt.y += (22.0 * scale).round() as i32;
                 }
             }

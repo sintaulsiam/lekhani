@@ -25,9 +25,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::win_candidate::CandidateWindow;
 use crate::win_osd::OsdWindow;
 use crate::win_tray::WindowsTray;
-use lekhani_core::{
-    ActiveLayoutType, InputSession, KeycodeMapper, MODIFIER_ALT_GR, MODIFIER_SHIFT,
-};
+use lekhani_core::{ActiveLayoutType, KeycodeMapper, MODIFIER_ALT_GR, MODIFIER_SHIFT};
 use lekhani_settings::{ConfigManager, LayoutManager};
 
 static BENGALI_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -43,7 +41,7 @@ pub fn set_mode_change_callback(cb: ModeChangeCallback) {
 }
 
 struct HookState {
-    session: InputSession,
+    session: lekhani_core::InputSession,
     mapper: KeycodeMapper,
     uncommitted_units: usize,
     tray: Option<Arc<WindowsTray>>,
@@ -59,29 +57,13 @@ impl HookState {
     fn new(initial_layout: String) -> Self {
         let config_mgr = ConfigManager::new();
         let mut layout_mgr = LayoutManager::new();
-        let mut session = InputSession::new();
 
         let system_dir = ConfigManager::get_system_layout_dir();
         let user_dir = config_mgr.get_user_layout_dir();
         layout_mgr.discover_layouts(&system_dir, &user_dir);
 
-        let system_data = ConfigManager::get_system_data_dir();
-        session.load_database(&system_data);
-        session.load_user_autocorrect(config_mgr.get_user_autocorrect_path());
-        session.load_user_learned(config_mgr.get_user_learned_path());
-        config_mgr.config.apply_to_session(&mut session);
-
-        // Apply active layout
-        if let Some(info) = layout_mgr.get_layout(&initial_layout) {
-            if let Some(val) = layout_mgr.load_layout_json(&initial_layout) {
-                let l_type = if info.layout_type == "fixed" {
-                    ActiveLayoutType::Fixed
-                } else {
-                    ActiveLayoutType::Phonetic
-                };
-                session.set_layout(l_type, &val);
-            }
-        }
+        let session =
+            lekhani_settings::init_session_from_config(&config_mgr, &layout_mgr, &initial_layout);
 
         Self {
             session,
@@ -382,6 +364,7 @@ unsafe extern "system" fn win_event_foreground_proc(
     _id_event_thread: u32,
     _dwms_event_time: u32,
 ) {
+    crate::win_candidate::clear_mouse_click();
     if let Ok(mut guard) = HOOK_STATE.lock() {
         if let Some(ref mut state) = *guard {
             if state.uncommitted_units > 0 || state.session.is_prediction_mode() {
@@ -801,6 +784,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
 
     // Handle Enter
     if vk == VK_RETURN {
+        crate::win_candidate::clear_mouse_click();
         if state.uncommitted_units > 0 {
             state.session.commit(state.session.get_selected_index());
             state.on_commit();
@@ -830,6 +814,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
 
     // Handle Escape
     if vk == VK_ESCAPE {
+        crate::win_candidate::clear_mouse_click();
         if state.uncommitted_units > 0 || state.session.is_prediction_mode() {
             if state.uncommitted_units > 0 {
                 inject_backspaces(state.uncommitted_units);

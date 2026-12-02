@@ -33,6 +33,10 @@ use guid::{guid_eq, CLSID_LEKHANI_TIP};
 #[cfg(windows)]
 static mut DLL_INSTANCE: HMODULE = 0 as _;
 
+/// Windows DLL entrypoint called by the OS loader.
+///
+/// # Safety
+/// Must be invoked by the Windows loader with a valid `hinst_dll` handle.
 #[cfg(windows)]
 #[no_mangle]
 pub unsafe extern "system" fn DllMain(
@@ -47,6 +51,10 @@ pub unsafe extern "system" fn DllMain(
     1
 }
 
+/// COM class factory lookup entrypoint.
+///
+/// # Safety
+/// `rclsid`, `riid`, and `ppv` must be valid pointers or null.
 #[cfg(windows)]
 #[no_mangle]
 pub unsafe extern "system" fn DllGetClassObject(
@@ -74,6 +82,10 @@ pub unsafe extern "system" fn DllGetClassObject(
     S_OK
 }
 
+/// COM DLL unload check entrypoint.
+///
+/// # Safety
+/// Safe to call from COM runtime on Windows.
 #[cfg(windows)]
 #[no_mangle]
 pub unsafe extern "system" fn DllCanUnloadNow() -> HRESULT {
@@ -84,12 +96,20 @@ pub unsafe extern "system" fn DllCanUnloadNow() -> HRESULT {
     }
 }
 
+/// COM server registration entrypoint (`regsvr32`).
+///
+/// # Safety
+/// Requires a valid `DLL_INSTANCE` set by `DllMain` and registry write permissions.
 #[cfg(windows)]
 #[no_mangle]
 pub unsafe extern "system" fn DllRegisterServer() -> HRESULT {
     registration::register_server(DLL_INSTANCE as _)
 }
 
+/// COM server unregistration entrypoint (`regsvr32 /u`).
+///
+/// # Safety
+/// Requires registry write permissions for HKCR/HKLM CLSID entries.
 #[cfg(windows)]
 #[no_mangle]
 pub unsafe extern "system" fn DllUnregisterServer() -> HRESULT {
