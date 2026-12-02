@@ -75,7 +75,10 @@ unsafe fn get_uia_caret_rect() -> Option<(i32, i32, i32)> {
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_APARTMENTTHREADED,
     };
-    use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData};
+    use windows::Win32::System::Ole::{
+        SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound,
+        SafeArrayUnaccessData,
+    };
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationTextPattern2,
         UIA_TextPattern2Id, UIA_TextPatternId,
@@ -89,34 +92,38 @@ unsafe fn get_uia_caret_rect() -> Option<(i32, i32, i32)> {
             CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
         let focused = uia.GetFocusedElement().ok()?;
 
-        let extract_first_rect = |sa: *mut windows::Win32::System::Com::SAFEARRAY| -> Option<(i32, i32, i32)> {
-            if sa.is_null() {
-                return None;
-            }
-            let lbound = SafeArrayGetLBound(sa, 1).ok()?;
-            let ubound = SafeArrayGetUBound(sa, 1).ok()?;
-            let count = ubound - lbound + 1;
-            let mut rect_opt = None;
-            if count >= 4 {
-                let mut data_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
-                if SafeArrayAccessData(sa, &mut data_ptr).is_ok() && !data_ptr.is_null() {
-                    let slice = std::slice::from_raw_parts(data_ptr as *const f64, count as usize);
-                    let left = slice[0].round() as i32;
-                    let top = slice[1].round() as i32;
-                    let width = slice[2].round() as i32;
-                    let height = slice[3].round() as i32;
-                    if height > 2 && height < 300 && width >= 0 {
-                        rect_opt = Some((left, top + height + 4, height));
-                    }
-                    let _ = SafeArrayUnaccessData(sa);
+        let extract_first_rect =
+            |sa: *mut windows::Win32::System::Com::SAFEARRAY| -> Option<(i32, i32, i32)> {
+                if sa.is_null() {
+                    return None;
                 }
-            }
-            let _ = SafeArrayDestroy(sa);
-            rect_opt
-        };
+                let lbound = SafeArrayGetLBound(sa, 1).ok()?;
+                let ubound = SafeArrayGetUBound(sa, 1).ok()?;
+                let count = ubound - lbound + 1;
+                let mut rect_opt = None;
+                if count >= 4 {
+                    let mut data_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+                    if SafeArrayAccessData(sa, &mut data_ptr).is_ok() && !data_ptr.is_null() {
+                        let slice =
+                            std::slice::from_raw_parts(data_ptr as *const f64, count as usize);
+                        let left = slice[0].round() as i32;
+                        let top = slice[1].round() as i32;
+                        let width = slice[2].round() as i32;
+                        let height = slice[3].round() as i32;
+                        if height > 2 && height < 300 && width >= 0 {
+                            rect_opt = Some((left, top + height + 4, height));
+                        }
+                        let _ = SafeArrayUnaccessData(sa);
+                    }
+                }
+                let _ = SafeArrayDestroy(sa);
+                rect_opt
+            };
 
         // 1. Prefer TextPattern2::GetCaretRange (exact caret even with no selection)
-        if let Ok(pat2) = focused.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id) {
+        if let Ok(pat2) =
+            focused.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id)
+        {
             let mut is_active = windows::core::BOOL(0);
             if let Ok(range) = pat2.GetCaretRange(&mut is_active) {
                 if let Ok(sa) = range.GetBoundingRectangles() {
@@ -128,7 +135,8 @@ unsafe fn get_uia_caret_rect() -> Option<(i32, i32, i32)> {
         }
 
         // 2. Fallback to TextPattern::GetSelection
-        if let Ok(pat) = focused.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) {
+        if let Ok(pat) = focused.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+        {
             if let Ok(sel) = pat.GetSelection() {
                 if sel.Length().unwrap_or(0) > 0 {
                     if let Ok(range) = sel.GetElement(0) {
@@ -270,7 +278,11 @@ impl CandidateWindow {
         }
 
         let fg_hwnd = unsafe { GetForegroundWindow() };
-        let dpi_hwnd = if fg_hwnd != 0 as _ { fg_hwnd } else { self.hwnd };
+        let dpi_hwnd = if fg_hwnd != 0 as _ {
+            fg_hwnd
+        } else {
+            self.hwnd
+        };
         let scale = unsafe { (get_window_dpi(dpi_hwnd) as f32 / 96.0).max(1.0) };
         let display_cands: Vec<String> = candidates.iter().take(5).cloned().collect();
         let count = display_cands.len().max(1);

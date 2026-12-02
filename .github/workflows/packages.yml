@@ -115,7 +115,7 @@ jobs:
 
       - name: Create Portable Tarball
         run: |
-          VERSION="1.0.0"
+          VERSION=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
           ARCH="$(uname -m)"
           TARBALL_NAME="lekhani-v${VERSION}-linux-${ARCH}.tar.gz"
           PORTABLE_DIR="target/portable_build/lekhani-v${VERSION}"
@@ -162,7 +162,7 @@ jobs:
       - name: Package Portable ZIP Bundle
         shell: pwsh
         run: |
-          $ver = "1.0.0"
+          $ver = (Get-Content Cargo.toml | Select-String '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
           $portable = "target/portable/lekhani-v$ver-windows-x64"
           if (Test-Path $portable) {
             Remove-Item -Recurse -Force $portable

@@ -38,7 +38,7 @@ jobs:
       - name: Package Portable ZIP Bundle
         shell: pwsh
         run: |
-          $ver = "1.0.0"
+          $ver = (Get-Content Cargo.toml | Select-String '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
           $portable = "target/portable/lekhani-v$ver-windows-x64"
           if (Test-Path $portable) {
             Remove-Item -Recurse -Force $portable
