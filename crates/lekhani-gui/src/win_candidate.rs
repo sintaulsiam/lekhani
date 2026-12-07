@@ -68,9 +68,81 @@ pub fn clear_mouse_click() {
     }
 }
 
+unsafe fn is_rect_plausible(rc: RECT, fg_valid: bool, fg_rect: RECT) -> bool {
+    if rc.right < rc.left || rc.bottom <= rc.top {
+        return false;
+    }
+    if !fg_valid {
+        return true;
+    }
+    let margin = 80;
+    rc.left >= fg_rect.left - margin
+        && rc.left <= fg_rect.right + margin
+        && rc.top >= fg_rect.top - margin
+        && rc.bottom <= fg_rect.bottom + margin
+}
+
+/// Queries MSAA (`OBJID_CARET` -> `IAccessible::accLocation`) for the live caret
+/// rectangle in Chromium, Firefox, Electron, Qt, LibreOffice, and Win32 editors.
+unsafe fn get_msaa_caret_rect(hwnd: HWND, scale: f32) -> Option<RECT> {
+    use windows::core::Interface;
+    use windows::Win32::Foundation::HWND as WinHwnd;
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::{AccessibleObjectFromWindow, IAccessible};
+    use windows::Win32::UI::WindowsAndMessaging::OBJID_CARET;
+
+    if hwnd == 0 as _ {
+        return None;
+    }
+
+    let hr_init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    let did_init = hr_init.is_ok();
+
+    let result = (|| -> Option<RECT> {
+        let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+        let hr = AccessibleObjectFromWindow(
+            WinHwnd(hwnd as _),
+            OBJID_CARET.0 as u32,
+            &IAccessible::IID,
+            &mut ptr,
+        );
+        if hr.is_err() || ptr.is_null() {
+            return None;
+        }
+        let acc = IAccessible::from_raw(ptr);
+        let mut px = 0i32;
+        let mut py = 0i32;
+        let mut pw = 0i32;
+        let mut ph = 0i32;
+        let child_self = VARIANT::from(0i32);
+        if acc
+            .accLocation(&mut px, &mut py, &mut pw, &mut ph, &child_self)
+            .is_err()
+        {
+            return None;
+        }
+        let max_caret_h = (96.0 * scale).round() as i32;
+        if (px == 0 && py == 0) || ph <= 2 || ph >= max_caret_h {
+            return None;
+        }
+        Some(RECT {
+            left: px,
+            top: py,
+            right: px + pw.max(2),
+            bottom: py + ph,
+        })
+    })();
+
+    if did_init {
+        CoUninitialize();
+    }
+    result
+}
+
 /// Queries Windows UI Automation (IUIAutomationTextPattern2 / TextPattern) for the live
-/// text caret rectangle in modern Chromium, Electron, VS Code, WinUI3, and Office apps.
-unsafe fn get_uia_caret_rect() -> Option<(i32, i32, i32)> {
+/// single-line text caret rectangle, plus an optional compact focused control fallback rect.
+unsafe fn get_uia_caret_rect(scale: f32) -> (Option<RECT>, Option<RECT>) {
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_APARTMENTTHREADED,
@@ -86,39 +158,51 @@ unsafe fn get_uia_caret_rect() -> Option<(i32, i32, i32)> {
 
     let hr_init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     let did_init = hr_init.is_ok();
+    let max_line_h = (72.0 * scale).round() as i32;
 
-    let result = (|| -> Option<(i32, i32, i32)> {
-        let uia: IUIAutomation =
-            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
-        let focused = uia.GetFocusedElement().ok()?;
+    let result = (|| -> (Option<RECT>, Option<RECT>) {
+        let Ok(uia): Result<IUIAutomation, _> =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+        else {
+            return (None, None);
+        };
+        let Ok(focused) = uia.GetFocusedElement() else {
+            return (None, None);
+        };
 
-        let extract_first_rect =
-            |sa: *mut windows::Win32::System::Com::SAFEARRAY| -> Option<(i32, i32, i32)> {
-                if sa.is_null() {
-                    return None;
-                }
-                let lbound = SafeArrayGetLBound(sa, 1).ok()?;
-                let ubound = SafeArrayGetUBound(sa, 1).ok()?;
-                let count = ubound - lbound + 1;
-                let mut rect_opt = None;
-                if count >= 4 {
-                    let mut data_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
-                    if SafeArrayAccessData(sa, &mut data_ptr).is_ok() && !data_ptr.is_null() {
-                        let slice =
-                            std::slice::from_raw_parts(data_ptr as *const f64, count as usize);
-                        let left = slice[0].round() as i32;
-                        let top = slice[1].round() as i32;
-                        let width = slice[2].round() as i32;
-                        let height = slice[3].round() as i32;
-                        if height > 2 && height < 300 && width >= 0 {
-                            rect_opt = Some((left, top + height + 4, height));
-                        }
-                        let _ = SafeArrayUnaccessData(sa);
+        let extract_first_rect = |sa: *mut windows::Win32::System::Com::SAFEARRAY| -> Option<RECT> {
+            if sa.is_null() {
+                return None;
+            }
+            let lbound = SafeArrayGetLBound(sa, 1).ok()?;
+            let ubound = SafeArrayGetUBound(sa, 1).ok()?;
+            let count = ubound - lbound + 1;
+            let mut rect_opt = None;
+            if count >= 4 {
+                let mut data_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+                if SafeArrayAccessData(sa, &mut data_ptr).is_ok() && !data_ptr.is_null() {
+                    let slice = std::slice::from_raw_parts(data_ptr as *const f64, count as usize);
+                    let left = slice[0].round() as i32;
+                    let top = slice[1].round() as i32;
+                    let width = slice[2].round() as i32;
+                    let height = slice[3].round() as i32;
+                    // Accept only genuine single-line caret/selection rects, never multi-line boxes.
+                    if height > 2 && height < max_line_h && width >= 0 && (left != 0 || top != 0) {
+                        rect_opt = Some(RECT {
+                            left,
+                            top,
+                            right: left + width.max(2),
+                            bottom: top + height,
+                        });
                     }
+                    let _ = SafeArrayUnaccessData(sa);
                 }
-                let _ = SafeArrayDestroy(sa);
-                rect_opt
-            };
+            }
+            let _ = SafeArrayDestroy(sa);
+            rect_opt
+        };
+
+        let mut caret_rect = None;
 
         // 1. Prefer TextPattern2::GetCaretRange (exact caret even with no selection)
         if let Ok(pat2) =
@@ -127,22 +211,21 @@ unsafe fn get_uia_caret_rect() -> Option<(i32, i32, i32)> {
             let mut is_active = windows::core::BOOL(0);
             if let Ok(range) = pat2.GetCaretRange(&mut is_active) {
                 if let Ok(sa) = range.GetBoundingRectangles() {
-                    if let Some(r) = extract_first_rect(sa) {
-                        return Some(r);
-                    }
+                    caret_rect = extract_first_rect(sa);
                 }
             }
         }
 
         // 2. Fallback to TextPattern::GetSelection
-        if let Ok(pat) = focused.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
-        {
-            if let Ok(sel) = pat.GetSelection() {
-                if sel.Length().unwrap_or(0) > 0 {
-                    if let Ok(range) = sel.GetElement(0) {
-                        if let Ok(sa) = range.GetBoundingRectangles() {
-                            if let Some(r) = extract_first_rect(sa) {
-                                return Some(r);
+        if caret_rect.is_none() {
+            if let Ok(pat) =
+                focused.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+            {
+                if let Ok(sel) = pat.GetSelection() {
+                    if sel.Length().unwrap_or(0) > 0 {
+                        if let Ok(range) = sel.GetElement(0) {
+                            if let Ok(sa) = range.GetBoundingRectangles() {
+                                caret_rect = extract_first_rect(sa);
                             }
                         }
                     }
@@ -150,22 +233,85 @@ unsafe fn get_uia_caret_rect() -> Option<(i32, i32, i32)> {
             }
         }
 
-        // 3. Fallback to focused element bounding box if compact input control
-        if let Ok(rc) = focused.CurrentBoundingRectangle() {
+        // 3. Separate focused element bounding box (only used after LAST_CLICK_POS)
+        let control_rect = focused.CurrentBoundingRectangle().ok().and_then(|rc| {
             let w = rc.right - rc.left;
             let h = rc.bottom - rc.top;
-            if w > 20 && h > 10 && h < 180 {
-                return Some((rc.left + 4, rc.bottom + 4, h));
+            if w > 20 && h > 10 && h < (220.0 * scale).round() as i32 {
+                Some(RECT {
+                    left: rc.left,
+                    top: rc.top,
+                    right: rc.right,
+                    bottom: rc.bottom,
+                })
+            } else {
+                None
             }
-        }
+        });
 
-        None
+        (caret_rect, control_rect)
     })();
 
     if did_init {
         CoUninitialize();
     }
     result
+}
+
+/// Positions the candidate popup below or cleanly above `anchor` without ever covering `[anchor.top, anchor.bottom]`.
+fn place_popup_non_overlapping(
+    anchor: RECT,
+    total_width: i32,
+    height: i32,
+    work: RECT,
+    scale: f32,
+) -> (i32, i32) {
+    let margin = 8;
+    let gap = (6.0 * scale).round() as i32;
+
+    let mut x = anchor.left;
+    if x + total_width > work.right - margin {
+        x = (work.right - total_width - margin).max(work.left + margin);
+    }
+    if x < work.left + margin {
+        x = work.left + margin;
+    }
+
+    let below_y = anchor.bottom + gap;
+    let above_y = anchor.top - height - gap;
+
+    let mut y = if below_y + height <= work.bottom - margin {
+        below_y
+    } else if above_y >= work.top + margin {
+        above_y
+    } else {
+        // Pick whichever side has more vertical room, then clamp
+        let space_below = work.bottom - anchor.bottom;
+        let space_above = anchor.top - work.top;
+        if space_below >= space_above {
+            (work.bottom - height - margin).max(work.top + margin)
+        } else {
+            work.top + margin
+        }
+    };
+
+    // If vertical clamping forced the popup onto the caret line band, move horizontally beside the caret
+    let pad_band = (2.0 * scale).round() as i32;
+    let overlaps_vertically = y < anchor.bottom + pad_band && (y + height) > anchor.top - pad_band;
+    if overlaps_vertically {
+        let side_gap = (14.0 * scale).round() as i32;
+        if anchor.right + side_gap + total_width <= work.right - margin {
+            x = anchor.right + side_gap;
+        } else if anchor.left - side_gap - total_width >= work.left + margin {
+            x = anchor.left - side_gap - total_width;
+        }
+    }
+
+    y = y.clamp(
+        work.top + margin,
+        (work.bottom - height - margin).max(work.top + margin),
+    );
+    (x, y)
 }
 
 unsafe fn get_window_dpi(hwnd: HWND) -> u32 {
@@ -408,14 +554,15 @@ impl CandidateWindow {
         };
 
         unsafe {
-            let mut pt = POINT { x: 0, y: 0 };
             let mut fg_rect: RECT = std::mem::zeroed();
             let fg_valid = fg_hwnd != 0 as _ && GetWindowRect(fg_hwnd, &mut fg_rect) != 0;
 
-            let mut caret_found = false;
-            let mut caret_h = (20.0 * scale).round() as i32;
+            let mut anchor_rect: Option<RECT> = None;
+            let mut gui_info: GUITHREADINFO = std::mem::zeroed();
+            gui_info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+            let mut gui_ok = false;
 
-            // 1. First-class Win32 Foreground Caret Resolution
+            // 1. Win32 Foreground Caret Resolution (GetGUIThreadInfo)
             if fg_hwnd != 0 as _ {
                 let mut thread_id = 0;
                 let fg_thread =
@@ -424,10 +571,7 @@ impl CandidateWindow {
                         &mut thread_id,
                     );
 
-                let mut gui_info: GUITHREADINFO = std::mem::zeroed();
-                gui_info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
-
-                let gui_ok = if fg_thread != 0 {
+                gui_ok = if fg_thread != 0 {
                     GetGUIThreadInfo(fg_thread, &mut gui_info) != 0
                 } else {
                     GetGUIThreadInfo(0, &mut gui_info) != 0
@@ -437,9 +581,8 @@ impl CandidateWindow {
                     let rc = gui_info.rcCaret;
                     let has_valid_rc = (rc.right > rc.left || rc.bottom > rc.top)
                         && (rc.bottom - rc.top > 2)
-                        && (rc.bottom - rc.top < 300);
+                        && (rc.bottom - rc.top < (120.0 * scale).round() as i32);
 
-                    // Support both hwndCaret and hwndFocus
                     let target_hwnd = if gui_info.hwndCaret != 0 as _ {
                         gui_info.hwndCaret
                     } else if gui_info.hwndFocus != 0 as _ {
@@ -449,138 +592,162 @@ impl CandidateWindow {
                     };
 
                     if has_valid_rc && target_hwnd != 0 as _ {
-                        let mut test_pt = POINT {
+                        let mut top_left = POINT {
                             x: rc.left,
-                            y: rc.bottom + 4,
+                            y: rc.top,
                         };
-                        ClientToScreen(target_hwnd, &mut test_pt);
-
-                        // Verify test_pt is within or close to foreground window boundaries
-                        let is_plausible = if fg_valid {
-                            test_pt.x >= fg_rect.left - 50
-                                && test_pt.x <= fg_rect.right + 50
-                                && test_pt.y >= fg_rect.top - 50
-                                && test_pt.y <= fg_rect.bottom + 50
-                        } else {
-                            true
+                        let mut bottom_right = POINT {
+                            x: rc.right.max(rc.left + 2),
+                            y: rc.bottom,
                         };
-
-                        if is_plausible {
-                            pt = test_pt;
-                            caret_h = (rc.bottom - rc.top).max((16.0 * scale).round() as i32);
-                            caret_found = true;
+                        ClientToScreen(target_hwnd, &mut top_left);
+                        ClientToScreen(target_hwnd, &mut bottom_right);
+                        let screen_rc = RECT {
+                            left: top_left.x,
+                            top: top_left.y,
+                            right: bottom_right.x,
+                            bottom: bottom_right.y,
+                        };
+                        if is_rect_plausible(screen_rc, fg_valid, fg_rect) {
+                            anchor_rect = Some(screen_rc);
                         }
                     }
                 }
             }
 
-            // 2. UI Automation Caret Resolution (Chrome, Edge, VS Code, Electron, Win11 Notepad, Office)
-            if !caret_found {
-                if let Some((uia_x, uia_y, uia_h)) = get_uia_caret_rect() {
-                    let is_plausible = if fg_valid {
-                        uia_x >= fg_rect.left - 50
-                            && uia_x <= fg_rect.right + 50
-                            && uia_y >= fg_rect.top - 50
-                            && uia_y <= fg_rect.bottom + 50
-                    } else {
-                        true
-                    };
-                    if is_plausible {
-                        pt = POINT { x: uia_x, y: uia_y };
-                        caret_h = uia_h.max((16.0 * scale).round() as i32);
-                        caret_found = true;
+            // 2. MSAA OBJID_CARET (Chromium, Firefox, Electron, Qt, LibreOffice, custom editors)
+            if anchor_rect.is_none() && fg_hwnd != 0 as _ {
+                let candidate_hwnds = if gui_ok {
+                    [gui_info.hwndCaret, gui_info.hwndFocus, fg_hwnd]
+                } else {
+                    [0 as _, 0 as _, fg_hwnd]
+                };
+                for hwnd in candidate_hwnds {
+                    if hwnd == 0 as _ {
+                        continue;
+                    }
+                    if let Some(msaa_rc) = get_msaa_caret_rect(hwnd, scale) {
+                        if is_rect_plausible(msaa_rc, fg_valid, fg_rect) {
+                            anchor_rect = Some(msaa_rc);
+                            break;
+                        }
                     }
                 }
             }
 
-            // 3. High-precision Last Click Hint for apps without UIA TextPattern
-            if !caret_found && fg_valid {
+            // 3. UI Automation Caret Resolution (TextPattern2::GetCaretRange / TextPattern::GetSelection)
+            let mut uia_control_rect: Option<RECT> = None;
+            if anchor_rect.is_none() {
+                let (uia_caret, uia_ctrl) = get_uia_caret_rect(scale);
+                uia_control_rect = uia_ctrl;
+                if let Some(uia_rc) = uia_caret {
+                    if is_rect_plausible(uia_rc, fg_valid, fg_rect) {
+                        anchor_rect = Some(uia_rc);
+                    }
+                }
+            }
+
+            // 4. High-precision Last Click Hint for apps without Caret APIs
+            if anchor_rect.is_none() && fg_valid {
                 if let Ok(guard) = LAST_CLICK_POS.lock() {
                     if let Some((hint_hwnd, hint_pt)) = *guard {
-                        if hint_hwnd == fg_hwnd as usize {
-                            let inside_fg = hint_pt.x >= fg_rect.left
-                                && hint_pt.x <= fg_rect.right
-                                && hint_pt.y >= fg_rect.top
-                                && hint_pt.y <= fg_rect.bottom;
-                            if inside_fg {
-                                // User clicked right here in the foreground window to start typing!
-                                pt.x = hint_pt.x;
-                                pt.y = hint_pt.y + (22.0 * scale).round() as i32;
-                                caret_h = (20.0 * scale).round() as i32;
-                                caret_found = true;
-                            }
+                        if hint_hwnd == fg_hwnd as usize
+                            && hint_pt.x >= fg_rect.left
+                            && hint_pt.x <= fg_rect.right
+                            && hint_pt.y >= fg_rect.top
+                            && hint_pt.y <= fg_rect.bottom
+                        {
+                            let half_line = (12.0 * scale).round() as i32;
+                            anchor_rect = Some(RECT {
+                                left: hint_pt.x,
+                                top: hint_pt.y - half_line,
+                                right: hint_pt.x + 2,
+                                bottom: hint_pt.y + half_line,
+                            });
                         }
                     }
                 }
             }
 
-            // 3. Fallback: Focused Child Control bounds (e.g. Search Box, Input Field)
-            if !caret_found && fg_hwnd != 0 as _ {
-                let mut gui_info: GUITHREADINFO = std::mem::zeroed();
-                gui_info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
-                if GetGUIThreadInfo(0, &mut gui_info) != 0
-                    && gui_info.hwndFocus != 0 as _
-                    && gui_info.hwndFocus != fg_hwnd
-                {
-                    let mut focus_rect: RECT = std::mem::zeroed();
-                    if GetWindowRect(gui_info.hwndFocus, &mut focus_rect) != 0 {
-                        let w = focus_rect.right - focus_rect.left;
-                        let h = focus_rect.bottom - focus_rect.top;
-                        if w > 20 && h > 10 && h < 200 {
-                            pt.x = focus_rect.left + 4;
-                            pt.y = focus_rect.bottom + 4;
-                            caret_found = true;
-                        }
+            // 5. Focused Input Control Bounds (places popup cleanly below or above the input box)
+            if anchor_rect.is_none() {
+                if let Some(ctrl_rc) = uia_control_rect {
+                    if is_rect_plausible(ctrl_rc, fg_valid, fg_rect) {
+                        anchor_rect = Some(ctrl_rc);
+                    }
+                }
+            }
+            if anchor_rect.is_none()
+                && gui_ok
+                && gui_info.hwndFocus != 0 as _
+                && gui_info.hwndFocus != fg_hwnd
+            {
+                let mut focus_rect: RECT = std::mem::zeroed();
+                if GetWindowRect(gui_info.hwndFocus, &mut focus_rect) != 0 {
+                    let w = focus_rect.right - focus_rect.left;
+                    let h = focus_rect.bottom - focus_rect.top;
+                    if w > 20 && h > 10 && h < (220.0 * scale).round() as i32 {
+                        anchor_rect = Some(focus_rect);
                     }
                 }
             }
 
-            // 5. Fallback: Predictable foreground window anchor (avoid jumping to stray mouse cursor)
-            if !caret_found {
-                if fg_valid {
-                    pt.x = fg_rect.left + (40.0 * scale).round() as i32;
-                    pt.y = fg_rect.top + (80.0 * scale).round() as i32;
-                } else {
-                    GetCursorPos(&mut pt);
-                    pt.y += (22.0 * scale).round() as i32;
-                }
-            }
-
-            // Multi-monitor aware screen boundary clamping using MonitorFromPoint & rcWork
+            // Multi-monitor aware screen boundary clamping using MonitorFromPoint / MonitorFromWindow & rcWork
+            let ref_pt = anchor_rect
+                .map(|r| POINT {
+                    x: r.left,
+                    y: r.bottom,
+                })
+                .unwrap_or_else(|| {
+                    if fg_valid {
+                        POINT {
+                            x: fg_rect.right - 24,
+                            y: fg_rect.bottom - 24,
+                        }
+                    } else {
+                        let mut cur = POINT { x: 0, y: 0 };
+                        GetCursorPos(&mut cur);
+                        cur
+                    }
+                });
             let mut monitor_info: MONITORINFO = std::mem::zeroed();
             monitor_info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-            let h_monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-            let (work_left, work_top, work_right, work_bottom) =
+            let h_monitor = MonitorFromPoint(ref_pt, MONITOR_DEFAULTTONEAREST);
+            let work_rect =
                 if h_monitor != 0 as _ && GetMonitorInfoW(h_monitor, &mut monitor_info) != 0 {
-                    (
-                        monitor_info.rcWork.left,
-                        monitor_info.rcWork.top,
-                        monitor_info.rcWork.right,
-                        monitor_info.rcWork.bottom,
-                    )
+                    monitor_info.rcWork
                 } else {
-                    (
-                        0,
-                        0,
-                        GetSystemMetrics(SM_CXSCREEN),
-                        GetSystemMetrics(SM_CYSCREEN),
-                    )
+                    RECT {
+                        left: 0,
+                        top: 0,
+                        right: GetSystemMetrics(SM_CXSCREEN),
+                        bottom: GetSystemMetrics(SM_CYSCREEN),
+                    }
                 };
 
-            if pt.x + total_width > work_right - 8 {
-                pt.x = (work_right - total_width - 8).max(work_left + 8);
-            }
-            if pt.x < work_left + 8 {
-                pt.x = work_left + 8;
-            }
-
-            if pt.y + height > work_bottom - 8 {
-                // If it overflows bottom of the screen, flip above the caret
-                pt.y = (pt.y - caret_h - height - 8).max(work_top + 8);
-            }
-            if pt.y < work_top + 8 {
-                pt.y = work_top + 8;
-            }
+            let pt = if let Some(anchor) = anchor_rect {
+                let (x, y) =
+                    place_popup_non_overlapping(anchor, total_width, height, work_rect, scale);
+                POINT { x, y }
+            } else if fg_valid {
+                // 6. Non-intrusive fallback: bottom-right of foreground window (never over top-left text)
+                let margin = 16;
+                let x = (fg_rect.right - total_width - margin).clamp(
+                    work_rect.left + 8,
+                    (work_rect.right - total_width - 8).max(work_rect.left + 8),
+                );
+                let y = (fg_rect.bottom - height - margin).clamp(
+                    work_rect.top + 8,
+                    (work_rect.bottom - height - 8).max(work_rect.top + 8),
+                );
+                POINT { x, y }
+            } else {
+                let margin = 16;
+                POINT {
+                    x: (work_rect.right - total_width - margin).max(work_rect.left + 8),
+                    y: (work_rect.bottom - height - margin).max(work_rect.top + 8),
+                }
+            };
 
             {
                 let mut data = CANDIDATE_DATA.lock().unwrap_or_else(|e| e.into_inner());

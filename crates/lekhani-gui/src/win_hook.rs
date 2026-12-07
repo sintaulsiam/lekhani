@@ -835,6 +835,11 @@ unsafe extern "system" fn low_level_keyboard_proc(
         return CallNextHookEx(0 as _, n_code, w_param, l_param);
     }
 
+    // Cursor-movement keys invalidate any previous mouse click anchor
+    if matches!(vk, 0x21..=0x28) {
+        crate::win_candidate::clear_mouse_click();
+    }
+
     // Translate Virtual Key to character
     if let Some(ch) = vk_to_char(vk, shift_down, caps_locked) {
         if state.session.is_prediction_mode() && state.uncommitted_units == 0 {
