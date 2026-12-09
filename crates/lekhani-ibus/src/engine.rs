@@ -220,6 +220,8 @@ impl LekhaniIBusEngine {
                         ActiveLayoutType::Phonetic
                     };
                     st.session.set_layout(layout_type, &json);
+                    let cfg = st.config_mgr.config.clone();
+                    cfg.apply_to_session(&mut st.session);
                     st.active_layout_name = new_layout;
                     st.session.reset();
                 }

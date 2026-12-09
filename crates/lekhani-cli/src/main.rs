@@ -25,6 +25,9 @@ enum Commands {
     Test {
         /// Text to convert
         text: String,
+        /// Layout name (e.g. "Avro Phonetic" or "Lekhani Phonetic (LPS)")
+        #[arg(short, long, default_value = "Avro Phonetic")]
+        layout: String,
     },
     /// Convert legacy Bijoy (ANSI) text to Unicode Bengali
     BijoyToUnicode {
@@ -355,14 +358,18 @@ fn main() -> anyhow::Result<()> {
     );
 
     match cli.command {
-        Commands::Test { text } => {
+        Commands::Test { text, layout } => {
             let mut session = InputSession::new();
             let system_data = ConfigManager::get_system_data_dir();
             let user_ac = config_mgr.get_user_autocorrect_path();
             session.load_database(&system_data);
             session.load_user_autocorrect(&user_ac);
 
-            if let Some(json) = layout_mgr.load_layout_json("Avro Phonetic") {
+            let mut cfg = config_mgr.config.clone();
+            cfg.general.active_layout = layout.clone();
+            cfg.apply_to_session(&mut session);
+
+            if let Some(json) = layout_mgr.load_layout_json(&layout) {
                 session.set_layout(lekhani_core::ActiveLayoutType::Phonetic, &json);
             }
             let converted = session

@@ -151,6 +151,12 @@ impl Default for UiConfig {
 }
 
 impl AppConfig {
+    /// Returns true if the layout name selects the Lekhani Phonetic Standard (LPS) grammar.
+    pub fn is_lps_layout(layout_name: &str) -> bool {
+        let lower = layout_name.to_ascii_lowercase();
+        lower.contains("lps") || lower.contains("lekhani phonetic")
+    }
+
     pub fn to_suggestion_config(&self) -> lekhani_core::PhoneticSuggestionConfig {
         lekhani_core::PhoneticSuggestionConfig {
             ai_profile: self.phonetic.ai_profile,
@@ -167,9 +173,7 @@ impl AppConfig {
             enable_bilingual_clitic: self.phonetic.enable_bilingual_clitic,
             strict_avro_mode: self.phonetic.strict_avro_mode,
             enable_pragyan: self.phonetic.enable_pragyan,
-            phonetic_grammar: if self.general.active_layout.contains("Lekhani")
-                || self.general.active_layout.contains("LPS")
-            {
+            phonetic_grammar: if Self::is_lps_layout(&self.general.active_layout) {
                 lekhani_core::PhoneticGrammar::Lps
             } else {
                 lekhani_core::PhoneticGrammar::AvroClassic
@@ -873,5 +877,24 @@ mod tests {
             "Backup import must reject path traversal attempt"
         );
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_lps_layout_selection() {
+        assert!(AppConfig::is_lps_layout("Lekhani Phonetic (LPS)"));
+        assert!(AppConfig::is_lps_layout("lps"));
+        assert!(!AppConfig::is_lps_layout("Avro Phonetic"));
+        assert!(!AppConfig::is_lps_layout("Lekhani প্রবাহ (Flow)"));
+
+        let mut cfg = AppConfig::default();
+        assert_eq!(
+            cfg.to_suggestion_config().phonetic_grammar,
+            lekhani_core::PhoneticGrammar::AvroClassic
+        );
+        cfg.general.active_layout = "Lekhani Phonetic (LPS)".to_string();
+        assert_eq!(
+            cfg.to_suggestion_config().phonetic_grammar,
+            lekhani_core::PhoneticGrammar::Lps
+        );
     }
 }

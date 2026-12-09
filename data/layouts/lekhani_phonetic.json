@@ -1,0 +1,13 @@
+{
+    "info": {
+        "type": "phonetic",
+        "layout": {
+            "name": "Lekhani Phonetic (LPS)",
+            "version": "2.0",
+            "developer": {
+                "name": "Syntenieum",
+                "comment": "Lekhani Phonetic Standard (LPS) — deterministic, low-keystroke Bengali phonetic transliteration."
+            }
+        }
+    }
+}

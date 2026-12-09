@@ -128,6 +128,8 @@ impl HookState {
                 };
                 self.session.set_layout(l_type, &val);
                 self.active_layout_name = layout_name.to_string();
+                self.config_mgr.config.general.active_layout = layout_name.to_string();
+                self.config_mgr.config.apply_to_session(&mut self.session);
                 self.reset();
             }
         }

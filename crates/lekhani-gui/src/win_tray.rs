@@ -35,6 +35,7 @@ const ID_TRAY_SETTINGS: usize = 1002;
 const ID_TRAY_EXIT: usize = 1003;
 
 const ID_LAYOUT_AVRO: usize = 1100;
+const ID_LAYOUT_LPS: usize = 1104;
 const ID_LAYOUT_PROBAHO: usize = 1101;
 const ID_LAYOUT_NATIONAL: usize = 1102;
 const ID_LAYOUT_PROBHAT: usize = 1103;
@@ -545,11 +546,13 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         .clone();
 
     let is_avro = cur_layout == "Avro Phonetic" || cur_layout.is_empty();
+    let is_lps = lekhani_settings::AppConfig::is_lps_layout(&cur_layout);
     let is_probaho = cur_layout.contains("Flow") || cur_layout.contains("প্রবাহ");
     let is_national = cur_layout.contains("National") || cur_layout.contains("জাতীয়");
     let is_probhat = cur_layout.contains("Probhat") || cur_layout.contains("प्रभात");
 
     let avro_label: Vec<u16> = "Avro Phonetic\0".encode_utf16().collect();
+    let lps_label: Vec<u16> = "Lekhani Phonetic (LPS)\0".encode_utf16().collect();
     let probaho_label: Vec<u16> = "Lekhani প্রবাহ (Flow)\0".encode_utf16().collect();
     let national_label: Vec<u16> = "জাতীয় (National)\0".encode_utf16().collect();
     let probhat_label: Vec<u16> = "Probhat (प्रभात)\0".encode_utf16().collect();
@@ -559,6 +562,12 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         MF_STRING | if is_avro { MF_CHECKED } else { MF_UNCHECKED },
         ID_LAYOUT_AVRO,
         avro_label.as_ptr(),
+    );
+    AppendMenuW(
+        hsub_layout,
+        MF_STRING | if is_lps { MF_CHECKED } else { MF_UNCHECKED },
+        ID_LAYOUT_LPS,
+        lps_label.as_ptr(),
     );
     AppendMenuW(
         hsub_layout,
@@ -694,6 +703,9 @@ unsafe extern "system" fn tray_wnd_proc(
                 }
                 ID_LAYOUT_AVRO => {
                     switch_layout_from_tray(hwnd, "Avro Phonetic");
+                }
+                ID_LAYOUT_LPS => {
+                    switch_layout_from_tray(hwnd, "Lekhani Phonetic (LPS)");
                 }
                 ID_LAYOUT_PROBAHO => {
                     switch_layout_from_tray(hwnd, "Lekhani প্রবাহ (Flow)");

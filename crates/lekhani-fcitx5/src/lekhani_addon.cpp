@@ -191,6 +191,8 @@ void LekhaniAddon::activate(const InputMethodEntry &entry, InputContextEvent &ev
             lekhani_engine_set_layout(state->engine(), "Unijoy");
         } else if (name.find("Borno") != std::string_view::npos) {
             lekhani_engine_set_layout(state->engine(), "Borno");
+        } else if (name.find("LPS") != std::string_view::npos || name.find("LekhaniPhonetic") != std::string_view::npos) {
+            lekhani_engine_set_layout(state->engine(), "Lekhani Phonetic (LPS)");
         } else if (name.find("Avro") != std::string_view::npos) {
             lekhani_engine_set_layout(state->engine(), "Avro Phonetic");
         }
