@@ -44,7 +44,7 @@ pub fn hairline(dark: bool) -> Color {
 
 pub fn group_surface(dark: bool) -> Color {
     if dark {
-        Color::from_rgb8(0x16, 0x1A, 0x22)
+        Color::from_rgb8(0x17, 0x1B, 0x24)
     } else {
         Color::WHITE
     }
@@ -73,8 +73,8 @@ pub fn group_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(group_surface(dark))),
         border: Border {
-            color: hairline(dark),
-            width: 1.0,
+            color: Color::TRANSPARENT,
+            width: 0.0,
             radius: 10.0.into(),
         },
         ..Default::default()
@@ -84,13 +84,13 @@ pub fn group_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
 pub fn segmented_track_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(if dark {
-            Color::from_rgb8(0x0D, 0x10, 0x15)
+            Color::from_rgb8(0x0E, 0x11, 0x17)
         } else {
             Color::from_rgb8(0xE5, 0xE7, 0xEB)
         })),
         border: Border {
-            color: hairline(dark),
-            width: 1.0,
+            color: Color::TRANSPARENT,
+            width: 0.0,
             radius: 8.0.into(),
         },
         ..Default::default()
@@ -182,20 +182,20 @@ pub fn pill_button_style(
     move |_, status| {
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let bg = if active {
-            accent()
+            Color::from_rgb8(0x05, 0x96, 0x69)
         } else if hovered {
             if dark {
-                Color::from_rgb8(0x27, 0x2D, 0x38)
+                Color::from_rgb8(0x2B, 0x32, 0x3F)
             } else {
                 Color::from_rgb8(0xD1, 0xD5, 0xDB)
             }
         } else if dark {
-            Color::from_rgb8(0x1E, 0x23, 0x2C)
+            Color::from_rgb8(0x22, 0x27, 0x32)
         } else {
             Color::from_rgb8(0xE5, 0xE7, 0xEB)
         };
         let fg = if active {
-            Color::from_rgb8(0x05, 0x26, 0x1B)
+            Color::WHITE
         } else if dark {
             Color::from_rgb8(0xE5, 0xE7, 0xEB)
         } else {
@@ -205,9 +205,8 @@ pub fn pill_button_style(
             background: Some(Background::Color(bg)),
             text_color: fg,
             border: Border {
-                color: if active { accent() } else { hairline(dark) },
-                width: 1.0,
-                radius: 7.0.into(),
+                radius: 6.0.into(),
+                ..Default::default()
             },
             ..Default::default()
         }
@@ -280,8 +279,8 @@ pub fn input_style(dark: bool) -> impl Fn(&Theme, text_input::Status) -> text_in
                 Color::from_rgb8(0xF4, 0xF5, 0xF7)
             }),
             border: Border {
-                color: if focused { accent() } else { hairline(dark) },
-                width: if focused { 1.5 } else { 1.0 },
+                color: if focused { accent() } else { Color::TRANSPARENT },
+                width: if focused { 1.5 } else { 0.0 },
                 radius: 8.0.into(),
             },
             icon: muted_text(dark),
