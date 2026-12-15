@@ -437,6 +437,14 @@ pub fn toggle_topbar_visibility() {
 }
 
 pub fn open_settings() {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let settings_exe = dir.join("lekhani-settings.exe");
+            if settings_exe.exists() && std::process::Command::new(settings_exe).spawn().is_ok() {
+                return;
+            }
+        }
+    }
     IS_TOPBAR_VISIBLE.store(true, Ordering::SeqCst);
     if let Ok(guard) = APP_WEAK.lock() {
         if let Some(ref weak) = *guard {
