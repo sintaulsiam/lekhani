@@ -508,7 +508,7 @@ impl LekhaniSettingsApp {
                             .on_press(Message::SelectTab(Tab::Layouts)),
                     ]
                     .align_y(Alignment::Center),
-                    horizontal_rule(1),
+                    hairline_rule(dark),
                     row![
                         column![
                             text("Engine Mode").size(14),
@@ -525,7 +525,7 @@ impl LekhaniSettingsApp {
                         segmented_mode,
                     ]
                     .align_y(Alignment::Center),
-                    horizontal_rule(1),
+                    hairline_rule(dark),
                     text(format!(
                         "{} shortcuts  •  {} learned words  •  {} phrases",
                         self.user_dict.len(),
@@ -554,7 +554,7 @@ impl LekhaniSettingsApp {
                             .on_press(Message::SelectTab(Tab::Tools)),
                     ]
                     .align_y(Alignment::Center),
-                    horizontal_rule(1),
+                    hairline_rule(dark),
                     row![
                         column![
                             text("Personal Dictionary").size(14),
@@ -579,42 +579,46 @@ impl LekhaniSettingsApp {
     fn view_layouts(&self) -> Element<'_, Message> {
         let dark = self.dark();
         let muted = theme::muted_text(dark);
-        let layouts = [
+        let phonetic_layouts = [
             ("Lekhani Phonetic (LPS)", "Zero-case mobile/PC phonetic with letter chips"),
             ("Avro Phonetic", "Classic Avro Phonetic muscle memory"),
+        ];
+        let fixed_layouts = [
             ("Lekhani Probaho", "Ergonomic fixed layout"),
             ("National (Jatiya)", "Official BBS National fixed layout"),
             ("Probhat", "Popular fixed layout"),
             ("UniJoy", "Traditional Bijoy-style fixed layout"),
         ];
 
-        let mut layout_rows = column![].spacing(10);
-        for (idx, (name, desc)) in layouts.iter().enumerate() {
-            if idx > 0 {
-                layout_rows = layout_rows.push(horizontal_rule(1));
-            }
-            let is_active = self.config_mgr.config.general.active_layout == *name;
-            layout_rows = layout_rows.push(
-                row![
-                    column![text(*name).size(14), text(*desc).size(12).color(muted)]
-                        .spacing(2)
-                        .width(Length::Fill),
-                    button(text(if is_active { "Active" } else { "Select" }).size(12))
-                        .padding([6, 12])
-                        .style(theme::pill_button_style(dark, is_active))
-                        .on_press(Message::SelectLayout((*name).to_string())),
-                ]
-                .align_y(Alignment::Center),
-            );
-        }
         let mut list = column![
-            text("Layouts & Fixed Options").size(20),
-            card(dark, layout_rows),
+            text("Layouts & Fixed").size(22),
+            section_label(dark, "PHONETIC"),
+            card(
+                dark,
+                layout_group_view(
+                    dark,
+                    &self.config_mgr.config.general.active_layout,
+                    &phonetic_layouts,
+                    muted,
+                ),
+            ),
+            section_label(dark, "FIXED & ERGONOMIC"),
+            card(
+                dark,
+                layout_group_view(
+                    dark,
+                    &self.config_mgr.config.general.active_layout,
+                    &fixed_layouts,
+                    muted,
+                ),
+            ),
+            section_label(dark, "KEYBOARD QUICK REFERENCE"),
+            card(dark, layout_reference_view(&self.config_mgr.config.general.active_layout, muted)),
         ]
-        .spacing(12);
+        .spacing(10);
 
         let toggle_keys = ["Ctrl+Space", "Shift+Space", "Right Alt", "F12"];
-        let mut key_row = row![text("Switch Shortcut:").size(14).width(Length::Fill)].spacing(6);
+        let mut key_row = row![text("Switch Shortcut").size(14).width(Length::Fill)].spacing(6);
         for tk in toggle_keys {
             let active = self.config_mgr.config.general.toggle_key == tk;
             key_row = key_row.push(
@@ -624,13 +628,17 @@ impl LekhaniSettingsApp {
                     .on_press(Message::SetToggleKey(tk.to_string())),
             );
         }
+        list = list.push(section_label(dark, "SWITCH SHORTCUT"));
         list = list.push(card(dark, key_row.align_y(Alignment::Center)));
 
         let fixed = &self.config_mgr.config.fixed;
+        list = list.push(section_label(dark, "FIXED LAYOUT BEHAVIOR"));
         list = list.push(card(
             dark,
             column![
-                text("Fixed Layout Behavior (National / Probhat / UniJoy)").size(15),
+                text("Applies to National, Probhat, and UniJoy")
+                    .size(12)
+                    .color(muted),
                 toggle_inline(
                     dark,
                     "Auto Vowel Forming",
@@ -659,8 +667,6 @@ impl LekhaniSettingsApp {
             ]
             .spacing(10),
         ));
-        list = list.push(section_label(dark, "KEYBOARD QUICK REFERENCE"));
-        list = list.push(card(dark, layout_reference_view(&self.config_mgr.config.general.active_layout, muted)));
         list.into()
     }
 
@@ -686,7 +692,7 @@ impl LekhaniSettingsApp {
         }
 
         column![
-            text("Tools & Reference").size(24),
+            text("Tools & Reference").size(22),
             card(
                 dark,
                 column![
@@ -736,7 +742,7 @@ impl LekhaniSettingsApp {
         let dark = self.dark();
         let query = self.dict_search.trim().to_lowercase();
         let mut col = column![
-            text("Personal Dictionary & Shortcuts").size(24),
+            text("Personal Dictionary & Shortcuts").size(22),
             card(
                 dark,
                 column![
@@ -840,7 +846,7 @@ impl LekhaniSettingsApp {
         let dark = self.dark();
         let muted = theme::muted_text(dark);
         column![
-            text("Backup & About").size(24),
+            text("Backup & About").size(22),
             card(
                 dark,
                 column![
@@ -873,7 +879,7 @@ impl LekhaniSettingsApp {
                             .on_press(Message::ResetLearnedMemory),
                     ]
                     .align_y(Alignment::Center),
-                    horizontal_rule(1),
+                    hairline_rule(dark),
                     row![
                         text("Restore Default Settings").size(14).width(Length::Fill),
                         button(text("Restore Defaults").size(12))
@@ -909,6 +915,51 @@ fn read_sorted_user_dict(session: &InputSession) -> Vec<(String, String)> {
         .collect();
     dict.sort_by(|a, b| a.0.cmp(&b.0));
     dict
+}
+
+fn layout_group_view<'a>(
+    dark: bool,
+    active_layout: &str,
+    items: &[(&'static str, &'static str)],
+    muted: iced::Color,
+) -> Element<'a, Message> {
+    let mut rows = column![].spacing(4);
+    for (idx, (name, desc)) in items.iter().enumerate() {
+        if idx > 0 {
+            rows = rows.push(hairline_rule(dark));
+        }
+        let is_active = active_layout == *name;
+        let mut row_content = row![
+            container("")
+                .width(14)
+                .height(14)
+                .style(theme::radio_dot_style(dark, is_active)),
+            column![text(*name).size(14), text(*desc).size(12).color(muted)]
+                .spacing(2)
+                .width(Length::Fill),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+        if is_active {
+            row_content = row_content.push(
+                container(text("Active").size(11))
+                    .padding([3, 8])
+                    .style(theme::active_badge_style(dark)),
+            );
+        }
+        rows = rows.push(
+            button(row_content)
+                .padding([8, 10])
+                .width(Length::Fill)
+                .style(theme::layout_row_button_style(dark, is_active))
+                .on_press(Message::SelectLayout((*name).to_string())),
+        );
+    }
+    rows.into()
+}
+
+fn hairline_rule<'a>(dark: bool) -> Element<'a, Message> {
+    horizontal_rule(1).style(theme::rule_style(dark)).into()
 }
 
 fn section_label<'a>(dark: bool, label: &'a str) -> Element<'a, Message> {

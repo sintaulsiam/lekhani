@@ -1,4 +1,4 @@
-use iced::widget::{button, container, svg, text_input, toggler};
+use iced::widget::{button, container, rule, svg, text_input, toggler};
 use iced::{Background, Border, Color, Theme};
 
 pub fn build_theme(dark: bool) -> Theme {
@@ -264,6 +264,100 @@ pub fn input_style(dark: bool) -> impl Fn(&Theme, text_input::Status) -> text_in
             },
             selection: Color::from_rgba8(0x10, 0xB9, 0x81, 0.25),
         }
+    }
+}
+
+pub fn rule_style(dark: bool) -> impl Fn(&Theme) -> rule::Style {
+    move |_| rule::Style {
+        color: if dark {
+            Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.06)
+        } else {
+            Color::from_rgba8(0x0F, 0x17, 0x2A, 0.07)
+        },
+        width: 1,
+        radius: 0.0.into(),
+        fill_mode: rule::FillMode::Full,
+    }
+}
+
+pub fn layout_row_button_style(
+    dark: bool,
+    active: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let bg = if active {
+            Color::from_rgba8(0x10, 0xB9, 0x81, if dark { 0.12 } else { 0.10 })
+        } else if hovered {
+            if dark {
+                Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.04)
+            } else {
+                Color::from_rgba8(0x0F, 0x17, 0x2A, 0.04)
+            }
+        } else {
+            Color::TRANSPARENT
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: if dark {
+                Color::from_rgb8(0xED, 0xF0, 0xF5)
+            } else {
+                Color::from_rgb8(0x11, 0x18, 0x27)
+            },
+            border: Border {
+                color: if active {
+                    Color::from_rgba8(0x10, 0xB9, 0x81, 0.35)
+                } else {
+                    Color::TRANSPARENT
+                },
+                width: if active { 1.0 } else { 0.0 },
+                radius: 8.0.into(),
+            },
+            ..Default::default()
+        }
+    }
+}
+
+pub fn radio_dot_style(dark: bool, active: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(if active {
+            accent()
+        } else {
+            Color::TRANSPARENT
+        })),
+        border: Border {
+            color: if active {
+                accent()
+            } else if dark {
+                Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.28)
+            } else {
+                Color::from_rgba8(0x0F, 0x17, 0x2A, 0.28)
+            },
+            width: 1.5,
+            radius: 7.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn active_badge_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(Color::from_rgba8(
+            0x10,
+            0xB9,
+            0x81,
+            if dark { 0.16 } else { 0.14 },
+        ))),
+        text_color: Some(if dark {
+            Color::from_rgb8(0x6E, 0xE7, 0xB7)
+        } else {
+            Color::from_rgb8(0x04, 0x78, 0x57)
+        }),
+        border: Border {
+            radius: 5.0.into(),
+            ..Default::default()
+        },
+        ..Default::default()
     }
 }
 
