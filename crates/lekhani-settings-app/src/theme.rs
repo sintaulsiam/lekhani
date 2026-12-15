@@ -1,5 +1,5 @@
 use iced::widget::{button, container, text_input};
-use iced::{Background, Border, Color, Shadow, Theme, Vector};
+use iced::{Background, Border, Color, Theme};
 
 pub fn build_theme(dark: bool) -> Theme {
     let palette = if dark {
@@ -75,16 +75,7 @@ pub fn glass_card_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
         border: Border {
             color: glass_border(dark),
             width: 1.0,
-            radius: 14.0.into(),
-        },
-        shadow: Shadow {
-            color: if dark {
-                Color::from_rgba8(0x00, 0x00, 0x00, 0.32)
-            } else {
-                Color::from_rgba8(0x0F, 0x17, 0x2A, 0.06)
-            },
-            offset: Vector::new(0.0, 4.0),
-            blur_radius: 16.0,
+            radius: 12.0.into(),
         },
         ..Default::default()
     }
@@ -93,23 +84,14 @@ pub fn glass_card_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
 pub fn hero_glass_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(if dark {
-            Color::from_rgba8(0x14, 0x1B, 0x24, 0.86)
+            Color::from_rgba8(0x14, 0x1B, 0x24, 0.92)
         } else {
-            Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.92)
+            Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.96)
         })),
         border: Border {
-            color: Color::from_rgba8(0x10, 0xB9, 0x81, 0.30),
+            color: Color::from_rgba8(0x10, 0xB9, 0x81, 0.32),
             width: 1.0,
             radius: 14.0.into(),
-        },
-        shadow: Shadow {
-            color: if dark {
-                Color::from_rgba8(0x00, 0x00, 0x00, 0.30)
-            } else {
-                Color::from_rgba8(0x0F, 0x17, 0x2A, 0.06)
-            },
-            offset: Vector::new(0.0, 4.0),
-            blur_radius: 14.0,
         },
         ..Default::default()
     }
