@@ -18,7 +18,7 @@ pub fn main() -> iced::Result {
     )
     .theme(LekhaniSettingsApp::theme)
     .window(window::Settings {
-        size: iced::Size::new(880.0, 680.0),
+        size: iced::Size::new(760.0, 560.0),
         transparent: false,
         icon: window::icon::from_file_data(include_bytes!("../../../data/icons/128.png"), None)
             .ok(),
@@ -411,29 +411,27 @@ impl LekhaniSettingsApp {
         let muted = theme::muted_text(dark);
 
         let nav = column![
-            text("Lekhani").size(22),
-            text("Desktop Settings").size(12).color(muted),
-            Space::with_height(14),
-            self.nav_btn("Home", Tab::Home),
-            self.nav_btn("Layouts & Fixed", Tab::Layouts),
-            self.nav_btn("Tools & Conjuncts", Tab::Tools),
-            self.nav_btn("Dictionary", Tab::Dictionary),
-            self.nav_btn("Preferences", Tab::Preferences),
-            self.nav_btn("Backup & About", Tab::Backup),
+            text("Lekhani").size(19),
+            text("Settings").size(11).color(muted),
+            Space::with_height(10),
+            self.nav_btn("Home", Tab::Home, r#"<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>"#),
+            self.nav_btn("Layouts & Fixed", Tab::Layouts, r#"<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>"#),
+            self.nav_btn("Tools & Conjuncts", Tab::Tools, r#"<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>"#),
+            self.nav_btn("Dictionary", Tab::Dictionary, r#"<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>"#),
+            self.nav_btn("Preferences", Tab::Preferences, r#"<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>"#),
+            self.nav_btn("Backup & About", Tab::Backup, r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>"#),
             Space::with_height(Length::Fill),
-            horizontal_rule(1),
-            Space::with_height(8),
             text(if self.status_note.is_empty() {
-                "100% Offline • Zero Telemetry"
+                "Offline • Zero Telemetry"
             } else {
                 &self.status_note
             })
             .size(11)
             .color(muted),
         ]
-        .spacing(6)
-        .padding(16)
-        .width(210);
+        .spacing(4)
+        .padding(14)
+        .width(200);
 
         let body: Element<'_, Message> = match self.active_tab {
             Tab::Home => self.view_home(),
@@ -456,14 +454,28 @@ impl LekhaniSettingsApp {
         .into()
     }
 
-    fn nav_btn<'a>(&self, label: &'a str, tab: Tab) -> Element<'a, Message> {
+    fn nav_btn<'a>(&self, label: &'a str, tab: Tab, svg_path: &str) -> Element<'a, Message> {
         let active = self.active_tab == tab;
-        button(text(label).size(14))
-            .width(Length::Fill)
-            .padding([10, 12])
-            .style(theme::nav_button_style(self.dark(), active))
-            .on_press(Message::SelectTab(tab))
-            .into()
+        let dark = self.dark();
+        let icon_color = if active {
+            if dark {
+                iced::Color::WHITE
+            } else {
+                iced::Color::from_rgb8(0x11, 0x18, 0x27)
+            }
+        } else {
+            theme::muted_text(dark)
+        };
+        button(
+            row![theme::nav_svg(svg_path, icon_color), text(label).size(13)]
+                .spacing(10)
+                .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding([8, 10])
+        .style(theme::nav_button_style(dark, active))
+        .on_press(Message::SelectTab(tab))
+        .into()
     }
 
     fn view_home(&self) -> Element<'_, Message> {
@@ -487,81 +499,123 @@ impl LekhaniSettingsApp {
 
         let segmented_mode = container(
             row![
-                button(text("Smart").size(13))
-                    .padding([6, 14])
+                button(text("Smart").size(12))
+                    .padding([5, 12])
                     .style(theme::pill_button_style(dark, !classic))
                     .on_press(Message::SetClassicMode(false)),
-                button(text("Classic").size(13))
-                    .padding([6, 14])
+                button(text("Classic").size(12))
+                    .padding([5, 12])
                     .style(theme::pill_button_style(dark, classic))
                     .on_press(Message::SetClassicMode(true)),
             ]
-            .spacing(4),
+            .spacing(3),
         )
-        .padding(4)
+        .padding(3)
         .style(theme::segmented_track_style(dark));
 
         let preview_widget: Element<'_, Message> = if self.test_preview.is_empty() {
-            text("Preview appears here").size(14).color(muted).into()
+            text("Type above to preview phonetic output").size(13).color(muted).into()
         } else {
-            text(&self.test_preview).size(20).into()
+            text(&self.test_preview).size(19).into()
         };
 
         let mut test_col = column![
-            text("Live Phonetic Test").size(16),
+            text("Live Phonetic Test").size(14),
             text_input(
-                "Type Banglish here (e.g. amar sonar bangla, bapar, koromta)...",
+                "e.g. amar sonar bangla, bapar, koromta...",
                 &self.test_raw
             )
             .style(theme::input_style(dark))
             .on_input(Message::TestInputChanged)
-            .padding(10),
+            .padding(9),
             preview_widget,
         ]
-        .spacing(10);
+        .spacing(8);
         if !self.test_candidates.is_empty() {
             test_col = test_col.push(cand_row);
         }
 
         column![
-            text("Home").size(24),
-            container(
+            text("Home").size(20),
+            card(
+                dark,
                 column![
                     row![
                         column![
-                            text(self.config_mgr.config.general.active_layout.clone()).size(19),
+                            text("Active Layout").size(13).color(muted),
+                            text(self.config_mgr.config.general.active_layout.clone()).size(16),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        button(text("Change").size(12))
+                            .padding([6, 12])
+                            .style(theme::pill_button_style(dark, false))
+                            .on_press(Message::SelectTab(Tab::Layouts)),
+                    ]
+                    .align_y(Alignment::Center),
+                    horizontal_rule(1),
+                    row![
+                        column![
+                            text("Engine Mode").size(14),
                             text(if classic {
-                                "Classic Mode (Zero AI) • Deterministic Slot 0"
+                                "Deterministic Slot 0 • Static Slots 1–5"
                             } else {
-                                "Smart Mode • Context & Orthographic Recovery"
+                                "Context ranking & orthographic recovery"
                             })
-                            .size(13)
+                            .size(12)
                             .color(muted),
                         ]
-                        .spacing(4)
+                        .spacing(2)
                         .width(Length::Fill),
                         segmented_mode,
                     ]
                     .align_y(Alignment::Center),
-                    row![
-                        stat_tile(dark, "Shortcuts", &self.user_dict.len().to_string()),
-                        stat_tile(dark, "Learned Words", &self.learned_words_count.to_string()),
-                        stat_tile(dark, "Phrases", &self.learned_bigrams_count.to_string()),
-                    ]
-                    .spacing(10),
+                    horizontal_rule(1),
+                    text(format!(
+                        "{} shortcuts  •  {} learned words  •  {} phrases",
+                        self.user_dict.len(),
+                        self.learned_words_count,
+                        self.learned_bigrams_count
+                    ))
+                    .size(12)
+                    .color(muted),
                 ]
-                .spacing(14)
-            )
-            .padding(18)
-            .width(Length::Fill)
-            .style(theme::hero_glass_style(dark)),
+                .spacing(12)
+            ),
             card(dark, test_col),
-            row![
-                quick_action_tile(dark, "Layouts & Fixed", "Switch layouts & mode", Tab::Layouts),
-                quick_action_tile(dark, "Bijoy & Conjuncts", "Converter & reference", Tab::Tools),
-                quick_action_tile(dark, "Dictionary", "Custom shortcuts", Tab::Dictionary),
-            ]
-            .spacing(12),
+            card(
+                dark,
+                column![
+                    row![
+                        column![
+                            text("Bijoy Converter & Conjuncts").size(14),
+                            text("Convert Bijoy/Unicode or browse যুক্তবর্ণ").size(12).color(muted),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        button(text("Open Tools").size(12))
+                            .padding([6, 12])
+                            .style(theme::pill_button_style(dark, false))
+                            .on_press(Message::SelectTab(Tab::Tools)),
+                    ]
+                    .align_y(Alignment::Center),
+                    horizontal_rule(1),
+                    row![
+                        column![
+                            text("Personal Dictionary").size(14),
+                            text("Manage custom Banglish shortcuts").size(12).color(muted),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        button(text("Open Dictionary").size(12))
+                            .padding([6, 12])
+                            .style(theme::pill_button_style(dark, false))
+                            .on_press(Message::SelectTab(Tab::Dictionary)),
+                    ]
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(12)
+            ),
         ]
         .spacing(14)
         .into()
@@ -579,23 +633,30 @@ impl LekhaniSettingsApp {
             ("UniJoy", "Traditional Bijoy-style fixed layout"),
         ];
 
-        let mut list = column![text("Layouts & Fixed Options").size(24)].spacing(10);
-        for (name, desc) in layouts {
-            let is_active = self.config_mgr.config.general.active_layout == name;
-            list = list.push(card(
-                dark,
+        let mut layout_rows = column![].spacing(10);
+        for (idx, (name, desc)) in layouts.iter().enumerate() {
+            if idx > 0 {
+                layout_rows = layout_rows.push(horizontal_rule(1));
+            }
+            let is_active = self.config_mgr.config.general.active_layout == *name;
+            layout_rows = layout_rows.push(
                 row![
-                    column![text(name).size(15), text(desc).size(12).color(muted)]
+                    column![text(*name).size(14), text(*desc).size(12).color(muted)]
                         .spacing(2)
                         .width(Length::Fill),
-                    button(text(if is_active { "Active" } else { "Select" }).size(13))
-                        .padding([7, 14])
+                    button(text(if is_active { "Active" } else { "Select" }).size(12))
+                        .padding([6, 12])
                         .style(theme::pill_button_style(dark, is_active))
-                        .on_press(Message::SelectLayout(name.to_string())),
+                        .on_press(Message::SelectLayout((*name).to_string())),
                 ]
                 .align_y(Alignment::Center),
-            ));
+            );
         }
+        let mut list = column![
+            text("Layouts & Fixed Options").size(20),
+            card(dark, layout_rows),
+        ]
+        .spacing(12);
 
         let toggle_keys = ["Ctrl+Space", "Shift+Space", "Right Alt", "F12"];
         let mut key_row = row![text("Switch Shortcut:").size(14).width(Length::Fill)].spacing(6);
@@ -909,42 +970,10 @@ fn toggle_inline<'a>(
     .into()
 }
 
-fn quick_action_tile<'a>(
-    dark: bool,
-    title: &'a str,
-    subtitle: &'a str,
-    tab: Tab,
-) -> Element<'a, Message> {
-    let muted = theme::muted_text(dark);
-    button(
-        column![text(title).size(14), text(subtitle).size(11).color(muted)].spacing(3),
-    )
-    .padding([14, 16])
-    .width(Length::Fill)
-    .style(theme::action_tile_style(dark))
-    .on_press(Message::SelectTab(tab))
-    .into()
-}
-
-fn stat_tile<'a>(dark: bool, label: &'a str, value: &str) -> Element<'a, Message> {
-    let muted = theme::muted_text(dark);
-    container(
-        column![
-            text(value.to_string()).size(18),
-            text(label).size(11).color(muted),
-        ]
-        .spacing(2),
-    )
-    .padding([10, 12])
-    .width(Length::Fill)
-    .style(theme::stat_tile_style(dark))
-    .into()
-}
-
 fn card<'a>(dark: bool, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(content)
         .padding(16)
         .width(Length::Fill)
-        .style(theme::glass_card_style(dark))
+        .style(theme::group_style(dark))
         .into()
 }
