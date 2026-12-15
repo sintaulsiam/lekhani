@@ -1,8 +1,8 @@
 mod theme;
 
 use iced::widget::{
-    button, column, container, horizontal_rule, row, scrollable, text, text_input, toggler,
-    vertical_rule, Space,
+    button, column, container, horizontal_rule, image, row, scrollable, text, text_input,
+    toggler, vertical_rule, Space,
 };
 use iced::{window, Alignment, Element, Length, Task, Theme};
 use lekhani_core::conjuncts::{ConjunctCatalog, ConjunctInfo};
@@ -410,10 +410,24 @@ impl LekhaniSettingsApp {
         let dark = self.dark();
         let muted = theme::muted_text(dark);
 
+        let logo = image(image::Handle::from_bytes(
+            include_bytes!("../../../data/icons/64.png").as_slice(),
+        ))
+        .width(28)
+        .height(28);
+
         let nav = column![
-            text("Lekhani").size(19),
-            text("Settings").size(11).color(muted),
-            Space::with_height(10),
+            row![
+                logo,
+                column![
+                    text("Lekhani").size(17),
+                    text("Settings").size(11).color(muted),
+                ]
+                .spacing(1),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+            Space::with_height(12),
             self.nav_btn("Home", Tab::Home, r#"<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>"#),
             self.nav_btn("Layouts & Fixed", Tab::Layouts, r#"<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>"#),
             self.nav_btn("Tools & Conjuncts", Tab::Tools, r#"<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>"#),
@@ -422,7 +436,7 @@ impl LekhaniSettingsApp {
             self.nav_btn("Backup & About", Tab::Backup, r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>"#),
             Space::with_height(Length::Fill),
             text(if self.status_note.is_empty() {
-                "Offline • Zero Telemetry"
+                "Version 1.2.0"
             } else {
                 &self.status_note
             })
@@ -485,13 +499,8 @@ impl LekhaniSettingsApp {
 
         let mut cand_row = row![].spacing(8);
         for (i, cand) in self.test_candidates.iter().enumerate() {
-            let label = if i == 0 {
-                format!("{cand}  •  Slot 0")
-            } else {
-                cand.clone()
-            };
             cand_row = cand_row.push(
-                container(text(label).size(13))
+                container(text(cand).size(13))
                     .padding([6, 12])
                     .style(theme::chip_style(dark, i == 0)),
             );
@@ -558,9 +567,9 @@ impl LekhaniSettingsApp {
                         column![
                             text("Engine Mode").size(14),
                             text(if classic {
-                                "Deterministic Slot 0 • Static Slots 1–5"
+                                "Exact phonetic rules • No AI autocorrect"
                             } else {
-                                "Context ranking & orthographic recovery"
+                                "Context-aware spelling & suggestions"
                             })
                             .size(12)
                             .color(muted),
@@ -929,13 +938,7 @@ impl LekhaniSettingsApp {
                 dark,
                 column![
                     text("Lekhani Desktop").size(16),
-                    text("100% Offline • Zero Telemetry • Pure Rust").size(13).color(muted),
-                    text(format!(
-                        "Autocorrect file: {}",
-                        self.config_mgr.get_user_autocorrect_path().display()
-                    ))
-                    .size(12)
-                    .color(muted),
+                    text("Version 1.2.0 • Bengali Keyboard").size(13).color(muted),
                 ]
                 .spacing(4)
             ),
