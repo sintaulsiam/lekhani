@@ -18,7 +18,7 @@ pub fn main() -> iced::Result {
     )
     .theme(LekhaniSettingsApp::theme)
     .window(window::Settings {
-        size: iced::Size::new(760.0, 560.0),
+        size: iced::Size::new(780.0, 610.0),
         transparent: false,
         icon: window::icon::from_file_data(include_bytes!("../../../data/icons/128.png"), None)
             .ok(),
@@ -480,10 +480,15 @@ impl LekhaniSettingsApp {
         } else {
             theme::muted_text(dark)
         };
+        let indicator = container(Space::new(3, 16)).style(theme::nav_indicator_style(active));
         button(
-            row![theme::nav_svg(svg_path, icon_color), text(label).size(13)]
-                .spacing(10)
-                .align_y(Alignment::Center),
+            row![
+                indicator,
+                theme::nav_svg(svg_path, icon_color),
+                text(label).size(13),
+            ]
+            .spacing(9)
+            .align_y(Alignment::Center),
         )
         .width(Length::Fill)
         .padding([8, 10])
@@ -545,7 +550,8 @@ impl LekhaniSettingsApp {
         }
 
         column![
-            text("Home").size(20),
+            text("Home").size(22),
+            section_label(dark, "ACTIVE INPUT"),
             card(
                 dark,
                 column![
@@ -591,6 +597,7 @@ impl LekhaniSettingsApp {
                 ]
                 .spacing(12)
             ),
+            section_label(dark, "PLAYGROUND & SHORTCUTS"),
             card(dark, test_col),
             card(
                 dark,
@@ -686,22 +693,26 @@ impl LekhaniSettingsApp {
             column![
                 text("Fixed Layout Behavior (National / Probhat / UniJoy)").size(15),
                 toggle_inline(
+                    dark,
                     "Auto Vowel Forming",
                     fixed.auto_vowel_forming,
                     Message::ToggleFixedAutoVowel,
                 ),
                 toggle_inline(
+                    dark,
                     "Auto Chandra Position",
                     fixed.auto_chandra_position,
                     Message::ToggleFixedAutoChandra,
                 ),
                 toggle_inline(
+                    dark,
                     "Traditional Kar",
                     fixed.traditional_kar,
                     Message::ToggleFixedTraditionalKar,
                 ),
-                toggle_inline("Old Reph", fixed.old_reph, Message::ToggleFixedOldReph),
+                toggle_inline(dark, "Old Reph", fixed.old_reph, Message::ToggleFixedOldReph),
                 toggle_inline(
+                    dark,
                     "Bengali Numberpad",
                     fixed.numberpad,
                     Message::ToggleFixedNumberpad,
@@ -840,47 +851,47 @@ impl LekhaniSettingsApp {
         let dark = self.dark();
         let cfg = &self.config_mgr.config;
         column![
-            text("Preferences").size(24),
+            text("Preferences").size(22),
+            section_label(dark, "ENGINE & PREDICTIONS"),
             card(
                 dark,
                 column![
-                    text("Engine & Predictions").size(15),
-                    toggle_inline("Classic Mode (Zero AI)", self.is_classic(), Message::SetClassicMode),
-                    toggle_inline("Use Dictionary", cfg.phonetic.use_dictionary, Message::ToggleUseDict),
-                    toggle_inline("Include English Suggestions", cfg.phonetic.include_english, Message::ToggleIncludeEng),
-                    toggle_inline("Suggest Next Words", cfg.phonetic.enable_predictive_next_words, Message::TogglePredictiveNext),
-                    toggle_inline("Common Phrase Completion", cfg.phonetic.enable_phrase_prediction, Message::TogglePhrasePrediction),
-                    toggle_inline("Repeated Words (দ্বিরুক্ত)", cfg.phonetic.enable_reduplication, Message::ToggleReduplication),
-                    toggle_inline("Quick Math & Date Tools", cfg.phonetic.enable_dynamic_macros, Message::ToggleDynamicMacros),
+                    toggle_inline(dark, "Classic Mode (Zero AI)", self.is_classic(), Message::SetClassicMode),
+                    toggle_inline(dark, "Use Dictionary", cfg.phonetic.use_dictionary, Message::ToggleUseDict),
+                    toggle_inline(dark, "Include English Suggestions", cfg.phonetic.include_english, Message::ToggleIncludeEng),
+                    toggle_inline(dark, "Suggest Next Words", cfg.phonetic.enable_predictive_next_words, Message::TogglePredictiveNext),
+                    toggle_inline(dark, "Common Phrase Completion", cfg.phonetic.enable_phrase_prediction, Message::TogglePhrasePrediction),
+                    toggle_inline(dark, "Repeated Words (দ্বিরুক্ত)", cfg.phonetic.enable_reduplication, Message::ToggleReduplication),
+                    toggle_inline(dark, "Quick Math & Date Tools", cfg.phonetic.enable_dynamic_macros, Message::ToggleDynamicMacros),
                 ]
                 .spacing(10)
             ),
+            section_label(dark, "SMART ASSISTANCE"),
             card(
                 dark,
                 column![
-                    text("Smart Typing Assistance").size(15),
-                    toggle_inline("Code & URL Shield", cfg.phonetic.enable_code_shield, Message::ToggleCodeShield),
-                    toggle_inline("Auto-Separate Joined Words", cfg.phonetic.enable_word_segmentation, Message::ToggleWordSegmentation),
-                    toggle_inline("Colloquial & Dialects", cfg.phonetic.enable_colloquial_dialects, Message::ToggleColloquialDialects),
-                    toggle_inline("Chat Shortcuts", cfg.phonetic.enable_banglish_shorthand, Message::ToggleBanglishShorthand),
-                    toggle_inline("Auto Dari (.)", cfg.general.auto_dari, Message::ToggleAutoDari),
-                    toggle_inline("Enter Closes Candidate Window", cfg.phonetic.enter_key_closes_candidate_window, Message::ToggleEnterCloses),
+                    toggle_inline(dark, "Code & URL Shield", cfg.phonetic.enable_code_shield, Message::ToggleCodeShield),
+                    toggle_inline(dark, "Auto-Separate Joined Words", cfg.phonetic.enable_word_segmentation, Message::ToggleWordSegmentation),
+                    toggle_inline(dark, "Colloquial & Dialects", cfg.phonetic.enable_colloquial_dialects, Message::ToggleColloquialDialects),
+                    toggle_inline(dark, "Chat Shortcuts", cfg.phonetic.enable_banglish_shorthand, Message::ToggleBanglishShorthand),
+                    toggle_inline(dark, "Auto Dari (.)", cfg.general.auto_dari, Message::ToggleAutoDari),
+                    toggle_inline(dark, "Enter Closes Candidate Window", cfg.phonetic.enter_key_closes_candidate_window, Message::ToggleEnterCloses),
                 ]
                 .spacing(10)
             ),
+            section_label(dark, "APPEARANCE & SYSTEM"),
             card(
                 dark,
                 column![
-                    text("Appearance & System").size(15),
-                    toggle_inline("Horizontal Candidate Strip", cfg.ui.horizontal_candidates, Message::ToggleHorizontalCandidates),
-                    toggle_inline("Show On-Screen Indicator (OSD)", cfg.general.show_osd, Message::ToggleShowOsd),
-                    toggle_inline("Check for Updates", cfg.general.check_updates, Message::ToggleCheckUpdates),
-                    toggle_inline("Dark Mode", cfg.ui.dark_mode, Message::ToggleDarkMode),
+                    toggle_inline(dark, "Horizontal Candidate Strip", cfg.ui.horizontal_candidates, Message::ToggleHorizontalCandidates),
+                    toggle_inline(dark, "Show On-Screen Indicator (OSD)", cfg.general.show_osd, Message::ToggleShowOsd),
+                    toggle_inline(dark, "Check for Updates", cfg.general.check_updates, Message::ToggleCheckUpdates),
+                    toggle_inline(dark, "Dark Mode", cfg.ui.dark_mode, Message::ToggleDarkMode),
                 ]
                 .spacing(10)
             ),
         ]
-        .spacing(12)
+        .spacing(10)
         .into()
     }
 
@@ -960,14 +971,24 @@ fn read_sorted_user_dict(session: &InputSession) -> Vec<(String, String)> {
     dict
 }
 
+fn section_label<'a>(dark: bool, label: &'a str) -> Element<'a, Message> {
+    text(label)
+        .size(11)
+        .color(theme::muted_text(dark))
+        .into()
+}
+
 fn toggle_inline<'a>(
+    dark: bool,
     label: &'a str,
     checked: bool,
     on_toggle: fn(bool) -> Message,
 ) -> Element<'a, Message> {
     row![
         text(label).size(14).width(Length::Fill),
-        toggler(checked).on_toggle(on_toggle),
+        toggler(checked)
+            .style(theme::toggler_style(dark))
+            .on_toggle(on_toggle),
     ]
     .align_y(Alignment::Center)
     .into()

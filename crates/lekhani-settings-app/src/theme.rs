@@ -1,38 +1,50 @@
-use iced::widget::{button, container, svg, text_input};
+use iced::widget::{button, container, svg, text_input, toggler};
 use iced::{Background, Border, Color, Theme};
 
 pub fn build_theme(dark: bool) -> Theme {
     let palette = if dark {
         iced::theme::Palette {
-            background: Color::from_rgb8(0x11, 0x13, 0x17),
-            text: Color::from_rgb8(0xEC, 0xEF, 0xF4),
-            primary: Color::from_rgb8(0x3B, 0x82, 0xF6),
+            background: Color::from_rgb8(0x0D, 0x10, 0x15),
+            text: Color::from_rgb8(0xED, 0xF0, 0xF5),
+            primary: Color::from_rgb8(0x10, 0xB9, 0x81),
             success: Color::from_rgb8(0x10, 0xB9, 0x81),
             danger: Color::from_rgb8(0xEF, 0x44, 0x44),
         }
     } else {
         iced::theme::Palette {
-            background: Color::from_rgb8(0xF3, 0xF4, 0xF6),
+            background: Color::from_rgb8(0xF4, 0xF5, 0xF7),
             text: Color::from_rgb8(0x11, 0x18, 0x27),
-            primary: Color::from_rgb8(0x25, 0x63, 0xEB),
+            primary: Color::from_rgb8(0x05, 0x96, 0x69),
             success: Color::from_rgb8(0x05, 0x96, 0x69),
             danger: Color::from_rgb8(0xDC, 0x26, 0x26),
         }
     };
     Theme::custom(
         if dark {
-            "Lekhani Desktop Dark"
+            "Lekhani Modern Dark"
         } else {
-            "Lekhani Desktop Light"
+            "Lekhani Modern Light"
         }
         .to_string(),
         palette,
     )
 }
 
+pub fn accent() -> Color {
+    Color::from_rgb8(0x10, 0xB9, 0x81)
+}
+
+pub fn hairline(dark: bool) -> Color {
+    if dark {
+        Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.06)
+    } else {
+        Color::from_rgba8(0x0F, 0x17, 0x2A, 0.07)
+    }
+}
+
 pub fn group_surface(dark: bool) -> Color {
     if dark {
-        Color::from_rgb8(0x19, 0x1C, 0x22)
+        Color::from_rgb8(0x16, 0x1A, 0x22)
     } else {
         Color::WHITE
     }
@@ -40,18 +52,18 @@ pub fn group_surface(dark: bool) -> Color {
 
 pub fn muted_text(dark: bool) -> Color {
     if dark {
-        Color::from_rgb8(0x8E, 0x96, 0xA4)
+        Color::from_rgb8(0x8A, 0x93, 0xA2)
     } else {
-        Color::from_rgb8(0x6B, 0x72, 0x80)
+        Color::from_rgb8(0x64, 0x74, 0x8B)
     }
 }
 
 pub fn sidebar_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(if dark {
-            Color::from_rgb8(0x14, 0x17, 0x1C)
+            Color::from_rgb8(0x10, 0x13, 0x19)
         } else {
-            Color::from_rgb8(0xEB, 0xED, 0xF0)
+            Color::from_rgb8(0xEA, 0xED, 0xF2)
         })),
         ..Default::default()
     }
@@ -61,8 +73,8 @@ pub fn group_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(group_surface(dark))),
         border: Border {
-            color: Color::TRANSPARENT,
-            width: 0.0,
+            color: hairline(dark),
+            width: 1.0,
             radius: 10.0.into(),
         },
         ..Default::default()
@@ -72,14 +84,29 @@ pub fn group_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
 pub fn segmented_track_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(if dark {
-            Color::from_rgb8(0x11, 0x13, 0x17)
+            Color::from_rgb8(0x0D, 0x10, 0x15)
         } else {
             Color::from_rgb8(0xE5, 0xE7, 0xEB)
         })),
         border: Border {
-            color: Color::TRANSPARENT,
-            width: 0.0,
+            color: hairline(dark),
+            width: 1.0,
             radius: 8.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn nav_indicator_style(active: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(if active {
+            accent()
+        } else {
+            Color::TRANSPARENT
+        })),
+        border: Border {
+            radius: 2.0.into(),
+            ..Default::default()
         },
         ..Default::default()
     }
@@ -88,15 +115,19 @@ pub fn segmented_track_style(dark: bool) -> impl Fn(&Theme) -> container::Style 
 pub fn chip_style(dark: bool, primary: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(if primary {
-            Color::from_rgba8(0x3B, 0x82, 0xF6, if dark { 0.22 } else { 0.14 })
+            Color::from_rgba8(0x10, 0xB9, 0x81, if dark { 0.18 } else { 0.14 })
         } else if dark {
-            Color::from_rgb8(0x22, 0x26, 0x2E)
+            Color::from_rgb8(0x1F, 0x24, 0x2E)
         } else {
             Color::from_rgb8(0xE5, 0xE7, 0xEB)
         })),
         border: Border {
-            color: Color::TRANSPARENT,
-            width: 0.0,
+            color: if primary {
+                Color::from_rgba8(0x10, 0xB9, 0x81, 0.45)
+            } else {
+                hairline(dark)
+            },
+            width: 1.0,
             radius: 14.0.into(),
         },
         ..Default::default()
@@ -108,15 +139,15 @@ pub fn nav_button_style(dark: bool, active: bool) -> impl Fn(&Theme, button::Sta
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let bg = if active {
             if dark {
-                Color::from_rgb8(0x25, 0x2A, 0x33)
+                Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.06)
             } else {
-                Color::from_rgb8(0xDC, 0xE0, 0xE6)
+                Color::from_rgba8(0x0F, 0x17, 0x2A, 0.06)
             }
         } else if hovered {
             if dark {
-                Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.04)
+                Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.035)
             } else {
-                Color::from_rgba8(0x00, 0x00, 0x00, 0.04)
+                Color::from_rgba8(0x0F, 0x17, 0x2A, 0.035)
             }
         } else {
             Color::TRANSPARENT
@@ -136,7 +167,7 @@ pub fn nav_button_style(dark: bool, active: bool) -> impl Fn(&Theme, button::Sta
             background: Some(Background::Color(bg)),
             text_color: fg,
             border: Border {
-                radius: 7.0.into(),
+                radius: 8.0.into(),
                 ..Default::default()
             },
             ..Default::default()
@@ -151,24 +182,20 @@ pub fn pill_button_style(
     move |_, status| {
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let bg = if active {
-            if dark {
-                Color::from_rgb8(0x3B, 0x82, 0xF6)
-            } else {
-                Color::from_rgb8(0x25, 0x63, 0xEB)
-            }
+            accent()
         } else if hovered {
             if dark {
-                Color::from_rgb8(0x2A, 0x2F, 0x3A)
+                Color::from_rgb8(0x27, 0x2D, 0x38)
             } else {
                 Color::from_rgb8(0xD1, 0xD5, 0xDB)
             }
         } else if dark {
-            Color::from_rgb8(0x22, 0x26, 0x2E)
+            Color::from_rgb8(0x1E, 0x23, 0x2C)
         } else {
             Color::from_rgb8(0xE5, 0xE7, 0xEB)
         };
         let fg = if active {
-            Color::WHITE
+            Color::from_rgb8(0x05, 0x26, 0x1B)
         } else if dark {
             Color::from_rgb8(0xE5, 0xE7, 0xEB)
         } else {
@@ -178,8 +205,9 @@ pub fn pill_button_style(
             background: Some(Background::Color(bg)),
             text_color: fg,
             border: Border {
-                radius: 6.0.into(),
-                ..Default::default()
+                color: if active { accent() } else { hairline(dark) },
+                width: 1.0,
+                radius: 7.0.into(),
             },
             ..Default::default()
         }
@@ -191,9 +219,9 @@ pub fn danger_button_style(dark: bool) -> impl Fn(&Theme, button::Status) -> but
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         button::Style {
             background: Some(Background::Color(if hovered {
-                Color::from_rgba8(0xEF, 0x44, 0x44, 0.25)
+                Color::from_rgba8(0xEF, 0x44, 0x44, 0.22)
             } else {
-                Color::from_rgba8(0xEF, 0x44, 0x44, 0.14)
+                Color::from_rgba8(0xEF, 0x44, 0x44, 0.12)
             })),
             text_color: if dark {
                 Color::from_rgb8(0xFC, 0xA5, 0xA5)
@@ -201,10 +229,43 @@ pub fn danger_button_style(dark: bool) -> impl Fn(&Theme, button::Status) -> but
                 Color::from_rgb8(0xB9, 0x1C, 0x1C)
             },
             border: Border {
-                radius: 6.0.into(),
-                ..Default::default()
+                color: Color::from_rgba8(0xEF, 0x44, 0x44, 0.28),
+                width: 1.0,
+                radius: 7.0.into(),
             },
             ..Default::default()
+        }
+    }
+}
+
+pub fn toggler_style(dark: bool) -> impl Fn(&Theme, toggler::Status) -> toggler::Style {
+    move |_, status| {
+        let is_toggled = matches!(
+            status,
+            toggler::Status::Active { is_toggled: true }
+                | toggler::Status::Hovered { is_toggled: true }
+        );
+        let bg = if is_toggled {
+            accent()
+        } else if dark {
+            Color::from_rgb8(0x27, 0x2C, 0x36)
+        } else {
+            Color::from_rgb8(0xCB, 0xD5, 0xE1)
+        };
+        let knob = if is_toggled {
+            Color::from_rgb8(0x05, 0x26, 0x1B)
+        } else if dark {
+            Color::from_rgb8(0xD1, 0xD5, 0xDB)
+        } else {
+            Color::WHITE
+        };
+        toggler::Style {
+            background: bg,
+            background_border_width: 0.0,
+            background_border_color: Color::TRANSPARENT,
+            foreground: knob,
+            foreground_border_width: 0.0,
+            foreground_border_color: Color::TRANSPARENT,
         }
     }
 }
@@ -214,27 +275,23 @@ pub fn input_style(dark: bool) -> impl Fn(&Theme, text_input::Status) -> text_in
         let focused = matches!(status, text_input::Status::Focused);
         text_input::Style {
             background: Background::Color(if dark {
-                Color::from_rgb8(0x11, 0x13, 0x17)
+                Color::from_rgb8(0x0D, 0x10, 0x15)
             } else {
-                Color::from_rgb8(0xF3, 0xF4, 0xF6)
+                Color::from_rgb8(0xF4, 0xF5, 0xF7)
             }),
             border: Border {
-                color: if focused {
-                    Color::from_rgb8(0x3B, 0x82, 0xF6)
-                } else {
-                    Color::TRANSPARENT
-                },
-                width: if focused { 1.5 } else { 0.0 },
-                radius: 7.0.into(),
+                color: if focused { accent() } else { hairline(dark) },
+                width: if focused { 1.5 } else { 1.0 },
+                radius: 8.0.into(),
             },
             icon: muted_text(dark),
             placeholder: muted_text(dark),
             value: if dark {
-                Color::from_rgb8(0xEC, 0xEF, 0xF4)
+                Color::from_rgb8(0xED, 0xF0, 0xF5)
             } else {
                 Color::from_rgb8(0x11, 0x18, 0x27)
             },
-            selection: Color::from_rgba8(0x3B, 0x82, 0xF6, 0.28),
+            selection: Color::from_rgba8(0x10, 0xB9, 0x81, 0.25),
         }
     }
 }
