@@ -8,12 +8,41 @@ use std::path::PathBuf;
 
 pub use layout::{LayoutInfo, LayoutManager};
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LayoutOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classic_mode: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_dictionary: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_english: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enable_predictive_next_words: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enter_key_closes_candidate_window: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_dari: Option<bool>,
+}
+
+impl LayoutOverride {
+    pub fn is_empty(&self) -> bool {
+        self.classic_mode.is_none()
+            && self.use_dictionary.is_none()
+            && self.include_english.is_none()
+            && self.enable_predictive_next_words.is_none()
+            && self.enter_key_closes_candidate_window.is_none()
+            && self.auto_dari.is_none()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppConfig {
     pub general: GeneralConfig,
     pub phonetic: PhoneticConfig,
     pub fixed: FixedConfig,
     pub ui: UiConfig,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub layout_overrides: std::collections::HashMap<String, LayoutOverride>,
 }
 
 fn default_toggle_key() -> String {
@@ -157,11 +186,87 @@ impl AppConfig {
         lower.contains("lps") || lower.contains("lekhani phonetic")
     }
 
+    pub fn global_classic_mode(&self) -> bool {
+        self.phonetic.strict_avro_mode || self.phonetic.ai_profile == AiProfile::Off
+    }
+
+    pub fn effective_classic_mode(&self, layout: &str) -> bool {
+        self.layout_overrides
+            .get(layout)
+            .and_then(|o| o.classic_mode)
+            .unwrap_or_else(|| self.global_classic_mode())
+    }
+
+    pub fn effective_use_dictionary(&self, layout: &str) -> bool {
+        self.layout_overrides
+            .get(layout)
+            .and_then(|o| o.use_dictionary)
+            .unwrap_or(self.phonetic.use_dictionary)
+    }
+
+    pub fn effective_include_english(&self, layout: &str) -> bool {
+        self.layout_overrides
+            .get(layout)
+            .and_then(|o| o.include_english)
+            .unwrap_or(self.phonetic.include_english)
+    }
+
+    pub fn effective_predictive_next_words(&self, layout: &str) -> bool {
+        self.layout_overrides
+            .get(layout)
+            .and_then(|o| o.enable_predictive_next_words)
+            .unwrap_or(self.phonetic.enable_predictive_next_words)
+    }
+
+    pub fn effective_enter_closes(&self, layout: &str) -> bool {
+        self.layout_overrides
+            .get(layout)
+            .and_then(|o| o.enter_key_closes_candidate_window)
+            .unwrap_or(self.phonetic.enter_key_closes_candidate_window)
+    }
+
+    pub fn effective_auto_dari(&self, layout: &str) -> bool {
+        self.layout_overrides
+            .get(layout)
+            .and_then(|o| o.auto_dari)
+            .unwrap_or(self.general.auto_dari)
+    }
+
+    pub fn has_layout_override(&self, layout: &str) -> bool {
+        self.layout_overrides
+            .get(layout)
+            .is_some_and(|o| !o.is_empty())
+    }
+
+    pub fn set_layout_override<F: FnOnce(&mut LayoutOverride)>(&mut self, layout: &str, f: F) {
+        let entry = self
+            .layout_overrides
+            .entry(layout.to_string())
+            .or_default();
+        f(entry);
+        if entry.is_empty() {
+            self.layout_overrides.remove(layout);
+        }
+    }
+
+    pub fn clear_layout_override(&mut self, layout: &str) {
+        self.layout_overrides.remove(layout);
+    }
+
     pub fn to_suggestion_config(&self) -> lekhani_core::PhoneticSuggestionConfig {
+        let active = &self.general.active_layout;
+        let classic = self.effective_classic_mode(active);
+        let ai_profile = if classic {
+            AiProfile::Off
+        } else if self.phonetic.ai_profile == AiProfile::Off {
+            AiProfile::Balanced
+        } else {
+            self.phonetic.ai_profile
+        };
         lekhani_core::PhoneticSuggestionConfig {
-            ai_profile: self.phonetic.ai_profile,
-            use_dictionary: self.phonetic.use_dictionary,
-            include_english: self.phonetic.include_english,
+            ai_profile,
+            use_dictionary: self.effective_use_dictionary(active),
+            include_english: self.effective_include_english(active),
             enable_code_shield: self.phonetic.enable_code_shield,
             enable_word_segmentation: self.phonetic.enable_word_segmentation,
             enable_colloquial_dialects: self.phonetic.enable_colloquial_dialects,
@@ -169,11 +274,11 @@ impl AppConfig {
             enable_reduplication: self.phonetic.enable_reduplication,
             enable_phrase_prediction: self.phonetic.enable_phrase_prediction,
             enable_dynamic_macros: self.phonetic.enable_dynamic_macros,
-            auto_dari: self.general.auto_dari,
+            auto_dari: self.effective_auto_dari(active),
             enable_bilingual_clitic: self.phonetic.enable_bilingual_clitic,
-            strict_avro_mode: self.phonetic.strict_avro_mode,
+            strict_avro_mode: classic,
             enable_pragyan: self.phonetic.enable_pragyan,
-            phonetic_grammar: if Self::is_lps_layout(&self.general.active_layout) {
+            phonetic_grammar: if Self::is_lps_layout(active) {
                 lekhani_core::PhoneticGrammar::Lps
             } else {
                 lekhani_core::PhoneticGrammar::AvroClassic
@@ -896,5 +1001,42 @@ mod tests {
             cfg.to_suggestion_config().phonetic_grammar,
             lekhani_core::PhoneticGrammar::Lps
         );
+    }
+
+    #[test]
+    fn test_layout_overrides_isolation_and_reset() {
+        let mut cfg = AppConfig::default();
+        assert!(!cfg.effective_classic_mode("Avro Phonetic"));
+        assert!(!cfg.effective_classic_mode("Lekhani Phonetic (LPS)"));
+
+        cfg.set_layout_override("Avro Phonetic", |o| {
+            o.classic_mode = Some(true);
+            o.use_dictionary = Some(false);
+        });
+        assert!(cfg.has_layout_override("Avro Phonetic"));
+        assert!(!cfg.has_layout_override("Lekhani Phonetic (LPS)"));
+        assert!(cfg.effective_classic_mode("Avro Phonetic"));
+        assert!(!cfg.effective_use_dictionary("Avro Phonetic"));
+        assert!(!cfg.effective_classic_mode("Lekhani Phonetic (LPS)"));
+        assert!(cfg.effective_use_dictionary("Lekhani Phonetic (LPS)"));
+
+        // Global default remains untouched
+        assert!(!cfg.global_classic_mode());
+        assert!(cfg.phonetic.use_dictionary);
+
+        // Switching active layout resolves its own override
+        cfg.general.active_layout = "Avro Phonetic".to_string();
+        let avro_sc = cfg.to_suggestion_config();
+        assert!(avro_sc.strict_avro_mode);
+        assert!(!avro_sc.use_dictionary);
+
+        cfg.general.active_layout = "Lekhani Phonetic (LPS)".to_string();
+        let lps_sc = cfg.to_suggestion_config();
+        assert!(!lps_sc.strict_avro_mode);
+        assert!(lps_sc.use_dictionary);
+
+        cfg.clear_layout_override("Avro Phonetic");
+        assert!(!cfg.has_layout_override("Avro Phonetic"));
+        assert!(!cfg.effective_classic_mode("Avro Phonetic"));
     }
 }
