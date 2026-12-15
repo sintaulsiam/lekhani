@@ -672,24 +672,8 @@ impl LekhaniSettingsApp {
                     layout_progress,
                 ),
             ),
-            section_label(dark, "KEYBOARD QUICK REFERENCE"),
-            card(dark, layout_reference_view(&self.config_mgr.config.general.active_layout, muted)),
         ]
         .spacing(10);
-
-        let toggle_keys = ["Ctrl+Space", "Shift+Space", "Right Alt", "F12"];
-        let mut key_row = row![text("Switch Shortcut").size(14).width(Length::Fill)].spacing(6);
-        for tk in toggle_keys {
-            let active = self.config_mgr.config.general.toggle_key == tk;
-            key_row = key_row.push(
-                button(text(tk).size(12))
-                    .padding([6, 10])
-                    .style(theme::pill_button_style(dark, active))
-                    .on_press(Message::SetToggleKey(tk.to_string())),
-            );
-        }
-        list = list.push(section_label(dark, "SWITCH SHORTCUT"));
-        list = list.push(card(dark, key_row.align_y(Alignment::Center)));
 
         let active_layout = &self.config_mgr.config.general.active_layout;
         let cfg = &self.config_mgr.config;
@@ -819,6 +803,26 @@ impl LekhaniSettingsApp {
                 .spacing(10),
             ));
         }
+
+        list = list.push(section_label(dark, "KEYBOARD QUICK REFERENCE"));
+        list = list.push(card(
+            dark,
+            layout_reference_view(&self.config_mgr.config.general.active_layout, muted),
+        ));
+
+        let toggle_keys = ["Ctrl+Space", "Shift+Space", "Right Alt", "F12"];
+        let mut key_row = row![text("Switch Shortcut").size(14).width(Length::Fill)].spacing(6);
+        for tk in toggle_keys {
+            let active = self.config_mgr.config.general.toggle_key == tk;
+            key_row = key_row.push(
+                button(text(tk).size(12))
+                    .padding([6, 10])
+                    .style(theme::pill_button_style(dark, active))
+                    .on_press(Message::SetToggleKey(tk.to_string())),
+            );
+        }
+        list = list.push(section_label(dark, "SWITCH SHORTCUT"));
+        list = list.push(card(dark, key_row.align_y(Alignment::Center)));
         list.into()
     }
 
