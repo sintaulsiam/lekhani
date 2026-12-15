@@ -187,8 +187,10 @@ void LekhaniAddon::activate(const InputMethodEntry &entry, InputContextEvent &ev
             lekhani_engine_set_layout(state->engine(), "Probhat");
         } else if (name.find("National") != std::string_view::npos || name.find("Jatiya") != std::string_view::npos) {
             lekhani_engine_set_layout(state->engine(), "National (Jatiya)");
-        } else if (name.find("Unijoy") != std::string_view::npos) {
-            lekhani_engine_set_layout(state->engine(), "Unijoy");
+        } else if (name.find("Unijoy") != std::string_view::npos || name.find("UniJoy") != std::string_view::npos) {
+            lekhani_engine_set_layout(state->engine(), "UniJoy");
+        } else if (name.find("Probaho") != std::string_view::npos) {
+            lekhani_engine_set_layout(state->engine(), "Lekhani Probaho");
         } else if (name.find("Borno") != std::string_view::npos) {
             lekhani_engine_set_layout(state->engine(), "Borno");
         } else if (name.find("LPS") != std::string_view::npos || name.find("LekhaniPhonetic") != std::string_view::npos) {
