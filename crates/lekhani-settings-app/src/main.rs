@@ -17,6 +17,7 @@ pub fn main() -> iced::Result {
         LekhaniSettingsApp::view,
     )
     .theme(LekhaniSettingsApp::theme)
+    .subscription(LekhaniSettingsApp::subscription)
     .window(window::Settings {
         size: iced::Size::new(760.0, 520.0),
         transparent: false,
@@ -44,6 +45,7 @@ enum Tab {
 
 #[derive(Debug, Clone)]
 enum Message {
+    Tick(std::time::Instant),
     SelectTab(Tab),
     SelectLayout(String),
     SetClassicMode(bool),
@@ -99,6 +101,10 @@ struct LekhaniSettingsApp {
     learned_words_count: usize,
     learned_bigrams_count: usize,
     status_note: String,
+    tab_anim: f32,
+    layout_anim: f32,
+    status_anim: f32,
+    last_tick: Option<std::time::Instant>,
 }
 
 impl LekhaniSettingsApp {
@@ -141,6 +147,10 @@ impl LekhaniSettingsApp {
                 learned_words_count,
                 learned_bigrams_count,
                 status_note: String::new(),
+                tab_anim: 1.0,
+                layout_anim: 1.0,
+                status_anim: 1.0,
+                last_tick: None,
             },
             Task::none(),
         )
@@ -164,10 +174,35 @@ impl LekhaniSettingsApp {
         self.config_mgr.save();
     }
 
+    fn subscription(&self) -> iced::Subscription<Message> {
+        if self.tab_anim < 1.0 || self.layout_anim < 1.0 || self.status_anim < 1.0 {
+            window::frames().map(Message::Tick)
+        } else {
+            iced::Subscription::none()
+        }
+    }
+
     fn update(&mut self, msg: Message) -> Task<Message> {
         match msg {
+            Message::Tick(now) => {
+                let dt = self
+                    .last_tick
+                    .map(|prev| now.duration_since(prev).as_secs_f32().min(0.05))
+                    .unwrap_or(1.0 / 60.0);
+                self.last_tick = Some(now);
+                self.tab_anim = (self.tab_anim + dt / 0.18).min(1.0);
+                self.layout_anim = (self.layout_anim + dt / 0.16).min(1.0);
+                self.status_anim = (self.status_anim + dt / 0.65).min(1.0);
+                if self.tab_anim >= 1.0 && self.layout_anim >= 1.0 && self.status_anim >= 1.0 {
+                    self.last_tick = None;
+                }
+            }
             Message::SelectTab(tab) => {
-                self.active_tab = tab;
+                if self.active_tab != tab {
+                    self.active_tab = tab;
+                    self.tab_anim = 0.0;
+                    self.last_tick = None;
+                }
             }
             Message::SelectLayout(name) => {
                 self.config_mgr.config.general.active_layout = name;
@@ -176,6 +211,9 @@ impl LekhaniSettingsApp {
                     "Active layout: {}",
                     self.config_mgr.config.general.active_layout
                 );
+                self.layout_anim = 0.0;
+                self.status_anim = 0.0;
+                self.last_tick = None;
             }
             Message::SetClassicMode(classic) => {
                 self.config_mgr.config.phonetic.strict_avro_mode = classic;
@@ -190,6 +228,8 @@ impl LekhaniSettingsApp {
                 } else {
                     "Smart Mode enabled".to_string()
                 };
+                self.status_anim = 0.0;
+                self.last_tick = None;
             }
             Message::SetToggleKey(k) => {
                 self.config_mgr.config.general.toggle_key = k;
@@ -419,7 +459,11 @@ impl LekhaniSettingsApp {
                 &self.status_note
             })
             .size(11)
-            .color(muted),
+            .color(if self.status_note.is_empty() {
+                muted
+            } else {
+                theme::lerp_color(theme::accent(), muted, ease_out_cubic(self.status_anim))
+            }),
         ]
         .spacing(4)
         .padding(14)
@@ -434,12 +478,15 @@ impl LekhaniSettingsApp {
             Tab::Backup => self.view_backup(),
         };
 
+        let glide_offset = (1.0 - ease_out_cubic(self.tab_anim)) * 12.0;
+        let animated_body = column![Space::with_height(glide_offset), body];
+
         row![
             container(nav)
                 .height(Length::Fill)
                 .style(theme::sidebar_style(dark)),
             vertical_rule(1),
-            container(scrollable(container(body).padding(24)))
+            container(scrollable(container(animated_body).padding(24)))
                 .width(Length::Fill)
                 .height(Length::Fill),
         ]
@@ -458,7 +505,10 @@ impl LekhaniSettingsApp {
         } else {
             theme::muted_text(dark)
         };
-        let indicator = container(Space::new(3, 16)).style(theme::nav_indicator_style(active));
+        let eased = ease_out_cubic(self.tab_anim);
+        let ind_height = if active { 4.0 + 12.0 * eased } else { 16.0 };
+        let indicator = container(Space::new(3, ind_height))
+            .style(theme::nav_indicator_style(active, eased));
         button(
             row![
                 indicator,
@@ -597,6 +647,7 @@ impl LekhaniSettingsApp {
             ("UniJoy", "Traditional Bijoy-style fixed layout"),
         ];
 
+        let layout_progress = ease_out_cubic(self.layout_anim);
         let mut list = column![
             text("Layouts & Fixed").size(22),
             section_label(dark, "PHONETIC"),
@@ -607,6 +658,7 @@ impl LekhaniSettingsApp {
                     &self.config_mgr.config.general.active_layout,
                     &phonetic_layouts,
                     muted,
+                    layout_progress,
                 ),
             ),
             section_label(dark, "FIXED & ERGONOMIC"),
@@ -617,6 +669,7 @@ impl LekhaniSettingsApp {
                     &self.config_mgr.config.general.active_layout,
                     &fixed_layouts,
                     muted,
+                    layout_progress,
                 ),
             ),
             section_label(dark, "KEYBOARD QUICK REFERENCE"),
@@ -924,11 +977,17 @@ fn read_sorted_user_dict(session: &InputSession) -> Vec<(String, String)> {
     dict
 }
 
+fn ease_out_cubic(t: f32) -> f32 {
+    let inv = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - inv * inv * inv
+}
+
 fn layout_group_view<'a>(
     dark: bool,
     active_layout: &str,
     items: &[(&'static str, &'static str)],
     muted: iced::Color,
+    progress: f32,
 ) -> Element<'a, Message> {
     let mut rows = column![].spacing(4);
     for (idx, (name, desc)) in items.iter().enumerate() {
@@ -940,7 +999,7 @@ fn layout_group_view<'a>(
             container("")
                 .width(16)
                 .height(16)
-                .style(theme::radio_dot_style(dark, is_active)),
+                .style(theme::radio_dot_style(dark, is_active, progress)),
             column![text(*name).size(14), text(*desc).size(12).color(muted)]
                 .spacing(2)
                 .width(Length::Fill),
