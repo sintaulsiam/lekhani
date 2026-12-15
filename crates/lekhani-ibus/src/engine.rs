@@ -1,9 +1,11 @@
 //! IBus Engine Implementation with zbus
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tracing::{debug, info};
 use zbus::interface;
+use zbus::zvariant::{StructureBuilder, Value};
 
 use lekhani_core::{
     ActiveLayoutType, InputSession, KeycodeMapper, MODIFIER_ALT_GR, MODIFIER_SHIFT, VC_UNKNOWN,
@@ -40,6 +42,23 @@ pub struct IBusEngineState {
 }
 
 impl IBusEngineState {
+    pub fn apply_layout(&mut self, layout_name: &str) {
+        self.active_layout_name = layout_name.to_string();
+        if let Some(json) = self.layout_mgr.load_layout_json(layout_name) {
+            let layout_type = if self
+                .layout_mgr
+                .get_layout(layout_name)
+                .map(|i| i.layout_type.as_str())
+                == Some("fixed")
+            {
+                ActiveLayoutType::Fixed
+            } else {
+                ActiveLayoutType::Phonetic
+            };
+            self.session.set_layout(layout_type, &json);
+        }
+    }
+
     pub fn commit(&mut self, idx: usize) -> Option<String> {
         let committed = self.session.commit(idx)?;
         self.commit_count += 1;
@@ -175,6 +194,12 @@ impl LekhaniIBusEngine {
     #[zbus(signal)]
     async fn hide_auxiliary_text(
         emitter: &zbus::object_server::SignalContext<'_>,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn register_properties(
+        emitter: &zbus::object_server::SignalContext<'_>,
+        prop_list: Value<'_>,
     ) -> zbus::Result<()>;
 
     async fn process_key_event(
@@ -537,8 +562,18 @@ impl LekhaniIBusEngine {
         Ok(handled)
     }
 
-    async fn focus_in(&mut self) -> zbus::fdo::Result<()> {
+    async fn focus_in(
+        &mut self,
+        #[zbus(signal_context)] emitter: zbus::object_server::SignalContext<'_>,
+    ) -> zbus::fdo::Result<()> {
         debug!("IBus Engine Focus In");
+        let prop_list = {
+            let st = self.state.lock().await;
+            let classic = st.config_mgr.config.phonetic.strict_avro_mode
+                || st.config_mgr.config.phonetic.ai_profile == lekhani_settings::AiProfile::Off;
+            build_prop_list(&st.config_mgr.config.general.active_layout, classic)
+        };
+        let _ = Self::register_properties(&emitter, prop_list).await;
         Ok(())
     }
 
@@ -568,47 +603,72 @@ impl LekhaniIBusEngine {
         Ok(())
     }
 
-    async fn enable(&mut self) -> zbus::fdo::Result<()> {
+    async fn enable(
+        &mut self,
+        #[zbus(signal_context)] emitter: zbus::object_server::SignalContext<'_>,
+    ) -> zbus::fdo::Result<()> {
         info!("IBus Engine Enabled");
-        let mut guard = self.state.lock().await;
-        let st = &mut *guard;
-        st.config_mgr.load();
-        st.config_mgr.config.apply_to_session(&mut st.session);
+        let prop_list = {
+            let mut guard = self.state.lock().await;
+            let st = &mut *guard;
+            st.config_mgr.load();
+            let active = st.config_mgr.config.general.active_layout.clone();
+            if active != st.active_layout_name {
+                st.apply_layout(&active);
+            }
+            st.config_mgr.config.apply_to_session(&mut st.session);
+            let classic = st.config_mgr.config.phonetic.strict_avro_mode
+                || st.config_mgr.config.phonetic.ai_profile == lekhani_settings::AiProfile::Off;
+            build_prop_list(&active, classic)
+        };
+        let _ = Self::register_properties(&emitter, prop_list).await;
         Ok(())
     }
 
-    async fn property_activate(&mut self, prop_name: &str, _prop_state: u32) -> zbus::fdo::Result<()> {
+    async fn property_activate(
+        &mut self,
+        #[zbus(signal_context)] emitter: zbus::object_server::SignalContext<'_>,
+        prop_name: &str,
+        _prop_state: u32,
+    ) -> zbus::fdo::Result<()> {
         if prop_name == "settings.open" {
             let _ = std::process::Command::new("lekhani-settings").spawn();
             return Ok(());
         }
-        let mut guard = self.state.lock().await;
-        let st = &mut *guard;
-        let layout_opt = match prop_name {
-            "layout.lps" => Some("Lekhani Phonetic (LPS)"),
-            "layout.avro" => Some("Avro Phonetic"),
-            "layout.probaho" => Some("Lekhani Probaho"),
-            "layout.national" => Some("National (Jatiya)"),
-            "layout.probhat" => Some("Probhat"),
-            _ => None,
-        };
-        if let Some(layout_name) = layout_opt {
-            st.config_mgr.config.general.active_layout = layout_name.to_string();
-            st.active_layout_name = layout_name.to_string();
-            st.config_mgr.config.apply_to_session(&mut st.session);
-            st.session.reset();
-            st.config_mgr.save();
-        } else if prop_name == "mode.classic" {
-            let next = !st.config_mgr.config.phonetic.strict_avro_mode;
-            st.config_mgr.config.phonetic.strict_avro_mode = next;
-            st.config_mgr.config.phonetic.ai_profile = if next {
-                lekhani_settings::AiProfile::Off
-            } else {
-                lekhani_settings::AiProfile::Balanced
+        let prop_list = {
+            let mut guard = self.state.lock().await;
+            let st = &mut *guard;
+            let layout_opt = match prop_name {
+                "layout.lps" => Some("Lekhani Phonetic (LPS)"),
+                "layout.avro" => Some("Avro Phonetic"),
+                "layout.probaho" => Some("Lekhani Probaho"),
+                "layout.national" => Some("National (Jatiya)"),
+                "layout.probhat" => Some("Probhat"),
+                "layout.unijoy" => Some("UniJoy"),
+                _ => None,
             };
-            st.config_mgr.config.apply_to_session(&mut st.session);
-            st.config_mgr.save();
-        }
+            if let Some(layout_name) = layout_opt {
+                st.config_mgr.config.general.active_layout = layout_name.to_string();
+                st.apply_layout(layout_name);
+                st.config_mgr.config.apply_to_session(&mut st.session);
+                st.session.reset();
+                st.config_mgr.save();
+            } else if prop_name == "mode.classic" {
+                let next = !st.config_mgr.config.phonetic.strict_avro_mode;
+                st.config_mgr.config.phonetic.strict_avro_mode = next;
+                st.config_mgr.config.phonetic.ai_profile = if next {
+                    lekhani_settings::AiProfile::Off
+                } else {
+                    lekhani_settings::AiProfile::Balanced
+                };
+                st.config_mgr.config.apply_to_session(&mut st.session);
+                st.config_mgr.save();
+            }
+            let classic = st.config_mgr.config.phonetic.strict_avro_mode
+                || st.config_mgr.config.phonetic.ai_profile == lekhani_settings::AiProfile::Off;
+            build_prop_list(&st.config_mgr.config.general.active_layout, classic)
+        };
+        let _ = Self::register_properties(&emitter, prop_list).await;
         Ok(())
     }
 
@@ -627,5 +687,171 @@ impl LekhaniIBusEngine {
         let _ = Self::hide_lookup_table(&emitter).await;
         let _ = Self::hide_auxiliary_text(&emitter).await;
         Ok(())
+    }
+}
+
+const IBUS_PROP_TYPE_NORMAL: u32 = 0;
+const IBUS_PROP_TYPE_TOGGLE: u32 = 1;
+const IBUS_PROP_TYPE_RADIO: u32 = 2;
+const IBUS_PROP_TYPE_SEPARATOR: u32 = 3;
+const IBUS_PROP_TYPE_MENU: u32 = 4;
+
+const IBUS_PROP_STATE_UNCHECKED: u32 = 0;
+const IBUS_PROP_STATE_CHECKED: u32 = 1;
+
+fn ibus_text(text: &str) -> Value<'static> {
+    let empty_attrs = Value::from(
+        StructureBuilder::new()
+            .add_field("IBusAttrList")
+            .add_field(HashMap::<String, Value<'static>>::new())
+            .add_field(Vec::<Value<'static>>::new())
+            .build(),
+    );
+    Value::from(
+        StructureBuilder::new()
+            .add_field("IBusText")
+            .add_field(HashMap::<String, Value<'static>>::new())
+            .add_field(text.to_string())
+            .add_field(empty_attrs)
+            .build(),
+    )
+}
+
+fn ibus_prop_list(props: Vec<Value<'static>>) -> Value<'static> {
+    Value::from(
+        StructureBuilder::new()
+            .add_field("IBusPropList")
+            .add_field(HashMap::<String, Value<'static>>::new())
+            .add_field(props)
+            .build(),
+    )
+}
+
+fn ibus_property(
+    key: &str,
+    prop_type: u32,
+    label: &str,
+    tooltip: &str,
+    state: u32,
+    sub_props: Vec<Value<'static>>,
+    symbol: &str,
+) -> Value<'static> {
+    Value::from(
+        StructureBuilder::new()
+            .add_field("IBusProperty")
+            .add_field(HashMap::<String, Value<'static>>::new())
+            .add_field(key.to_string())
+            .add_field(prop_type)
+            .add_field(ibus_text(label))
+            .add_field(String::new())
+            .add_field(ibus_text(tooltip))
+            .add_field(true)
+            .add_field(true)
+            .add_field(state)
+            .add_field(ibus_prop_list(sub_props))
+            .add_field(ibus_text(symbol))
+            .build(),
+    )
+}
+
+fn short_layout_symbol(active_layout: &str) -> &'static str {
+    if active_layout.contains("LPS") {
+        "LPS"
+    } else if active_layout.contains("Avro") {
+        "Avro"
+    } else if active_layout.contains("Probaho") {
+        "Probaho"
+    } else if active_layout.contains("National") || active_layout.contains("Jatiya") {
+        "Jatiya"
+    } else if active_layout.contains("Probhat") {
+        "Probhat"
+    } else if active_layout.contains("UniJoy") || active_layout.contains("Unijoy") {
+        "UniJoy"
+    } else {
+        "BN"
+    }
+}
+
+pub fn build_prop_list(active_layout: &str, classic: bool) -> Value<'static> {
+    let layout_items = [
+        ("layout.lps", "Lekhani Phonetic (LPS)"),
+        ("layout.avro", "Avro Phonetic"),
+        ("layout.probaho", "Lekhani Probaho"),
+        ("layout.national", "National (Jatiya)"),
+        ("layout.probhat", "Probhat"),
+        ("layout.unijoy", "UniJoy"),
+    ];
+    let sub_props: Vec<Value<'static>> = layout_items
+        .iter()
+        .map(|(key, name)| {
+            let checked = if active_layout == *name {
+                IBUS_PROP_STATE_CHECKED
+            } else {
+                IBUS_PROP_STATE_UNCHECKED
+            };
+            ibus_property(key, IBUS_PROP_TYPE_RADIO, name, name, checked, vec![], "")
+        })
+        .collect();
+
+    let symbol = short_layout_symbol(active_layout);
+    let layout_menu = ibus_property(
+        "layout.menu",
+        IBUS_PROP_TYPE_MENU,
+        &format!("Layout: {symbol}"),
+        "Switch Lekhani keyboard layout",
+        IBUS_PROP_STATE_UNCHECKED,
+        sub_props,
+        symbol,
+    );
+    let classic_toggle = ibus_property(
+        "mode.classic",
+        IBUS_PROP_TYPE_TOGGLE,
+        "Classic Mode (Zero AI)",
+        "Use deterministic rules without AI autocorrect",
+        if classic {
+            IBUS_PROP_STATE_CHECKED
+        } else {
+            IBUS_PROP_STATE_UNCHECKED
+        },
+        vec![],
+        "",
+    );
+    let sep = ibus_property(
+        "sep.1",
+        IBUS_PROP_TYPE_SEPARATOR,
+        "",
+        "",
+        IBUS_PROP_STATE_UNCHECKED,
+        vec![],
+        "",
+    );
+    let settings_btn = ibus_property(
+        "settings.open",
+        IBUS_PROP_TYPE_NORMAL,
+        "Open Lekhani Settings...",
+        "Open Lekhani Desktop Settings",
+        IBUS_PROP_STATE_UNCHECKED,
+        vec![],
+        "",
+    );
+    ibus_prop_list(vec![layout_menu, classic_toggle, sep, settings_btn])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_build_prop_list_signature() {
+        let prop_list = build_prop_list("Lekhani Phonetic (LPS)", true);
+        assert_eq!(prop_list.value_signature().as_str(), "(sa{sv}av)");
+    }
+
+    #[test]
+    fn test_short_layout_symbol() {
+        assert_eq!(short_layout_symbol("Lekhani Phonetic (LPS)"), "LPS");
+        assert_eq!(short_layout_symbol("Avro Phonetic"), "Avro");
+        assert_eq!(short_layout_symbol("National (Jatiya)"), "Jatiya");
+        assert_eq!(short_layout_symbol("UniJoy"), "UniJoy");
     }
 }
