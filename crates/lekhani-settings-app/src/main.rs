@@ -1,8 +1,8 @@
 mod theme;
 
 use iced::widget::{
-    button, column, container, horizontal_rule, image, row, scrollable, text, text_input,
-    toggler, vertical_rule, Space,
+    button, column, container, horizontal_rule, row, scrollable, svg, text, text_input, toggler,
+    vertical_rule, Space,
 };
 use iced::{window, Alignment, Element, Length, Task, Theme};
 use lekhani_core::conjuncts::{ConjunctCatalog, ConjunctInfo};
@@ -410,11 +410,11 @@ impl LekhaniSettingsApp {
         let dark = self.dark();
         let muted = theme::muted_text(dark);
 
-        let logo = image(image::Handle::from_bytes(
-            include_bytes!("../../../data/icons/64.png").as_slice(),
+        let logo = svg(svg::Handle::from_memory(
+            include_bytes!("../../../data/icons/lekhani.svg").as_slice(),
         ))
-        .width(28)
-        .height(28);
+        .width(30)
+        .height(30);
 
         let nav = column![
             row![
