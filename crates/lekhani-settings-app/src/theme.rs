@@ -61,15 +61,10 @@ pub fn accent_color() -> Color {
 pub fn sidebar_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(if dark {
-            Color::from_rgba8(0x0D, 0x12, 0x1A, 0.88)
+            Color::from_rgba8(0x0C, 0x10, 0x17, 0.92)
         } else {
-            Color::from_rgba8(0xE8, 0xEE, 0xF5, 0.88)
+            Color::from_rgba8(0xE8, 0xEE, 0xF5, 0.92)
         })),
-        border: Border {
-            color: glass_border(dark),
-            width: 1.0,
-            radius: 0.0.into(),
-        },
         ..Default::default()
     }
 }
@@ -98,19 +93,23 @@ pub fn glass_card_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
 pub fn hero_glass_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(if dark {
-            Color::from_rgba8(0x10, 0x29, 0x23, 0.72)
+            Color::from_rgba8(0x14, 0x1B, 0x24, 0.86)
         } else {
-            Color::from_rgba8(0xEC, 0xFD, 0xF5, 0.88)
+            Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.92)
         })),
         border: Border {
-            color: Color::from_rgba8(0x10, 0xB9, 0x81, 0.35),
+            color: Color::from_rgba8(0x10, 0xB9, 0x81, 0.30),
             width: 1.0,
-            radius: 16.0.into(),
+            radius: 14.0.into(),
         },
         shadow: Shadow {
-            color: Color::from_rgba8(0x10, 0xB9, 0x81, if dark { 0.12 } else { 0.08 }),
-            offset: Vector::new(0.0, 6.0),
-            blur_radius: 20.0,
+            color: if dark {
+                Color::from_rgba8(0x00, 0x00, 0x00, 0.30)
+            } else {
+                Color::from_rgba8(0x0F, 0x17, 0x2A, 0.06)
+            },
+            offset: Vector::new(0.0, 4.0),
+            blur_radius: 14.0,
         },
         ..Default::default()
     }
@@ -119,9 +118,9 @@ pub fn hero_glass_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
 pub fn stat_tile_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(if dark {
-            Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.04)
+            Color::from_rgba8(0x0C, 0x11, 0x18, 0.80)
         } else {
-            Color::from_rgba8(0x0F, 0x17, 0x2A, 0.04)
+            Color::from_rgba8(0xF8, 0xFA, 0xFC, 0.90)
         })),
         border: Border {
             color: glass_border(dark),
@@ -129,6 +128,38 @@ pub fn stat_tile_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
             radius: 10.0.into(),
         },
         ..Default::default()
+    }
+}
+
+pub fn action_tile_style(dark: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: Some(Background::Color(if hovered {
+                if dark {
+                    Color::from_rgba8(0x1C, 0x25, 0x32, 0.88)
+                } else {
+                    Color::from_rgba8(0xF1, 0xF5, 0xF9, 0.95)
+                }
+            } else {
+                glass_surface(dark)
+            })),
+            text_color: if dark {
+                Color::from_rgb8(0xEE, 0xF2, 0xF6)
+            } else {
+                Color::from_rgb8(0x0F, 0x17, 0x2A)
+            },
+            border: Border {
+                color: if hovered {
+                    Color::from_rgba8(0x10, 0xB9, 0x81, 0.45)
+                } else {
+                    glass_border(dark)
+                },
+                width: 1.0,
+                radius: 12.0.into(),
+            },
+            ..Default::default()
+        }
     }
 }
 

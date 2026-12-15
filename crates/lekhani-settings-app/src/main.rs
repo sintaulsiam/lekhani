@@ -1,7 +1,8 @@
 mod theme;
 
 use iced::widget::{
-    button, column, container, horizontal_rule, row, scrollable, text, text_input, toggler, Space,
+    button, column, container, horizontal_rule, row, scrollable, text, text_input, toggler,
+    vertical_rule, Space,
 };
 use iced::{window, Alignment, Element, Length, Task, Theme};
 use lekhani_core::conjuncts::{ConjunctCatalog, ConjunctInfo};
@@ -19,6 +20,8 @@ pub fn main() -> iced::Result {
     .window(window::Settings {
         size: iced::Size::new(880.0, 680.0),
         transparent: true,
+        icon: window::icon::from_file_data(include_bytes!("../../../data/icons/128.png"), None)
+            .ok(),
         ..Default::default()
     })
     .run_with(LekhaniSettingsApp::new)
@@ -445,6 +448,7 @@ impl LekhaniSettingsApp {
             container(nav)
                 .height(Length::Fill)
                 .style(theme::sidebar_style(dark)),
+            vertical_rule(1),
             container(scrollable(container(body).padding(24)))
                 .width(Length::Fill)
                 .height(Length::Fill),
@@ -497,6 +501,28 @@ impl LekhaniSettingsApp {
         .padding(4)
         .style(theme::segmented_track_style(dark));
 
+        let preview_widget: Element<'_, Message> = if self.test_preview.is_empty() {
+            text("Preview appears here").size(14).color(muted).into()
+        } else {
+            text(&self.test_preview).size(20).into()
+        };
+
+        let mut test_col = column![
+            text("Live Phonetic Test").size(16),
+            text_input(
+                "Type Banglish here (e.g. amar sonar bangla, bapar, koromta)...",
+                &self.test_raw
+            )
+            .style(theme::input_style(dark))
+            .on_input(Message::TestInputChanged)
+            .padding(10),
+            preview_widget,
+        ]
+        .spacing(10);
+        if !self.test_candidates.is_empty() {
+            test_col = test_col.push(cand_row);
+        }
+
         column![
             text("Home").size(24),
             container(
@@ -529,42 +555,13 @@ impl LekhaniSettingsApp {
             .padding(18)
             .width(Length::Fill)
             .style(theme::hero_glass_style(dark)),
-            card(
-                dark,
-                column![
-                    text("Live Phonetic Test").size(16),
-                    text_input(
-                        "Type Banglish here (e.g. amar sonar bangla, bapar, koromta)...",
-                        &self.test_raw
-                    )
-                    .style(theme::input_style(dark))
-                    .on_input(Message::TestInputChanged)
-                    .padding(10),
-                    text(if self.test_preview.is_empty() {
-                        "Preview appears here"
-                    } else {
-                        &self.test_preview
-                    })
-                    .size(20),
-                    cand_row,
-                ]
-                .spacing(10)
-            ),
+            card(dark, test_col),
             row![
-                button(text("Open Layouts").size(13))
-                    .padding([10, 14])
-                    .style(theme::pill_button_style(dark, false))
-                    .on_press(Message::SelectTab(Tab::Layouts)),
-                button(text("Bijoy & Conjuncts").size(13))
-                    .padding([10, 14])
-                    .style(theme::pill_button_style(dark, false))
-                    .on_press(Message::SelectTab(Tab::Tools)),
-                button(text("Dictionary").size(13))
-                    .padding([10, 14])
-                    .style(theme::pill_button_style(dark, false))
-                    .on_press(Message::SelectTab(Tab::Dictionary)),
+                quick_action_tile(dark, "Layouts & Fixed", "Switch layouts & mode", Tab::Layouts),
+                quick_action_tile(dark, "Bijoy & Conjuncts", "Converter & reference", Tab::Tools),
+                quick_action_tile(dark, "Dictionary", "Custom shortcuts", Tab::Dictionary),
             ]
-            .spacing(10),
+            .spacing(12),
         ]
         .spacing(14)
         .into()
@@ -909,6 +906,23 @@ fn toggle_inline<'a>(
         toggler(checked).on_toggle(on_toggle),
     ]
     .align_y(Alignment::Center)
+    .into()
+}
+
+fn quick_action_tile<'a>(
+    dark: bool,
+    title: &'a str,
+    subtitle: &'a str,
+    tab: Tab,
+) -> Element<'a, Message> {
+    let muted = theme::muted_text(dark);
+    button(
+        column![text(title).size(14), text(subtitle).size(11).color(muted)].spacing(3),
+    )
+    .padding([14, 16])
+    .width(Length::Fill)
+    .style(theme::action_tile_style(dark))
+    .on_press(Message::SelectTab(tab))
     .into()
 }
 
