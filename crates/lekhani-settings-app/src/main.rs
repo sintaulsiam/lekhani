@@ -3,7 +3,7 @@ mod theme;
 use iced::widget::{
     button, column, container, horizontal_rule, row, scrollable, text, text_input, toggler, Space,
 };
-use iced::{Alignment, Element, Length, Task, Theme};
+use iced::{window, Alignment, Element, Length, Task, Theme};
 use lekhani_core::conjuncts::{ConjunctCatalog, ConjunctInfo};
 use lekhani_core::converter::bijoy::{bijoy_to_unicode, unicode_to_bijoy};
 use lekhani_core::session::InputSession;
@@ -16,7 +16,11 @@ pub fn main() -> iced::Result {
         LekhaniSettingsApp::view,
     )
     .theme(LekhaniSettingsApp::theme)
-    .window_size((860.0, 660.0))
+    .window(window::Settings {
+        size: iced::Size::new(880.0, 680.0),
+        transparent: true,
+        ..Default::default()
+    })
     .run_with(LekhaniSettingsApp::new)
 }
 
@@ -466,25 +470,40 @@ impl LekhaniSettingsApp {
         let mut cand_row = row![].spacing(8);
         for (i, cand) in self.test_candidates.iter().enumerate() {
             let label = if i == 0 {
-                format!("{cand} (Slot 0)")
+                format!("{cand}  •  Slot 0")
             } else {
                 cand.clone()
             };
             cand_row = cand_row.push(
                 container(text(label).size(13))
-                    .padding([5, 10])
-                    .style(theme::chip_style(dark)),
+                    .padding([6, 12])
+                    .style(theme::chip_style(dark, i == 0)),
             );
         }
 
+        let segmented_mode = container(
+            row![
+                button(text("Smart").size(13))
+                    .padding([6, 14])
+                    .style(theme::pill_button_style(dark, !classic))
+                    .on_press(Message::SetClassicMode(false)),
+                button(text("Classic").size(13))
+                    .padding([6, 14])
+                    .style(theme::pill_button_style(dark, classic))
+                    .on_press(Message::SetClassicMode(true)),
+            ]
+            .spacing(4),
+        )
+        .padding(4)
+        .style(theme::segmented_track_style(dark));
+
         column![
             text("Home").size(24),
-            card(
-                dark,
+            container(
                 column![
                     row![
                         column![
-                            text(self.config_mgr.config.general.active_layout.clone()).size(18),
+                            text(self.config_mgr.config.general.active_layout.clone()).size(19),
                             text(if classic {
                                 "Classic Mode (Zero AI) • Deterministic Slot 0"
                             } else {
@@ -493,38 +512,23 @@ impl LekhaniSettingsApp {
                             .size(13)
                             .color(muted),
                         ]
-                        .spacing(3)
+                        .spacing(4)
                         .width(Length::Fill),
-                        row![
-                            button(text("Smart").size(13))
-                                .padding([7, 14])
-                                .style(theme::pill_button_style(dark, !classic))
-                                .on_press(Message::SetClassicMode(false)),
-                            button(text("Classic").size(13))
-                                .padding([7, 14])
-                                .style(theme::pill_button_style(dark, classic))
-                                .on_press(Message::SetClassicMode(true)),
-                        ]
-                        .spacing(6),
+                        segmented_mode,
                     ]
                     .align_y(Alignment::Center),
-                    horizontal_rule(1),
                     row![
-                        text(format!("Custom Shortcuts: {}", self.user_dict.len()))
-                            .size(12)
-                            .color(muted),
-                        Space::with_width(16),
-                        text(format!("Learned Words: {}", self.learned_words_count))
-                            .size(12)
-                            .color(muted),
-                        Space::with_width(16),
-                        text(format!("Learned Phrases: {}", self.learned_bigrams_count))
-                            .size(12)
-                            .color(muted),
+                        stat_tile(dark, "Shortcuts", &self.user_dict.len().to_string()),
+                        stat_tile(dark, "Learned Words", &self.learned_words_count.to_string()),
+                        stat_tile(dark, "Phrases", &self.learned_bigrams_count.to_string()),
                     ]
+                    .spacing(10),
                 ]
-                .spacing(12)
-            ),
+                .spacing(14)
+            )
+            .padding(18)
+            .width(Length::Fill)
+            .style(theme::hero_glass_style(dark)),
             card(
                 dark,
                 column![
@@ -908,10 +912,25 @@ fn toggle_inline<'a>(
     .into()
 }
 
+fn stat_tile<'a>(dark: bool, label: &'a str, value: &str) -> Element<'a, Message> {
+    let muted = theme::muted_text(dark);
+    container(
+        column![
+            text(value.to_string()).size(18),
+            text(label).size(11).color(muted),
+        ]
+        .spacing(2),
+    )
+    .padding([10, 12])
+    .width(Length::Fill)
+    .style(theme::stat_tile_style(dark))
+    .into()
+}
+
 fn card<'a>(dark: bool, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(content)
         .padding(16)
         .width(Length::Fill)
-        .style(theme::card_style(dark))
+        .style(theme::glass_card_style(dark))
         .into()
 }

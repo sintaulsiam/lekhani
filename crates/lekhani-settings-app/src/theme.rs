@@ -1,60 +1,72 @@
 use iced::widget::{button, container, text_input};
-use iced::{Background, Border, Color, Theme};
+use iced::{Background, Border, Color, Shadow, Theme, Vector};
 
 pub fn build_theme(dark: bool) -> Theme {
     let palette = if dark {
         iced::theme::Palette {
-            background: Color::from_rgb8(0x0B, 0x0F, 0x14),
-            text: Color::from_rgb8(0xE6, 0xED, 0xF3),
+            background: Color::from_rgba8(0x09, 0x0D, 0x13, 0.92),
+            text: Color::from_rgb8(0xEE, 0xF2, 0xF6),
             primary: Color::from_rgb8(0x10, 0xB9, 0x81),
             success: Color::from_rgb8(0x10, 0xB9, 0x81),
-            danger: Color::from_rgb8(0xEF, 0x44, 0x44),
+            danger: Color::from_rgb8(0xF8, 0x71, 0x71),
         }
     } else {
         iced::theme::Palette {
-            background: Color::from_rgb8(0xF5, 0xF7, 0xFA),
-            text: Color::from_rgb8(0x11, 0x18, 0x27),
+            background: Color::from_rgba8(0xF1, 0xF5, 0xF9, 0.94),
+            text: Color::from_rgb8(0x0F, 0x17, 0x2A),
             primary: Color::from_rgb8(0x05, 0x96, 0x69),
             success: Color::from_rgb8(0x05, 0x96, 0x69),
             danger: Color::from_rgb8(0xDC, 0x26, 0x26),
         }
     };
-    Theme::custom(if dark { "Lekhani Dark" } else { "Lekhani Light" }.to_string(), palette)
+    Theme::custom(
+        if dark {
+            "Lekhani Frosted Dark"
+        } else {
+            "Lekhani Frosted Light"
+        }
+        .to_string(),
+        palette,
+    )
 }
 
-pub fn surface_color(dark: bool) -> Color {
+pub fn glass_surface(dark: bool) -> Color {
     if dark {
-        Color::from_rgb8(0x14, 0x19, 0x20)
+        Color::from_rgba8(0x15, 0x1C, 0x26, 0.78)
     } else {
-        Color::WHITE
+        Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.84)
     }
 }
 
-pub fn border_color(dark: bool) -> Color {
+pub fn glass_border(dark: bool) -> Color {
     if dark {
-        Color::from_rgb8(0x22, 0x2B, 0x36)
+        Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.09)
     } else {
-        Color::from_rgb8(0xE2, 0xE8, 0xF0)
+        Color::from_rgba8(0x0F, 0x17, 0x2A, 0.09)
     }
 }
 
 pub fn muted_text(dark: bool) -> Color {
     if dark {
-        Color::from_rgb8(0x8B, 0x94, 0x9E)
+        Color::from_rgb8(0x8E, 0x9B, 0xAB)
     } else {
         Color::from_rgb8(0x64, 0x74, 0x8B)
     }
 }
 
+pub fn accent_color() -> Color {
+    Color::from_rgb8(0x10, 0xB9, 0x81)
+}
+
 pub fn sidebar_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(if dark {
-            Color::from_rgb8(0x0F, 0x14, 0x1B)
+            Color::from_rgba8(0x0D, 0x12, 0x1A, 0.88)
         } else {
-            Color::from_rgb8(0xEE, 0xF2, 0xF6)
+            Color::from_rgba8(0xE8, 0xEE, 0xF5, 0.88)
         })),
         border: Border {
-            color: border_color(dark),
+            color: glass_border(dark),
             width: 1.0,
             radius: 0.0.into(),
         },
@@ -62,29 +74,97 @@ pub fn sidebar_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-pub fn card_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
+pub fn glass_card_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
-        background: Some(Background::Color(surface_color(dark))),
+        background: Some(Background::Color(glass_surface(dark))),
         border: Border {
-            color: border_color(dark),
+            color: glass_border(dark),
             width: 1.0,
-            radius: 12.0.into(),
+            radius: 14.0.into(),
+        },
+        shadow: Shadow {
+            color: if dark {
+                Color::from_rgba8(0x00, 0x00, 0x00, 0.32)
+            } else {
+                Color::from_rgba8(0x0F, 0x17, 0x2A, 0.06)
+            },
+            offset: Vector::new(0.0, 4.0),
+            blur_radius: 16.0,
         },
         ..Default::default()
     }
 }
 
-pub fn chip_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
+pub fn hero_glass_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(if dark {
-            Color::from_rgba8(0x10, 0xB9, 0x81, 0.14)
+            Color::from_rgba8(0x10, 0x29, 0x23, 0.72)
         } else {
-            Color::from_rgba8(0x05, 0x96, 0x69, 0.10)
+            Color::from_rgba8(0xEC, 0xFD, 0xF5, 0.88)
         })),
         border: Border {
             color: Color::from_rgba8(0x10, 0xB9, 0x81, 0.35),
             width: 1.0,
             radius: 16.0.into(),
+        },
+        shadow: Shadow {
+            color: Color::from_rgba8(0x10, 0xB9, 0x81, if dark { 0.12 } else { 0.08 }),
+            offset: Vector::new(0.0, 6.0),
+            blur_radius: 20.0,
+        },
+        ..Default::default()
+    }
+}
+
+pub fn stat_tile_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(if dark {
+            Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.04)
+        } else {
+            Color::from_rgba8(0x0F, 0x17, 0x2A, 0.04)
+        })),
+        border: Border {
+            color: glass_border(dark),
+            width: 1.0,
+            radius: 10.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn segmented_track_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(if dark {
+            Color::from_rgba8(0x09, 0x0D, 0x13, 0.75)
+        } else {
+            Color::from_rgba8(0xE2, 0xE8, 0xF0, 0.85)
+        })),
+        border: Border {
+            color: glass_border(dark),
+            width: 1.0,
+            radius: 10.0.into(),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn chip_style(dark: bool, primary: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(if primary {
+            Color::from_rgba8(0x10, 0xB9, 0x81, if dark { 0.22 } else { 0.16 })
+        } else if dark {
+            Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.06)
+        } else {
+            Color::from_rgba8(0x0F, 0x17, 0x2A, 0.05)
+        })),
+        border: Border {
+            color: if primary {
+                Color::from_rgba8(0x10, 0xB9, 0x81, 0.55)
+            } else {
+                glass_border(dark)
+            },
+            width: 1.0,
+            radius: 18.0.into(),
         },
         ..Default::default()
     }
@@ -94,24 +174,24 @@ pub fn nav_button_style(dark: bool, active: bool) -> impl Fn(&Theme, button::Sta
     move |_, status| {
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let bg = if active {
-            if dark {
-                Color::from_rgba8(0x10, 0xB9, 0x81, 0.16)
-            } else {
-                Color::from_rgba8(0x05, 0x96, 0x69, 0.12)
-            }
+            Color::from_rgba8(0x10, 0xB9, 0x81, if dark { 0.18 } else { 0.14 })
         } else if hovered {
             if dark {
-                Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.05)
+                Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.06)
             } else {
-                Color::from_rgba8(0x00, 0x00, 0x00, 0.04)
+                Color::from_rgba8(0x0F, 0x17, 0x2A, 0.05)
             }
         } else {
             Color::TRANSPARENT
         };
         let fg = if active {
-            Color::from_rgb8(0x10, 0xB9, 0x81)
+            if dark {
+                Color::from_rgb8(0x34, 0xD3, 0x99)
+            } else {
+                Color::from_rgb8(0x04, 0x78, 0x57)
+            }
         } else if dark {
-            Color::from_rgb8(0xC9, 0xD1, 0xD9)
+            Color::from_rgb8(0xCB, 0xD5, 0xE1)
         } else {
             Color::from_rgb8(0x33, 0x41, 0x55)
         };
@@ -119,8 +199,13 @@ pub fn nav_button_style(dark: bool, active: bool) -> impl Fn(&Theme, button::Sta
             background: Some(Background::Color(bg)),
             text_color: fg,
             border: Border {
+                color: if active {
+                    Color::from_rgba8(0x10, 0xB9, 0x81, 0.35)
+                } else {
+                    Color::TRANSPARENT
+                },
+                width: 1.0,
                 radius: 10.0.into(),
-                ..Default::default()
             },
             ..Default::default()
         }
@@ -137,19 +222,19 @@ pub fn pill_button_style(
             Color::from_rgb8(0x10, 0xB9, 0x81)
         } else if hovered {
             if dark {
-                Color::from_rgb8(0x1E, 0x26, 0x31)
+                Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.10)
             } else {
-                Color::from_rgb8(0xE2, 0xE8, 0xF0)
+                Color::from_rgba8(0x0F, 0x17, 0x2A, 0.08)
             }
         } else if dark {
-            Color::from_rgb8(0x18, 0x1F, 0x28)
+            Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.05)
         } else {
-            Color::from_rgb8(0xF1, 0xF5, 0xF9)
+            Color::from_rgba8(0x0F, 0x17, 0x2A, 0.04)
         };
         let fg = if active {
-            Color::from_rgb8(0x06, 0x22, 0x18)
+            Color::from_rgb8(0x04, 0x23, 0x19)
         } else if dark {
-            Color::from_rgb8(0xE6, 0xED, 0xF3)
+            Color::from_rgb8(0xE2, 0xE8, 0xF0)
         } else {
             Color::from_rgb8(0x1E, 0x29, 0x3B)
         };
@@ -160,7 +245,7 @@ pub fn pill_button_style(
                 color: if active {
                     Color::from_rgb8(0x10, 0xB9, 0x81)
                 } else {
-                    border_color(dark)
+                    glass_border(dark)
                 },
                 width: 1.0,
                 radius: 8.0.into(),
@@ -177,7 +262,7 @@ pub fn danger_button_style(dark: bool) -> impl Fn(&Theme, button::Status) -> but
             background: Some(Background::Color(if hovered {
                 Color::from_rgba8(0xEF, 0x44, 0x44, 0.24)
             } else {
-                Color::from_rgba8(0xEF, 0x44, 0x44, 0.14)
+                Color::from_rgba8(0xEF, 0x44, 0x44, 0.13)
             })),
             text_color: if dark {
                 Color::from_rgb8(0xFC, 0xA5, 0xA5)
@@ -185,7 +270,7 @@ pub fn danger_button_style(dark: bool) -> impl Fn(&Theme, button::Status) -> but
                 Color::from_rgb8(0xB9, 0x1C, 0x1C)
             },
             border: Border {
-                color: Color::from_rgba8(0xEF, 0x44, 0x44, 0.4),
+                color: Color::from_rgba8(0xEF, 0x44, 0x44, 0.35),
                 width: 1.0,
                 radius: 8.0.into(),
             },
@@ -199,27 +284,27 @@ pub fn input_style(dark: bool) -> impl Fn(&Theme, text_input::Status) -> text_in
         let focused = matches!(status, text_input::Status::Focused);
         text_input::Style {
             background: Background::Color(if dark {
-                Color::from_rgb8(0x0D, 0x11, 0x17)
+                Color::from_rgba8(0x09, 0x0D, 0x13, 0.78)
             } else {
-                Color::from_rgb8(0xF8, 0xFA, 0xFC)
+                Color::from_rgba8(0xF8, 0xFA, 0xFC, 0.90)
             }),
             border: Border {
                 color: if focused {
-                    Color::from_rgb8(0x10, 0xB9, 0x81)
+                    accent_color()
                 } else {
-                    border_color(dark)
+                    glass_border(dark)
                 },
                 width: if focused { 1.5 } else { 1.0 },
-                radius: 8.0.into(),
+                radius: 10.0.into(),
             },
             icon: muted_text(dark),
             placeholder: muted_text(dark),
             value: if dark {
-                Color::from_rgb8(0xE6, 0xED, 0xF3)
+                Color::from_rgb8(0xEE, 0xF2, 0xF6)
             } else {
-                Color::from_rgb8(0x11, 0x18, 0x27)
+                Color::from_rgb8(0x0F, 0x17, 0x2A)
             },
-            selection: Color::from_rgba8(0x10, 0xB9, 0x81, 0.3),
+            selection: Color::from_rgba8(0x10, 0xB9, 0x81, 0.28),
         }
     }
 }
