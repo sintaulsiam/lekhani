@@ -8,6 +8,10 @@ pub fn apply_settings_to_app(app: &TopBarWindow, config: &AppConfig) {
     app.set_set_include_eng(config.phonetic.include_english);
     app.set_set_enter_closes(config.phonetic.enter_key_closes_candidate_window);
     app.set_set_predictive_next(config.phonetic.enable_predictive_next_words);
+    app.set_set_classic_mode(
+        config.phonetic.strict_avro_mode
+            || config.phonetic.ai_profile == lekhani_settings::AiProfile::Off,
+    );
     app.set_set_code_shield(config.phonetic.enable_code_shield);
     app.set_set_word_segmentation(config.phonetic.enable_word_segmentation);
     app.set_set_colloquial_dialects(config.phonetic.enable_colloquial_dialects);
@@ -33,6 +37,10 @@ pub fn apply_settings_to_standalone(s: &StandaloneDialogWindow, config: &AppConf
     s.set_set_include_eng(config.phonetic.include_english);
     s.set_set_enter_closes(config.phonetic.enter_key_closes_candidate_window);
     s.set_set_predictive_next(config.phonetic.enable_predictive_next_words);
+    s.set_set_classic_mode(
+        config.phonetic.strict_avro_mode
+            || config.phonetic.ai_profile == lekhani_settings::AiProfile::Off,
+    );
     s.set_set_code_shield(config.phonetic.enable_code_shield);
     s.set_set_word_segmentation(config.phonetic.enable_word_segmentation);
     s.set_set_colloquial_dialects(config.phonetic.enable_colloquial_dialects);
@@ -58,6 +66,13 @@ pub fn read_settings_from_app(app: &TopBarWindow, config: &mut AppConfig) {
     config.phonetic.include_english = app.get_set_include_eng();
     config.phonetic.enter_key_closes_candidate_window = app.get_set_enter_closes();
     config.phonetic.enable_predictive_next_words = app.get_set_predictive_next();
+    let classic_app = app.get_set_classic_mode();
+    config.phonetic.strict_avro_mode = classic_app;
+    config.phonetic.ai_profile = if classic_app {
+        lekhani_settings::AiProfile::Off
+    } else {
+        lekhani_settings::AiProfile::Balanced
+    };
     config.phonetic.enable_code_shield = app.get_set_code_shield();
     config.phonetic.enable_word_segmentation = app.get_set_word_segmentation();
     config.phonetic.enable_colloquial_dialects = app.get_set_colloquial_dialects();
@@ -83,6 +98,13 @@ pub fn read_settings_from_standalone(s: &StandaloneDialogWindow, config: &mut Ap
     config.phonetic.include_english = s.get_set_include_eng();
     config.phonetic.enter_key_closes_candidate_window = s.get_set_enter_closes();
     config.phonetic.enable_predictive_next_words = s.get_set_predictive_next();
+    let classic_standalone = s.get_set_classic_mode();
+    config.phonetic.strict_avro_mode = classic_standalone;
+    config.phonetic.ai_profile = if classic_standalone {
+        lekhani_settings::AiProfile::Off
+    } else {
+        lekhani_settings::AiProfile::Balanced
+    };
     config.phonetic.enable_code_shield = s.get_set_code_shield();
     config.phonetic.enable_word_segmentation = s.get_set_word_segmentation();
     config.phonetic.enable_colloquial_dialects = s.get_set_colloquial_dialects();

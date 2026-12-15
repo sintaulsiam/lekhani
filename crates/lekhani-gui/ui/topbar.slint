@@ -120,6 +120,7 @@ export component TopBarWindow inherits Window {
     in-out property <bool> set-include-eng: true;
     in-out property <bool> set-enter-closes: false;
     in-out property <bool> set-predictive-next: true;
+    in-out property <bool> set-classic-mode: false;
     in-out property <bool> set-code-shield: false;
     in-out property <bool> set-word-segmentation: false;
     in-out property <bool> set-colloquial-dialects: false;
@@ -2181,6 +2182,7 @@ export component StandaloneDialogWindow inherits Window {
     in-out property <bool> set-include-eng: true;
     in-out property <bool> set-enter-closes: false;
     in-out property <bool> set-predictive-next: true;
+    in-out property <bool> set-classic-mode: false;
     in-out property <bool> set-code-shield: false;
     in-out property <bool> set-word-segmentation: false;
     in-out property <bool> set-colloquial-dialects: false;
@@ -2765,6 +2767,7 @@ export component StandaloneDialogWindow inherits Window {
                     set-numberpad <=> root.set-numberpad;
 
                     set-predictive-next <=> root.set-predictive-next;
+                    set-classic-mode <=> root.set-classic-mode;
                     set-reduplication <=> root.set-reduplication;
                     set-phrase-prediction <=> root.set-phrase-prediction;
                     set-dynamic-macros <=> root.set-dynamic-macros;

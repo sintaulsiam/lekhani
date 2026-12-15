@@ -850,6 +850,7 @@ export component SettingsContent inherits ScrollView {
     in-out property <bool> set-numberpad;
 
     in-out property <bool> set-predictive-next;
+    in-out property <bool> set-classic-mode;
     in-out property <bool> set-reduplication;
     in-out property <bool> set-phrase-prediction;
     in-out property <bool> set-dynamic-macros;
@@ -1145,6 +1146,13 @@ export component SettingsContent inherits ScrollView {
                 title: "WORD SUGGESTIONS & PREDICTIONS • স্মার্ট প্রেডিকশন";
                 title-color: #10b981;
                 icon: @image-url("../../../data/icons/ui/sparkles.svg");
+
+                SettingRow {
+                    title: "Classic Mode — Zero AI (ক্লাসিক মোড)";
+                    subtitle: "Keep Slot 0 strictly deterministic with static dictionary suggestions in Slots 1–5";
+                    checked <=> root.set-classic-mode;
+                    toggled(_) => { root.auto-save(); }
+                }
 
                 SettingRow {
                     title: "Suggest Next Words (পরবর্তী শব্দ সাজেশন)";
