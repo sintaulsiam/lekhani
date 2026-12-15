@@ -1,9 +1,13 @@
+mod theme;
+
 use iced::widget::{
-    button, column, container, row, scrollable, text, text_input, toggler, Space,
+    button, column, container, horizontal_rule, row, scrollable, text, text_input, toggler, Space,
 };
-use iced::{Alignment, Background, Border, Color, Element, Length, Task, Theme};
+use iced::{Alignment, Element, Length, Task, Theme};
+use lekhani_core::conjuncts::{ConjunctCatalog, ConjunctInfo};
+use lekhani_core::converter::bijoy::{bijoy_to_unicode, unicode_to_bijoy};
 use lekhani_core::session::InputSession;
-use lekhani_settings::{AiProfile, ConfigManager};
+use lekhani_settings::{AiProfile, AppConfig, ConfigManager};
 
 pub fn main() -> iced::Result {
     iced::application(
@@ -12,7 +16,7 @@ pub fn main() -> iced::Result {
         LekhaniSettingsApp::view,
     )
     .theme(LekhaniSettingsApp::theme)
-    .window_size((780.0, 620.0))
+    .window_size((860.0, 660.0))
     .run_with(LekhaniSettingsApp::new)
 }
 
@@ -20,9 +24,10 @@ pub fn main() -> iced::Result {
 enum Tab {
     Home,
     Layouts,
+    Tools,
     Dictionary,
     Preferences,
-    About,
+    Backup,
 }
 
 #[derive(Debug, Clone)]
@@ -30,20 +35,43 @@ enum Message {
     SelectTab(Tab),
     SelectLayout(String),
     SetClassicMode(bool),
+    SetToggleKey(String),
+    ToggleUseDict(bool),
+    ToggleIncludeEng(bool),
     TogglePredictiveNext(bool),
+    TogglePhrasePrediction(bool),
+    ToggleDynamicMacros(bool),
+    ToggleWordSegmentation(bool),
     ToggleCodeShield(bool),
     ToggleAutoDari(bool),
+    ToggleEnterCloses(bool),
     ToggleBanglishShorthand(bool),
     ToggleReduplication(bool),
     ToggleColloquialDialects(bool),
     ToggleHorizontalCandidates(bool),
+    ToggleShowOsd(bool),
+    ToggleCheckUpdates(bool),
     ToggleDarkMode(bool),
+    ToggleFixedAutoVowel(bool),
+    ToggleFixedAutoChandra(bool),
+    ToggleFixedTraditionalKar(bool),
+    ToggleFixedOldReph(bool),
+    ToggleFixedNumberpad(bool),
     TestInputChanged(String),
+    DictSearchChanged(String),
     DictTriggerChanged(String),
     DictReplacementChanged(String),
     AddDictEntry,
     RemoveDictEntry(String),
+    BijoyInputChanged(String),
+    ConvertUnicodeToBijoy,
+    ConvertBijoyToUnicode,
+    ConjunctQueryChanged(String),
+    BackupPathChanged(String),
+    ExportBackup,
+    ImportBackup,
     ResetLearnedMemory,
+    RestoreDefaults,
 }
 
 struct LekhaniSettingsApp {
@@ -52,9 +80,18 @@ struct LekhaniSettingsApp {
     active_tab: Tab,
     test_raw: String,
     test_preview: String,
+    test_candidates: Vec<String>,
+    dict_search: String,
     dict_trigger: String,
     dict_replacement: String,
     user_dict: Vec<(String, String)>,
+    bijoy_input: String,
+    bijoy_output: String,
+    conjunct_query: String,
+    conjunct_results: Vec<ConjunctInfo>,
+    backup_path: String,
+    learned_words_count: usize,
+    learned_bigrams_count: usize,
     status_note: String,
 }
 
@@ -66,14 +103,21 @@ impl LekhaniSettingsApp {
 
         let ac_path = config_mgr.get_user_autocorrect_path();
         session.load_user_autocorrect(&ac_path);
-        let mut user_dict: Vec<(String, String)> = session
-            .phonetic
-            .suggestion_engine
-            .database
-            .get_user_autocorrect()
-            .into_iter()
-            .collect();
-        user_dict.sort_by(|a, b| a.0.cmp(&b.0));
+        let user_dict = read_sorted_user_dict(&session);
+        let (learned_words_count, learned_bigrams_count) = {
+            let db = &session.phonetic.suggestion_engine.database;
+            if let Ok(l) = db.learner.read() {
+                (l.learned_words.len(), l.user_bigrams.len())
+            } else {
+                (0, 0)
+            }
+        };
+        let backup_path = ac_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join("lekhani_backup.json")
+            .display()
+            .to_string();
 
         (
             Self {
@@ -82,21 +126,30 @@ impl LekhaniSettingsApp {
                 active_tab: Tab::Home,
                 test_raw: String::new(),
                 test_preview: String::new(),
+                test_candidates: Vec::new(),
+                dict_search: String::new(),
                 dict_trigger: String::new(),
                 dict_replacement: String::new(),
                 user_dict,
+                bijoy_input: String::new(),
+                bijoy_output: String::new(),
+                conjunct_query: String::new(),
+                conjunct_results: ConjunctCatalog::all(),
+                backup_path,
+                learned_words_count,
+                learned_bigrams_count,
                 status_note: String::new(),
             },
             Task::none(),
         )
     }
 
+    fn dark(&self) -> bool {
+        self.config_mgr.config.ui.dark_mode
+    }
+
     fn theme(&self) -> Theme {
-        if self.config_mgr.config.ui.dark_mode {
-            Theme::Dark
-        } else {
-            Theme::Light
-        }
+        theme::build_theme(self.dark())
     }
 
     fn is_classic(&self) -> bool {
@@ -106,7 +159,24 @@ impl LekhaniSettingsApp {
 
     fn save_and_sync(&mut self) {
         self.config_mgr.config.apply_to_session(&mut self.session);
-        let _ = self.config_mgr.save();
+        self.config_mgr.save();
+    }
+
+    fn refresh_test_preview(&mut self) {
+        let empty = hashbrown::HashMap::new();
+        let mut out = Vec::new();
+        let mut last_cands = Vec::new();
+        for word in self.test_raw.split_whitespace() {
+            let (cands, _) = self
+                .session
+                .phonetic
+                .suggestion_engine
+                .suggest(word, true, true, &empty);
+            out.push(cands.first().cloned().unwrap_or_else(|| word.to_string()));
+            last_cands = cands;
+        }
+        self.test_preview = out.join(" ");
+        self.test_candidates = last_cands.into_iter().take(6).collect();
     }
 
     fn update(&mut self, msg: Message) -> Task<Message> {
@@ -117,7 +187,11 @@ impl LekhaniSettingsApp {
             Message::SelectLayout(name) => {
                 self.config_mgr.config.general.active_layout = name;
                 self.save_and_sync();
-                self.status_note = format!("Active layout: {}", self.config_mgr.config.general.active_layout);
+                self.refresh_test_preview();
+                self.status_note = format!(
+                    "Active layout: {}",
+                    self.config_mgr.config.general.active_layout
+                );
             }
             Message::SetClassicMode(classic) => {
                 self.config_mgr.config.phonetic.strict_avro_mode = classic;
@@ -127,14 +201,39 @@ impl LekhaniSettingsApp {
                     AiProfile::Balanced
                 };
                 self.save_and_sync();
+                self.refresh_test_preview();
                 self.status_note = if classic {
                     "Classic Mode (Zero AI) enabled".to_string()
                 } else {
                     "Smart Mode enabled".to_string()
                 };
             }
+            Message::SetToggleKey(k) => {
+                self.config_mgr.config.general.toggle_key = k;
+                self.save_and_sync();
+            }
+            Message::ToggleUseDict(v) => {
+                self.config_mgr.config.phonetic.use_dictionary = v;
+                self.save_and_sync();
+            }
+            Message::ToggleIncludeEng(v) => {
+                self.config_mgr.config.phonetic.include_english = v;
+                self.save_and_sync();
+            }
             Message::TogglePredictiveNext(v) => {
                 self.config_mgr.config.phonetic.enable_predictive_next_words = v;
+                self.save_and_sync();
+            }
+            Message::TogglePhrasePrediction(v) => {
+                self.config_mgr.config.phonetic.enable_phrase_prediction = v;
+                self.save_and_sync();
+            }
+            Message::ToggleDynamicMacros(v) => {
+                self.config_mgr.config.phonetic.enable_dynamic_macros = v;
+                self.save_and_sync();
+            }
+            Message::ToggleWordSegmentation(v) => {
+                self.config_mgr.config.phonetic.enable_word_segmentation = v;
                 self.save_and_sync();
             }
             Message::ToggleCodeShield(v) => {
@@ -143,6 +242,13 @@ impl LekhaniSettingsApp {
             }
             Message::ToggleAutoDari(v) => {
                 self.config_mgr.config.general.auto_dari = v;
+                self.save_and_sync();
+            }
+            Message::ToggleEnterCloses(v) => {
+                self.config_mgr
+                    .config
+                    .phonetic
+                    .enter_key_closes_candidate_window = v;
                 self.save_and_sync();
             }
             Message::ToggleBanglishShorthand(v) => {
@@ -161,23 +267,44 @@ impl LekhaniSettingsApp {
                 self.config_mgr.config.ui.horizontal_candidates = v;
                 self.save_and_sync();
             }
+            Message::ToggleShowOsd(v) => {
+                self.config_mgr.config.general.show_osd = v;
+                self.save_and_sync();
+            }
+            Message::ToggleCheckUpdates(v) => {
+                self.config_mgr.config.general.check_updates = v;
+                self.save_and_sync();
+            }
             Message::ToggleDarkMode(v) => {
                 self.config_mgr.config.ui.dark_mode = v;
                 self.save_and_sync();
             }
+            Message::ToggleFixedAutoVowel(v) => {
+                self.config_mgr.config.fixed.auto_vowel_forming = v;
+                self.save_and_sync();
+            }
+            Message::ToggleFixedAutoChandra(v) => {
+                self.config_mgr.config.fixed.auto_chandra_position = v;
+                self.save_and_sync();
+            }
+            Message::ToggleFixedTraditionalKar(v) => {
+                self.config_mgr.config.fixed.traditional_kar = v;
+                self.save_and_sync();
+            }
+            Message::ToggleFixedOldReph(v) => {
+                self.config_mgr.config.fixed.old_reph = v;
+                self.save_and_sync();
+            }
+            Message::ToggleFixedNumberpad(v) => {
+                self.config_mgr.config.fixed.numberpad = v;
+                self.save_and_sync();
+            }
             Message::TestInputChanged(val) => {
                 self.test_raw = val;
-                let empty = hashbrown::HashMap::new();
-                let mut out = Vec::new();
-                for word in self.test_raw.split_whitespace() {
-                    let (cands, _) = self
-                        .session
-                        .phonetic
-                        .suggestion_engine
-                        .suggest(word, true, true, &empty);
-                    out.push(cands.first().cloned().unwrap_or_else(|| word.to_string()));
-                }
-                self.test_preview = out.join(" ");
+                self.refresh_test_preview();
+            }
+            Message::DictSearchChanged(v) => {
+                self.dict_search = v;
             }
             Message::DictTriggerChanged(v) => {
                 self.dict_trigger = v;
@@ -190,11 +317,9 @@ impl LekhaniSettingsApp {
                 let v = self.dict_replacement.trim().to_string();
                 if !k.is_empty() && !v.is_empty() {
                     let db = &self.session.phonetic.suggestion_engine.database;
-                    db.insert_user_autocorrect(k.clone(), v.clone());
-                    let _ = db.save_user_autocorrect(&self.config_mgr.get_user_autocorrect_path());
-                    self.user_dict.retain(|(ek, _)| ek != &k);
-                    self.user_dict.push((k, v));
-                    self.user_dict.sort_by(|a, b| a.0.cmp(&b.0));
+                    db.insert_user_autocorrect(k, v);
+                    let _ = db.save_user_autocorrect(self.config_mgr.get_user_autocorrect_path());
+                    self.user_dict = read_sorted_user_dict(&self.session);
                     self.dict_trigger.clear();
                     self.dict_replacement.clear();
                     self.status_note = "Saved custom shortcut".to_string();
@@ -203,9 +328,52 @@ impl LekhaniSettingsApp {
             Message::RemoveDictEntry(trigger) => {
                 let db = &self.session.phonetic.suggestion_engine.database;
                 db.remove_user_autocorrect(&trigger);
-                let _ = db.save_user_autocorrect(&self.config_mgr.get_user_autocorrect_path());
-                self.user_dict.retain(|(k, _)| k != &trigger);
+                let _ = db.save_user_autocorrect(self.config_mgr.get_user_autocorrect_path());
+                self.user_dict = read_sorted_user_dict(&self.session);
                 self.status_note = format!("Removed '{trigger}'");
+            }
+            Message::BijoyInputChanged(v) => {
+                self.bijoy_input = v;
+            }
+            Message::ConvertUnicodeToBijoy => {
+                self.bijoy_output = unicode_to_bijoy(&self.bijoy_input);
+                self.status_note = "Converted Unicode -> Bijoy".to_string();
+            }
+            Message::ConvertBijoyToUnicode => {
+                self.bijoy_output = bijoy_to_unicode(&self.bijoy_input);
+                self.status_note = "Converted Bijoy -> Unicode".to_string();
+            }
+            Message::ConjunctQueryChanged(q) => {
+                self.conjunct_query = q;
+                let trimmed = self.conjunct_query.trim();
+                self.conjunct_results = if trimmed.is_empty() {
+                    ConjunctCatalog::all()
+                } else {
+                    ConjunctCatalog::search(trimmed)
+                };
+            }
+            Message::BackupPathChanged(p) => {
+                self.backup_path = p;
+            }
+            Message::ExportBackup => {
+                let path = self.backup_path.trim();
+                match self.config_mgr.export_backup(path) {
+                    Ok(_) => self.status_note = format!("Exported backup to {path}"),
+                    Err(e) => self.status_note = format!("Export failed: {e}"),
+                }
+            }
+            Message::ImportBackup => {
+                let path = self.backup_path.trim();
+                match self.config_mgr.import_backup(path) {
+                    Ok(_) => {
+                        self.config_mgr.config.apply_to_session(&mut self.session);
+                        let ac_path = self.config_mgr.get_user_autocorrect_path();
+                        self.session.load_user_autocorrect(&ac_path);
+                        self.user_dict = read_sorted_user_dict(&self.session);
+                        self.status_note = "Backup restored".to_string();
+                    }
+                    Err(e) => self.status_note = format!("Import failed: {e}"),
+                }
             }
             Message::ResetLearnedMemory => {
                 if let Ok(mut l) = self
@@ -218,189 +386,378 @@ impl LekhaniSettingsApp {
                 {
                     l.clear_user_data();
                 }
+                self.learned_words_count = 0;
+                self.learned_bigrams_count = 0;
                 self.status_note = "Cleared learned typing memory".to_string();
+            }
+            Message::RestoreDefaults => {
+                self.config_mgr.config = AppConfig::default();
+                self.save_and_sync();
+                self.status_note = "Restored default settings".to_string();
             }
         }
         Task::none()
     }
 
     fn view(&self) -> Element<'_, Message> {
+        let dark = self.dark();
+        let muted = theme::muted_text(dark);
+
         let nav = column![
             text("Lekhani").size(22),
-            text("Desktop Settings").size(12),
-            Space::with_height(12),
-            self.nav_button("Home", Tab::Home),
-            self.nav_button("Layouts", Tab::Layouts),
-            self.nav_button("Dictionary", Tab::Dictionary),
-            self.nav_button("Preferences", Tab::Preferences),
-            self.nav_button("Backup & About", Tab::About),
+            text("Desktop Settings").size(12).color(muted),
+            Space::with_height(14),
+            self.nav_btn("Home", Tab::Home),
+            self.nav_btn("Layouts & Fixed", Tab::Layouts),
+            self.nav_btn("Tools & Conjuncts", Tab::Tools),
+            self.nav_btn("Dictionary", Tab::Dictionary),
+            self.nav_btn("Preferences", Tab::Preferences),
+            self.nav_btn("Backup & About", Tab::Backup),
             Space::with_height(Length::Fill),
-            if self.status_note.is_empty() {
-                text("100% Offline").size(11)
+            horizontal_rule(1),
+            Space::with_height(8),
+            text(if self.status_note.is_empty() {
+                "100% Offline • Zero Telemetry"
             } else {
-                text(&self.status_note).size(11)
-            }
+                &self.status_note
+            })
+            .size(11)
+            .color(muted),
         ]
         .spacing(6)
         .padding(16)
-        .width(190);
+        .width(210);
 
         let body: Element<'_, Message> = match self.active_tab {
             Tab::Home => self.view_home(),
             Tab::Layouts => self.view_layouts(),
+            Tab::Tools => self.view_tools(),
             Tab::Dictionary => self.view_dictionary(),
             Tab::Preferences => self.view_preferences(),
-            Tab::About => self.view_about(),
+            Tab::Backup => self.view_backup(),
         };
 
-        let content = container(scrollable(container(body).padding(20)))
-            .width(Length::Fill)
-            .height(Length::Fill);
-
         row![
-            container(nav).height(Length::Fill).style(card_style),
-            content
+            container(nav)
+                .height(Length::Fill)
+                .style(theme::sidebar_style(dark)),
+            container(scrollable(container(body).padding(24)))
+                .width(Length::Fill)
+                .height(Length::Fill),
         ]
         .into()
     }
 
-    fn nav_button<'a>(&self, label: &'a str, tab: Tab) -> Element<'a, Message> {
+    fn nav_btn<'a>(&self, label: &'a str, tab: Tab) -> Element<'a, Message> {
         let active = self.active_tab == tab;
         button(text(label).size(14))
             .width(Length::Fill)
             .padding([10, 12])
-            .style(move |theme: &Theme, _| {
-                let palette = theme.extended_palette();
-                button::Style {
-                    background: Some(Background::Color(if active {
-                        palette.primary.weak.color
-                    } else {
-                        Color::TRANSPARENT
-                    })),
-                    text_color: if active {
-                        palette.primary.weak.text
-                    } else {
-                        palette.background.base.text
-                    },
-                    border: Border {
-                        radius: 8.0.into(),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }
-            })
+            .style(theme::nav_button_style(self.dark(), active))
             .on_press(Message::SelectTab(tab))
             .into()
     }
 
     fn view_home(&self) -> Element<'_, Message> {
-        let mode_label = if self.is_classic() {
-            "Classic Mode (Zero AI)"
-        } else {
-            "Smart Mode"
-        };
+        let dark = self.dark();
+        let muted = theme::muted_text(dark);
+        let classic = self.is_classic();
+
+        let mut cand_row = row![].spacing(8);
+        for (i, cand) in self.test_candidates.iter().enumerate() {
+            let label = if i == 0 {
+                format!("{cand} (Slot 0)")
+            } else {
+                cand.clone()
+            };
+            cand_row = cand_row.push(
+                container(text(label).size(13))
+                    .padding([5, 10])
+                    .style(theme::chip_style(dark)),
+            );
+        }
+
         column![
-            text("Home").size(22),
+            text("Home").size(24),
             card(
+                dark,
                 column![
-                    text(format!(
-                        "Active Layout: {}",
-                        self.config_mgr.config.general.active_layout
-                    ))
-                    .size(16),
-                    text(format!("Engine Mode: {mode_label}")).size(13),
                     row![
-                        button("Smart Mode").on_press(Message::SetClassicMode(false)),
-                        button("Classic Mode").on_press(Message::SetClassicMode(true)),
+                        column![
+                            text(self.config_mgr.config.general.active_layout.clone()).size(18),
+                            text(if classic {
+                                "Classic Mode (Zero AI) • Deterministic Slot 0"
+                            } else {
+                                "Smart Mode • Context & Orthographic Recovery"
+                            })
+                            .size(13)
+                            .color(muted),
+                        ]
+                        .spacing(3)
+                        .width(Length::Fill),
+                        row![
+                            button(text("Smart").size(13))
+                                .padding([7, 14])
+                                .style(theme::pill_button_style(dark, !classic))
+                                .on_press(Message::SetClassicMode(false)),
+                            button(text("Classic").size(13))
+                                .padding([7, 14])
+                                .style(theme::pill_button_style(dark, classic))
+                                .on_press(Message::SetClassicMode(true)),
+                        ]
+                        .spacing(6),
                     ]
-                    .spacing(8),
+                    .align_y(Alignment::Center),
+                    horizontal_rule(1),
+                    row![
+                        text(format!("Custom Shortcuts: {}", self.user_dict.len()))
+                            .size(12)
+                            .color(muted),
+                        Space::with_width(16),
+                        text(format!("Learned Words: {}", self.learned_words_count))
+                            .size(12)
+                            .color(muted),
+                        Space::with_width(16),
+                        text(format!("Learned Phrases: {}", self.learned_bigrams_count))
+                            .size(12)
+                            .color(muted),
+                    ]
                 ]
-                .spacing(8)
+                .spacing(12)
             ),
             card(
+                dark,
                 column![
-                    text("Test Phonetic Typing").size(16),
-                    text_input("Type e.g. amar sonar bangla, bapar, korom...", &self.test_raw)
-                        .on_input(Message::TestInputChanged)
-                        .padding(10),
+                    text("Live Phonetic Test").size(16),
+                    text_input(
+                        "Type Banglish here (e.g. amar sonar bangla, bapar, koromta)...",
+                        &self.test_raw
+                    )
+                    .style(theme::input_style(dark))
+                    .on_input(Message::TestInputChanged)
+                    .padding(10),
                     text(if self.test_preview.is_empty() {
                         "Preview appears here"
                     } else {
                         &self.test_preview
                     })
-                    .size(18),
+                    .size(20),
+                    cand_row,
                 ]
-                .spacing(8)
+                .spacing(10)
             ),
+            row![
+                button(text("Open Layouts").size(13))
+                    .padding([10, 14])
+                    .style(theme::pill_button_style(dark, false))
+                    .on_press(Message::SelectTab(Tab::Layouts)),
+                button(text("Bijoy & Conjuncts").size(13))
+                    .padding([10, 14])
+                    .style(theme::pill_button_style(dark, false))
+                    .on_press(Message::SelectTab(Tab::Tools)),
+                button(text("Dictionary").size(13))
+                    .padding([10, 14])
+                    .style(theme::pill_button_style(dark, false))
+                    .on_press(Message::SelectTab(Tab::Dictionary)),
+            ]
+            .spacing(10),
         ]
         .spacing(14)
         .into()
     }
 
     fn view_layouts(&self) -> Element<'_, Message> {
+        let dark = self.dark();
+        let muted = theme::muted_text(dark);
         let layouts = [
-            "Lekhani Phonetic (LPS)",
-            "Avro Phonetic",
-            "Lekhani Probaho",
-            "National (Jatiya)",
-            "Probhat",
-            "UniJoy",
+            ("Lekhani Phonetic (LPS)", "Zero-case mobile/PC phonetic with letter chips"),
+            ("Avro Phonetic", "Classic Avro Phonetic muscle memory"),
+            ("Lekhani Probaho", "Ergonomic fixed layout"),
+            ("National (Jatiya)", "Official BBS National fixed layout"),
+            ("Probhat", "Popular fixed layout"),
+            ("UniJoy", "Traditional Bijoy-style fixed layout"),
         ];
-        let mut list = column![text("Layouts & Mode").size(22)].spacing(10);
-        for name in layouts {
+
+        let mut list = column![text("Layouts & Fixed Options").size(24)].spacing(10);
+        for (name, desc) in layouts {
             let is_active = self.config_mgr.config.general.active_layout == name;
             list = list.push(card(
+                dark,
                 row![
-                    column![
-                        text(name).size(15),
-                        text(if is_active { "Active" } else { "Available" }).size(12),
-                    ]
-                    .width(Length::Fill),
-                    button(if is_active { "Selected" } else { "Use" })
+                    column![text(name).size(15), text(desc).size(12).color(muted)]
+                        .spacing(2)
+                        .width(Length::Fill),
+                    button(text(if is_active { "Active" } else { "Select" }).size(13))
+                        .padding([7, 14])
+                        .style(theme::pill_button_style(dark, is_active))
                         .on_press(Message::SelectLayout(name.to_string())),
                 ]
                 .align_y(Alignment::Center),
             ));
         }
+
+        let toggle_keys = ["Ctrl+Space", "Shift+Space", "Right Alt", "F12"];
+        let mut key_row = row![text("Switch Shortcut:").size(14).width(Length::Fill)].spacing(6);
+        for tk in toggle_keys {
+            let active = self.config_mgr.config.general.toggle_key == tk;
+            key_row = key_row.push(
+                button(text(tk).size(12))
+                    .padding([6, 10])
+                    .style(theme::pill_button_style(dark, active))
+                    .on_press(Message::SetToggleKey(tk.to_string())),
+            );
+        }
+        list = list.push(card(dark, key_row.align_y(Alignment::Center)));
+
+        let fixed = &self.config_mgr.config.fixed;
         list = list.push(card(
-            row![
-                column![
-                    text("Classic Mode (Zero AI)").size(15),
-                    text("Lock Slot 0 to deterministic rules; keep dictionary suggestions in Slots 1–5").size(12),
-                ]
-                .width(Length::Fill),
-                toggler(self.is_classic()).on_toggle(Message::SetClassicMode),
+            dark,
+            column![
+                text("Fixed Layout Behavior (National / Probhat / UniJoy)").size(15),
+                toggle_inline(
+                    "Auto Vowel Forming",
+                    fixed.auto_vowel_forming,
+                    Message::ToggleFixedAutoVowel,
+                ),
+                toggle_inline(
+                    "Auto Chandra Position",
+                    fixed.auto_chandra_position,
+                    Message::ToggleFixedAutoChandra,
+                ),
+                toggle_inline(
+                    "Traditional Kar",
+                    fixed.traditional_kar,
+                    Message::ToggleFixedTraditionalKar,
+                ),
+                toggle_inline("Old Reph", fixed.old_reph, Message::ToggleFixedOldReph),
+                toggle_inline(
+                    "Bengali Numberpad",
+                    fixed.numberpad,
+                    Message::ToggleFixedNumberpad,
+                ),
             ]
-            .align_y(Alignment::Center),
+            .spacing(10),
         ));
         list.into()
     }
 
-    fn view_dictionary(&self) -> Element<'_, Message> {
-        let mut col = column![
-            text("Personal Dictionary & Shortcuts").size(22),
-            card(
+    fn view_tools(&self) -> Element<'_, Message> {
+        let dark = self.dark();
+        let muted = theme::muted_text(dark);
+
+        let mut conj_col = column![].spacing(8);
+        for c in self.conjunct_results.iter().take(40) {
+            conj_col = conj_col.push(card(
+                dark,
                 row![
-                    text_input("Shortcut (e.g. bapar)", &self.dict_trigger)
-                        .on_input(Message::DictTriggerChanged)
-                        .padding(8),
-                    text_input("Bengali (e.g. ব্যাপার)", &self.dict_replacement)
-                        .on_input(Message::DictReplacementChanged)
-                        .padding(8),
-                    button("Add").on_press(Message::AddDictEntry),
+                    text(&c.conjunct).size(22).width(44),
+                    column![
+                        text(format!("{}   •   {}", c.breakdown, c.phonetic)).size(13),
+                        text(&c.examples).size(12).color(muted),
+                    ]
+                    .spacing(2)
+                    .width(Length::Fill),
+                ]
+                .align_y(Alignment::Center),
+            ));
+        }
+
+        column![
+            text("Tools & Reference").size(24),
+            card(
+                dark,
+                column![
+                    text("Bijoy <-> Unicode Converter").size(16),
+                    text_input("Paste Unicode or Bijoy ANSI text...", &self.bijoy_input)
+                        .style(theme::input_style(dark))
+                        .on_input(Message::BijoyInputChanged)
+                        .padding(10),
+                    row![
+                        button(text("Unicode -> Bijoy").size(13))
+                            .padding([7, 14])
+                            .style(theme::pill_button_style(dark, true))
+                            .on_press(Message::ConvertUnicodeToBijoy),
+                        button(text("Bijoy -> Unicode").size(13))
+                            .padding([7, 14])
+                            .style(theme::pill_button_style(dark, false))
+                            .on_press(Message::ConvertBijoyToUnicode),
+                    ]
+                    .spacing(8),
+                    text_input("Converted output...", &self.bijoy_output)
+                        .style(theme::input_style(dark))
+                        .padding(10),
+                ]
+                .spacing(10)
+            ),
+            card(
+                dark,
+                column![
+                    text("Conjuncts (যুক্তবর্ণ) Reference").size(16),
+                    text_input(
+                        "Search conjuncts (e.g. kkh, ক্ষ, ন্দ, শিক্ষা)...",
+                        &self.conjunct_query
+                    )
+                    .style(theme::input_style(dark))
+                    .on_input(Message::ConjunctQueryChanged)
+                    .padding(10),
                 ]
                 .spacing(8)
-                .align_y(Alignment::Center)
+            ),
+            conj_col,
+        ]
+        .spacing(12)
+        .into()
+    }
+
+    fn view_dictionary(&self) -> Element<'_, Message> {
+        let dark = self.dark();
+        let query = self.dict_search.trim().to_lowercase();
+        let mut col = column![
+            text("Personal Dictionary & Shortcuts").size(24),
+            card(
+                dark,
+                column![
+                    row![
+                        text_input("Shortcut (e.g. bapar)", &self.dict_trigger)
+                            .style(theme::input_style(dark))
+                            .on_input(Message::DictTriggerChanged)
+                            .padding(8),
+                        text_input("Bengali (e.g. ব্যাপার)", &self.dict_replacement)
+                            .style(theme::input_style(dark))
+                            .on_input(Message::DictReplacementChanged)
+                            .padding(8),
+                        button(text("Add").size(13))
+                            .padding([8, 16])
+                            .style(theme::pill_button_style(dark, true))
+                            .on_press(Message::AddDictEntry),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                    text_input("Search shortcuts...", &self.dict_search)
+                        .style(theme::input_style(dark))
+                        .on_input(Message::DictSearchChanged)
+                        .padding(8),
+                ]
+                .spacing(8)
             ),
         ]
         .spacing(10);
 
-        for (k, v) in self.user_dict.iter().take(40) {
+        for (k, v) in self
+            .user_dict
+            .iter()
+            .filter(|(k, v)| query.is_empty() || k.to_lowercase().contains(&query) || v.contains(&query))
+            .take(50)
+        {
             let key_owned = k.clone();
             col = col.push(card(
+                dark,
                 row![
-                    text(format!("{k}  ->  {v}")).width(Length::Fill),
-                    button("Remove").on_press(Message::RemoveDictEntry(key_owned)),
+                    text(format!("{k}   ->   {v}")).size(14).width(Length::Fill),
+                    button(text("Remove").size(12))
+                        .padding([5, 10])
+                        .style(theme::danger_button_style(dark))
+                        .on_press(Message::RemoveDictEntry(key_owned)),
                 ]
                 .align_y(Alignment::Center),
             ));
@@ -409,72 +766,116 @@ impl LekhaniSettingsApp {
     }
 
     fn view_preferences(&self) -> Element<'_, Message> {
+        let dark = self.dark();
         let cfg = &self.config_mgr.config;
         column![
-            text("Preferences").size(22),
-            toggle_row("Classic Mode (Zero AI)", self.is_classic(), Message::SetClassicMode),
-            toggle_row(
-                "Suggest Next Words",
-                cfg.phonetic.enable_predictive_next_words,
-                Message::TogglePredictiveNext,
+            text("Preferences").size(24),
+            card(
+                dark,
+                column![
+                    text("Engine & Predictions").size(15),
+                    toggle_inline("Classic Mode (Zero AI)", self.is_classic(), Message::SetClassicMode),
+                    toggle_inline("Use Dictionary", cfg.phonetic.use_dictionary, Message::ToggleUseDict),
+                    toggle_inline("Include English Suggestions", cfg.phonetic.include_english, Message::ToggleIncludeEng),
+                    toggle_inline("Suggest Next Words", cfg.phonetic.enable_predictive_next_words, Message::TogglePredictiveNext),
+                    toggle_inline("Common Phrase Completion", cfg.phonetic.enable_phrase_prediction, Message::TogglePhrasePrediction),
+                    toggle_inline("Repeated Words (দ্বিরুক্ত)", cfg.phonetic.enable_reduplication, Message::ToggleReduplication),
+                    toggle_inline("Quick Math & Date Tools", cfg.phonetic.enable_dynamic_macros, Message::ToggleDynamicMacros),
+                ]
+                .spacing(10)
             ),
-            toggle_row(
-                "Code & URL Shield",
-                cfg.phonetic.enable_code_shield,
-                Message::ToggleCodeShield,
+            card(
+                dark,
+                column![
+                    text("Smart Typing Assistance").size(15),
+                    toggle_inline("Code & URL Shield", cfg.phonetic.enable_code_shield, Message::ToggleCodeShield),
+                    toggle_inline("Auto-Separate Joined Words", cfg.phonetic.enable_word_segmentation, Message::ToggleWordSegmentation),
+                    toggle_inline("Colloquial & Dialects", cfg.phonetic.enable_colloquial_dialects, Message::ToggleColloquialDialects),
+                    toggle_inline("Chat Shortcuts", cfg.phonetic.enable_banglish_shorthand, Message::ToggleBanglishShorthand),
+                    toggle_inline("Auto Dari (.)", cfg.general.auto_dari, Message::ToggleAutoDari),
+                    toggle_inline("Enter Closes Candidate Window", cfg.phonetic.enter_key_closes_candidate_window, Message::ToggleEnterCloses),
+                ]
+                .spacing(10)
             ),
-            toggle_row(
-                "Auto Dari (.)",
-                cfg.general.auto_dari,
-                Message::ToggleAutoDari,
+            card(
+                dark,
+                column![
+                    text("Appearance & System").size(15),
+                    toggle_inline("Horizontal Candidate Strip", cfg.ui.horizontal_candidates, Message::ToggleHorizontalCandidates),
+                    toggle_inline("Show On-Screen Indicator (OSD)", cfg.general.show_osd, Message::ToggleShowOsd),
+                    toggle_inline("Check for Updates", cfg.general.check_updates, Message::ToggleCheckUpdates),
+                    toggle_inline("Dark Mode", cfg.ui.dark_mode, Message::ToggleDarkMode),
+                ]
+                .spacing(10)
             ),
-            toggle_row(
-                "Chat Shorthands",
-                cfg.phonetic.enable_banglish_shorthand,
-                Message::ToggleBanglishShorthand,
-            ),
-            toggle_row(
-                "Repeated Words",
-                cfg.phonetic.enable_reduplication,
-                Message::ToggleReduplication,
-            ),
-            toggle_row(
-                "Colloquial & Dialects",
-                cfg.phonetic.enable_colloquial_dialects,
-                Message::ToggleColloquialDialects,
-            ),
-            toggle_row(
-                "Horizontal Candidate Strip",
-                cfg.ui.horizontal_candidates,
-                Message::ToggleHorizontalCandidates,
-            ),
-            toggle_row("Dark Mode", cfg.ui.dark_mode, Message::ToggleDarkMode),
         ]
-        .spacing(8)
+        .spacing(12)
         .into()
     }
 
-    fn view_about(&self) -> Element<'_, Message> {
+    fn view_backup(&self) -> Element<'_, Message> {
+        let dark = self.dark();
+        let muted = theme::muted_text(dark);
         column![
-            text("Backup & About").size(22),
+            text("Backup & About").size(24),
             card(
+                dark,
                 column![
-                    text("Lekhani Desktop").size(16),
-                    text("100% Offline • Zero Telemetry • Pure Rust").size(13),
-                    text(format!(
-                        "Config path: {}",
-                        self.config_mgr.get_user_autocorrect_path().display()
-                    ))
-                    .size(12),
+                    text("Full Backup & Restore (.json)").size(16),
+                    text_input("Backup file path...", &self.backup_path)
+                        .style(theme::input_style(dark))
+                        .on_input(Message::BackupPathChanged)
+                        .padding(10),
+                    row![
+                        button(text("Export Backup").size(13))
+                            .padding([8, 14])
+                            .style(theme::pill_button_style(dark, true))
+                            .on_press(Message::ExportBackup),
+                        button(text("Import & Restore").size(13))
+                            .padding([8, 14])
+                            .style(theme::pill_button_style(dark, false))
+                            .on_press(Message::ImportBackup),
+                    ]
+                    .spacing(8),
                 ]
-                .spacing(6)
+                .spacing(10)
             ),
             card(
-                row![
-                    text("Reset Learned Typing Memory").width(Length::Fill),
-                    button("Reset").on_press(Message::ResetLearnedMemory),
+                dark,
+                column![
+                    row![
+                        text("Clear Learned Typing Memory").size(14).width(Length::Fill),
+                        button(text("Reset Memory").size(12))
+                            .padding([6, 12])
+                            .style(theme::danger_button_style(dark))
+                            .on_press(Message::ResetLearnedMemory),
+                    ]
+                    .align_y(Alignment::Center),
+                    horizontal_rule(1),
+                    row![
+                        text("Restore Default Settings").size(14).width(Length::Fill),
+                        button(text("Restore Defaults").size(12))
+                            .padding([6, 12])
+                            .style(theme::danger_button_style(dark))
+                            .on_press(Message::RestoreDefaults),
+                    ]
+                    .align_y(Alignment::Center),
                 ]
-                .align_y(Alignment::Center)
+                .spacing(10)
+            ),
+            card(
+                dark,
+                column![
+                    text("Lekhani Desktop").size(16),
+                    text("100% Offline • Zero Telemetry • Pure Rust").size(13).color(muted),
+                    text(format!(
+                        "Autocorrect file: {}",
+                        self.config_mgr.get_user_autocorrect_path().display()
+                    ))
+                    .size(12)
+                    .color(muted),
+                ]
+                .spacing(4)
             ),
         ]
         .spacing(12)
@@ -482,37 +883,35 @@ impl LekhaniSettingsApp {
     }
 }
 
-fn toggle_row<'a>(
+fn read_sorted_user_dict(session: &InputSession) -> Vec<(String, String)> {
+    let mut dict: Vec<(String, String)> = session
+        .phonetic
+        .suggestion_engine
+        .database
+        .get_user_autocorrect()
+        .into_iter()
+        .collect();
+    dict.sort_by(|a, b| a.0.cmp(&b.0));
+    dict
+}
+
+fn toggle_inline<'a>(
     label: &'a str,
     checked: bool,
     on_toggle: fn(bool) -> Message,
 ) -> Element<'a, Message> {
-    card(
-        row![
-            text(label).size(14).width(Length::Fill),
-            toggler(checked).on_toggle(on_toggle),
-        ]
-        .align_y(Alignment::Center),
-    )
+    row![
+        text(label).size(14).width(Length::Fill),
+        toggler(checked).on_toggle(on_toggle),
+    ]
+    .align_y(Alignment::Center)
+    .into()
 }
 
-fn card<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+fn card<'a>(dark: bool, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(content)
-        .padding(14)
+        .padding(16)
         .width(Length::Fill)
-        .style(card_style)
+        .style(theme::card_style(dark))
         .into()
-}
-
-fn card_style(theme: &Theme) -> container::Style {
-    let palette = theme.extended_palette();
-    container::Style {
-        background: Some(Background::Color(palette.background.weak.color)),
-        border: Border {
-            color: palette.background.strong.color,
-            width: 1.0,
-            radius: 10.0.into(),
-        },
-        ..Default::default()
-    }
 }
