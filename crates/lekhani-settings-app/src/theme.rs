@@ -4,7 +4,7 @@ use iced::{Background, Border, Color, Shadow, Theme, Vector};
 pub fn build_theme(dark: bool) -> Theme {
     let palette = if dark {
         iced::theme::Palette {
-            background: Color::from_rgba8(0x09, 0x0D, 0x13, 0.92),
+            background: Color::from_rgb8(0x09, 0x0D, 0x13),
             text: Color::from_rgb8(0xEE, 0xF2, 0xF6),
             primary: Color::from_rgb8(0x10, 0xB9, 0x81),
             success: Color::from_rgb8(0x10, 0xB9, 0x81),
@@ -12,7 +12,7 @@ pub fn build_theme(dark: bool) -> Theme {
         }
     } else {
         iced::theme::Palette {
-            background: Color::from_rgba8(0xF1, 0xF5, 0xF9, 0.94),
+            background: Color::from_rgb8(0xF1, 0xF5, 0xF9),
             text: Color::from_rgb8(0x0F, 0x17, 0x2A),
             primary: Color::from_rgb8(0x05, 0x96, 0x69),
             success: Color::from_rgb8(0x05, 0x96, 0x69),

@@ -19,7 +19,7 @@ pub fn main() -> iced::Result {
     .theme(LekhaniSettingsApp::theme)
     .window(window::Settings {
         size: iced::Size::new(880.0, 680.0),
-        transparent: true,
+        transparent: false,
         icon: window::icon::from_file_data(include_bytes!("../../../data/icons/128.png"), None)
             .ok(),
         ..Default::default()
