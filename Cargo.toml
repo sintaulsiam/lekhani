@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/lekhani-settings",
+    "crates/lekhani-settings-app",
     "crates/lekhani-ffi",
     "crates/lekhani-ibus",
     "crates/lekhani-gui",

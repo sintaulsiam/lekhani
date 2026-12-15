@@ -1,0 +1,18 @@
+[package]
+name = "lekhani-settings-app"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Standalone pure-Rust iced Settings app for Lekhani (Linux & Windows)"
+
+[[bin]]
+name = "lekhani-settings"
+path = "src/main.rs"
+
+[dependencies]
+lekhani-core = { workspace = true }
+lekhani-settings = { path = "../lekhani-settings" }
+hashbrown = { workspace = true }
+iced = "0.13"
