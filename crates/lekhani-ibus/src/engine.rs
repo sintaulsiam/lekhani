@@ -569,9 +569,9 @@ impl LekhaniIBusEngine {
         debug!("IBus Engine Focus In");
         let prop_list = {
             let st = self.state.lock().await;
-            let classic = st.config_mgr.config.phonetic.strict_avro_mode
-                || st.config_mgr.config.phonetic.ai_profile == lekhani_settings::AiProfile::Off;
-            build_prop_list(&st.config_mgr.config.general.active_layout, classic)
+            let active = &st.config_mgr.config.general.active_layout;
+            let classic = st.config_mgr.config.effective_classic_mode(active);
+            build_prop_list(active, classic)
         };
         let _ = Self::register_properties(&emitter, prop_list).await;
         Ok(())
@@ -617,8 +617,7 @@ impl LekhaniIBusEngine {
                 st.apply_layout(&active);
             }
             st.config_mgr.config.apply_to_session(&mut st.session);
-            let classic = st.config_mgr.config.phonetic.strict_avro_mode
-                || st.config_mgr.config.phonetic.ai_profile == lekhani_settings::AiProfile::Off;
+            let classic = st.config_mgr.config.effective_classic_mode(&active);
             build_prop_list(&active, classic)
         };
         let _ = Self::register_properties(&emitter, prop_list).await;
@@ -654,19 +653,18 @@ impl LekhaniIBusEngine {
                 st.session.reset();
                 st.config_mgr.save();
             } else if prop_name == "mode.classic" {
-                let next = !st.config_mgr.config.phonetic.strict_avro_mode;
-                st.config_mgr.config.phonetic.strict_avro_mode = next;
-                st.config_mgr.config.phonetic.ai_profile = if next {
-                    lekhani_settings::AiProfile::Off
-                } else {
-                    lekhani_settings::AiProfile::Balanced
-                };
+                let active = st.config_mgr.config.general.active_layout.clone();
+                let next = !st.config_mgr.config.effective_classic_mode(&active);
+                let global = st.config_mgr.config.global_classic_mode();
+                st.config_mgr.config.set_layout_override(&active, |o| {
+                    o.classic_mode = if next == global { None } else { Some(next) };
+                });
                 st.config_mgr.config.apply_to_session(&mut st.session);
                 st.config_mgr.save();
             }
-            let classic = st.config_mgr.config.phonetic.strict_avro_mode
-                || st.config_mgr.config.phonetic.ai_profile == lekhani_settings::AiProfile::Off;
-            build_prop_list(&st.config_mgr.config.general.active_layout, classic)
+            let active = &st.config_mgr.config.general.active_layout;
+            let classic = st.config_mgr.config.effective_classic_mode(active);
+            build_prop_list(active, classic)
         };
         let _ = Self::register_properties(&emitter, prop_list).await;
         Ok(())
