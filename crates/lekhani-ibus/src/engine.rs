@@ -165,6 +165,18 @@ impl LekhaniIBusEngine {
         emitter: &zbus::object_server::SignalContext<'_>,
     ) -> zbus::Result<()>;
 
+    #[zbus(signal)]
+    async fn update_auxiliary_text(
+        emitter: &zbus::object_server::SignalContext<'_>,
+        text: &str,
+        visible: bool,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn hide_auxiliary_text(
+        emitter: &zbus::object_server::SignalContext<'_>,
+    ) -> zbus::Result<()>;
+
     async fn process_key_event(
         &mut self,
         #[zbus(signal_context)] emitter: zbus::object_server::SignalContext<'_>,
@@ -231,6 +243,28 @@ impl LekhaniIBusEngine {
         // Pass modifier hotkeys (Ctrl+C, Ctrl+V, Alt+Tab, etc.) through to app
         let is_ctrl = (state_mask & (1 << 2)) != 0;
         let is_alt = (state_mask & (1 << 3)) != 0;
+
+        // Alt+1 / Alt+2 applies the active LPS letter chip in-flight
+        if is_alt && !is_ctrl && !st.alt_gr && (keyval == IBUS_KEY_1 || keyval == IBUS_KEY_1 + 1) {
+            let alt_idx = if keyval == IBUS_KEY_1 { 0 } else { 1 };
+            if st.session.apply_lps_chip(alt_idx) {
+                let preedit = st.session.get_preedit_text();
+                let cands = st.session.get_candidates();
+                let aux = st.session.get_auxiliary_text();
+                let _ = Self::update_preedit_text(
+                    &emitter,
+                    &preedit,
+                    preedit.chars().count() as u32,
+                    true,
+                )
+                .await;
+                let _ = Self::update_lookup_table(&emitter, cands, 0, true).await;
+                if !aux.is_empty() {
+                    let _ = Self::update_auxiliary_text(&emitter, &aux, true).await;
+                }
+                return Ok(true);
+            }
+        }
 
         // Direct Selection via 1..5 in Prediction Mode (only without Ctrl or Alt)
         if !is_ctrl && !(is_alt && !st.alt_gr) && st.session.is_prediction_mode() {
@@ -484,12 +518,20 @@ impl LekhaniIBusEngine {
                     .await;
             if !cands.is_empty() {
                 let _ = Self::update_lookup_table(&emitter, cands, sel, true).await;
+                let aux = st.session.get_auxiliary_text();
+                if !aux.is_empty() {
+                    let _ = Self::update_auxiliary_text(&emitter, &aux, true).await;
+                } else {
+                    let _ = Self::hide_auxiliary_text(&emitter).await;
+                }
             } else {
                 let _ = Self::hide_lookup_table(&emitter).await;
+                let _ = Self::hide_auxiliary_text(&emitter).await;
             }
         } else {
             let _ = Self::hide_preedit_text(&emitter).await;
             let _ = Self::hide_lookup_table(&emitter).await;
+            let _ = Self::hide_auxiliary_text(&emitter).await;
         }
 
         Ok(handled)
@@ -509,6 +551,7 @@ impl LekhaniIBusEngine {
         st.session.reset();
         let _ = Self::hide_preedit_text(&emitter).await;
         let _ = Self::hide_lookup_table(&emitter).await;
+        let _ = Self::hide_auxiliary_text(&emitter).await;
         Ok(())
     }
 
@@ -521,6 +564,7 @@ impl LekhaniIBusEngine {
         st.session.reset();
         let _ = Self::hide_preedit_text(&emitter).await;
         let _ = Self::hide_lookup_table(&emitter).await;
+        let _ = Self::hide_auxiliary_text(&emitter).await;
         Ok(())
     }
 
@@ -544,6 +588,7 @@ impl LekhaniIBusEngine {
         st.session.reset();
         let _ = Self::hide_preedit_text(&emitter).await;
         let _ = Self::hide_lookup_table(&emitter).await;
+        let _ = Self::hide_auxiliary_text(&emitter).await;
         Ok(())
     }
 }
