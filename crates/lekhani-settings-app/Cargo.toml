@@ -16,3 +16,4 @@ lekhani-core = { workspace = true }
 lekhani-settings = { path = "../lekhani-settings" }
 hashbrown = { workspace = true }
 iced = { version = "0.13", features = ["image", "svg"] }
+rfd = "0.15"

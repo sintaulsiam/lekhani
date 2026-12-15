@@ -34,13 +34,6 @@ pub fn accent() -> Color {
     Color::from_rgb8(0x10, 0xB9, 0x81)
 }
 
-pub fn hairline(dark: bool) -> Color {
-    if dark {
-        Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.06)
-    } else {
-        Color::from_rgba8(0x0F, 0x17, 0x2A, 0.07)
-    }
-}
 
 pub fn group_surface(dark: bool) -> Color {
     if dark {
@@ -112,27 +105,6 @@ pub fn nav_indicator_style(active: bool) -> impl Fn(&Theme) -> container::Style 
     }
 }
 
-pub fn chip_style(dark: bool, primary: bool) -> impl Fn(&Theme) -> container::Style {
-    move |_| container::Style {
-        background: Some(Background::Color(if primary {
-            Color::from_rgba8(0x10, 0xB9, 0x81, if dark { 0.18 } else { 0.14 })
-        } else if dark {
-            Color::from_rgb8(0x1F, 0x24, 0x2E)
-        } else {
-            Color::from_rgb8(0xE5, 0xE7, 0xEB)
-        })),
-        border: Border {
-            color: if primary {
-                Color::from_rgba8(0x10, 0xB9, 0x81, 0.45)
-            } else {
-                hairline(dark)
-            },
-            width: 1.0,
-            radius: 14.0.into(),
-        },
-        ..Default::default()
-    }
-}
 
 pub fn nav_button_style(dark: bool, active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {

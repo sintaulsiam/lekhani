@@ -18,10 +18,15 @@ pub fn main() -> iced::Result {
     )
     .theme(LekhaniSettingsApp::theme)
     .window(window::Settings {
-        size: iced::Size::new(780.0, 610.0),
+        size: iced::Size::new(760.0, 520.0),
         transparent: false,
         icon: window::icon::from_file_data(include_bytes!("../../../data/icons/128.png"), None)
             .ok(),
+        #[cfg(target_os = "linux")]
+        platform_specific: window::settings::PlatformSpecific {
+            application_id: "io.github.lekhani.settings".to_string(),
+            ..Default::default()
+        },
         ..Default::default()
     })
     .run_with(LekhaniSettingsApp::new)
@@ -64,7 +69,6 @@ enum Message {
     ToggleFixedTraditionalKar(bool),
     ToggleFixedOldReph(bool),
     ToggleFixedNumberpad(bool),
-    TestInputChanged(String),
     DictSearchChanged(String),
     DictTriggerChanged(String),
     DictReplacementChanged(String),
@@ -74,7 +78,6 @@ enum Message {
     ConvertUnicodeToBijoy,
     ConvertBijoyToUnicode,
     ConjunctQueryChanged(String),
-    BackupPathChanged(String),
     ExportBackup,
     ImportBackup,
     ResetLearnedMemory,
@@ -85,9 +88,6 @@ struct LekhaniSettingsApp {
     config_mgr: ConfigManager,
     session: InputSession,
     active_tab: Tab,
-    test_raw: String,
-    test_preview: String,
-    test_candidates: Vec<String>,
     dict_search: String,
     dict_trigger: String,
     dict_replacement: String,
@@ -96,7 +96,6 @@ struct LekhaniSettingsApp {
     bijoy_output: String,
     conjunct_query: String,
     conjunct_results: Vec<ConjunctInfo>,
-    backup_path: String,
     learned_words_count: usize,
     learned_bigrams_count: usize,
     status_note: String,
@@ -119,21 +118,11 @@ impl LekhaniSettingsApp {
                 (0, 0)
             }
         };
-        let backup_path = ac_path
-            .parent()
-            .unwrap_or_else(|| std::path::Path::new("."))
-            .join("lekhani_backup.json")
-            .display()
-            .to_string();
-
         (
             Self {
                 config_mgr,
                 session,
                 active_tab: Tab::Home,
-                test_raw: String::new(),
-                test_preview: String::new(),
-                test_candidates: Vec::new(),
                 dict_search: String::new(),
                 dict_trigger: String::new(),
                 dict_replacement: String::new(),
@@ -142,7 +131,6 @@ impl LekhaniSettingsApp {
                 bijoy_output: String::new(),
                 conjunct_query: String::new(),
                 conjunct_results: ConjunctCatalog::all(),
-                backup_path,
                 learned_words_count,
                 learned_bigrams_count,
                 status_note: String::new(),
@@ -169,23 +157,6 @@ impl LekhaniSettingsApp {
         self.config_mgr.save();
     }
 
-    fn refresh_test_preview(&mut self) {
-        let empty = hashbrown::HashMap::new();
-        let mut out = Vec::new();
-        let mut last_cands = Vec::new();
-        for word in self.test_raw.split_whitespace() {
-            let (cands, _) = self
-                .session
-                .phonetic
-                .suggestion_engine
-                .suggest(word, true, true, &empty);
-            out.push(cands.first().cloned().unwrap_or_else(|| word.to_string()));
-            last_cands = cands;
-        }
-        self.test_preview = out.join(" ");
-        self.test_candidates = last_cands.into_iter().take(6).collect();
-    }
-
     fn update(&mut self, msg: Message) -> Task<Message> {
         match msg {
             Message::SelectTab(tab) => {
@@ -194,7 +165,6 @@ impl LekhaniSettingsApp {
             Message::SelectLayout(name) => {
                 self.config_mgr.config.general.active_layout = name;
                 self.save_and_sync();
-                self.refresh_test_preview();
                 self.status_note = format!(
                     "Active layout: {}",
                     self.config_mgr.config.general.active_layout
@@ -208,7 +178,6 @@ impl LekhaniSettingsApp {
                     AiProfile::Balanced
                 };
                 self.save_and_sync();
-                self.refresh_test_preview();
                 self.status_note = if classic {
                     "Classic Mode (Zero AI) enabled".to_string()
                 } else {
@@ -306,10 +275,6 @@ impl LekhaniSettingsApp {
                 self.config_mgr.config.fixed.numberpad = v;
                 self.save_and_sync();
             }
-            Message::TestInputChanged(val) => {
-                self.test_raw = val;
-                self.refresh_test_preview();
-            }
             Message::DictSearchChanged(v) => {
                 self.dict_search = v;
             }
@@ -359,27 +324,33 @@ impl LekhaniSettingsApp {
                     ConjunctCatalog::search(trimmed)
                 };
             }
-            Message::BackupPathChanged(p) => {
-                self.backup_path = p;
-            }
             Message::ExportBackup => {
-                let path = self.backup_path.trim();
-                match self.config_mgr.export_backup(path) {
-                    Ok(_) => self.status_note = format!("Exported backup to {path}"),
-                    Err(e) => self.status_note = format!("Export failed: {e}"),
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_file_name("lekhani_backup.json")
+                    .add_filter("JSON Backup", &["json"])
+                    .save_file()
+                {
+                    match self.config_mgr.export_backup(&path) {
+                        Ok(_) => self.status_note = "Backup exported".to_string(),
+                        Err(e) => self.status_note = format!("Export failed: {e}"),
+                    }
                 }
             }
             Message::ImportBackup => {
-                let path = self.backup_path.trim();
-                match self.config_mgr.import_backup(path) {
-                    Ok(_) => {
-                        self.config_mgr.config.apply_to_session(&mut self.session);
-                        let ac_path = self.config_mgr.get_user_autocorrect_path();
-                        self.session.load_user_autocorrect(&ac_path);
-                        self.user_dict = read_sorted_user_dict(&self.session);
-                        self.status_note = "Backup restored".to_string();
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("JSON Backup", &["json"])
+                    .pick_file()
+                {
+                    match self.config_mgr.import_backup(&path) {
+                        Ok(_) => {
+                            self.config_mgr.config.apply_to_session(&mut self.session);
+                            let ac_path = self.config_mgr.get_user_autocorrect_path();
+                            self.session.load_user_autocorrect(&ac_path);
+                            self.user_dict = read_sorted_user_dict(&self.session);
+                            self.status_note = "Backup restored".to_string();
+                        }
+                        Err(e) => self.status_note = format!("Import failed: {e}"),
                     }
-                    Err(e) => self.status_note = format!("Import failed: {e}"),
                 }
             }
             Message::ResetLearnedMemory => {
@@ -502,15 +473,6 @@ impl LekhaniSettingsApp {
         let muted = theme::muted_text(dark);
         let classic = self.is_classic();
 
-        let mut cand_row = row![].spacing(8);
-        for (i, cand) in self.test_candidates.iter().enumerate() {
-            cand_row = cand_row.push(
-                container(text(cand).size(13))
-                    .padding([6, 12])
-                    .style(theme::chip_style(dark, i == 0)),
-            );
-        }
-
         let segmented_mode = container(
             row![
                 button(text("Smart").size(12))
@@ -526,28 +488,6 @@ impl LekhaniSettingsApp {
         )
         .padding(3)
         .style(theme::segmented_track_style(dark));
-
-        let preview_widget: Element<'_, Message> = if self.test_preview.is_empty() {
-            text("Type above to preview phonetic output").size(13).color(muted).into()
-        } else {
-            text(&self.test_preview).size(19).into()
-        };
-
-        let mut test_col = column![
-            text("Live Phonetic Test").size(14),
-            text_input(
-                "e.g. amar sonar bangla, bapar, koromta...",
-                &self.test_raw
-            )
-            .style(theme::input_style(dark))
-            .on_input(Message::TestInputChanged)
-            .padding(9),
-            preview_widget,
-        ]
-        .spacing(8);
-        if !self.test_candidates.is_empty() {
-            test_col = test_col.push(cand_row);
-        }
 
         column![
             text("Home").size(22),
@@ -597,8 +537,7 @@ impl LekhaniSettingsApp {
                 ]
                 .spacing(12)
             ),
-            section_label(dark, "PLAYGROUND & SHORTCUTS"),
-            card(dark, test_col),
+            section_label(dark, "QUICK ACCESS"),
             card(
                 dark,
                 column![
@@ -720,6 +659,8 @@ impl LekhaniSettingsApp {
             ]
             .spacing(10),
         ));
+        list = list.push(section_label(dark, "KEYBOARD QUICK REFERENCE"));
+        list = list.push(card(dark, layout_reference_view(&self.config_mgr.config.general.active_layout, muted)));
         list.into()
     }
 
@@ -903,17 +844,16 @@ impl LekhaniSettingsApp {
             card(
                 dark,
                 column![
-                    text("Full Backup & Restore (.json)").size(16),
-                    text_input("Backup file path...", &self.backup_path)
-                        .style(theme::input_style(dark))
-                        .on_input(Message::BackupPathChanged)
-                        .padding(10),
+                    text("Backup & Restore").size(15),
+                    text("Export or restore your layouts, shortcuts, and preferences as JSON.")
+                        .size(12)
+                        .color(muted),
                     row![
-                        button(text("Export Backup").size(13))
+                        button(text("Export Backup...").size(13))
                             .padding([8, 14])
                             .style(theme::pill_button_style(dark, true))
                             .on_press(Message::ExportBackup),
-                        button(text("Import & Restore").size(13))
+                        button(text("Import & Restore...").size(13))
                             .padding([8, 14])
                             .style(theme::pill_button_style(dark, false))
                             .on_press(Message::ImportBackup),
@@ -992,6 +932,43 @@ fn toggle_inline<'a>(
     ]
     .align_y(Alignment::Center)
     .into()
+}
+
+fn layout_reference_view<'a>(layout_name: &'a str, muted: iced::Color) -> Element<'a, Message> {
+    let lines: &[(&str, &str)] = if layout_name.contains("LPS") {
+        &[
+            ("o  vs  w / O", "o = অ (mon -> মন),  w / O = ো (twmar -> তোমার)"),
+            ("y  (য-ফলা)", "byapar -> ব্যাপার  (Smart Mode also recovers bapar)"),
+            ("-  and  +", "t-a -> তআ (separate vowels),  k+ -> ক্ (hasanta)"),
+            ("^  and  Shift", "^ -> ঁ (chandrabindu),  T/D/N/S/R -> ট/ড/ণ/শ/ড়"),
+            ("Alt+1 / Alt+2", "Swap active letter chip mid-word on PC"),
+        ]
+    } else if layout_name.contains("Avro") {
+        &[
+            ("o  vs  a", "o = ও / ো (tomar -> তোমার),  a = আ / া"),
+            ("Shift keys", "T/D/N/S/Sh -> ট/ড/ণ/শ/ষ,  ng -> ং,  Ng -> ঙ"),
+            ("Conjuncts", "kkh / kSh -> ক্ষ,  rri -> ঋ / ৃ,  ^ -> ঁ"),
+            ("Operators", "` forces literal rule,  ,, adds hasanta"),
+        ]
+    } else {
+        &[
+            ("Shift layer", "Use Shift for aspirated consonants & long vowels"),
+            ("Hasanta link", "Join consonants with the Hasanta / link key"),
+            ("Switch shortcut", "Use your configured Switch Shortcut to cycle layouts"),
+        ]
+    };
+
+    let mut col = column![text(format!("{layout_name} — Key Guide")).size(14)].spacing(8);
+    for (k, desc) in lines {
+        col = col.push(
+            row![
+                text(*k).size(12).width(120),
+                text(*desc).size(12).color(muted).width(Length::Fill),
+            ]
+            .align_y(Alignment::Center),
+        );
+    }
+    col.into()
 }
 
 fn card<'a>(dark: bool, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {

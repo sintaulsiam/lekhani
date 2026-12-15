@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Lekhani Settings
+GenericName=Bengali Keyboard Settings
+Comment=Configure Lekhani layouts, Classic/Smart mode, dictionary, and backups
+Exec=lekhani-settings
+Icon=io.github.lekhani.settings
+Terminal=false
+Categories=Settings;Utility;
+Keywords=Bengali;Bangla;Keyboard;Avro;LPS;Lekhani;
+StartupWMClass=io.github.lekhani.settings
