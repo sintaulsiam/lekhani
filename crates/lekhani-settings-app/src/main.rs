@@ -691,42 +691,134 @@ impl LekhaniSettingsApp {
         list = list.push(section_label(dark, "SWITCH SHORTCUT"));
         list = list.push(card(dark, key_row.align_y(Alignment::Center)));
 
-        let fixed = &self.config_mgr.config.fixed;
-        list = list.push(section_label(dark, "FIXED LAYOUT BEHAVIOR"));
-        list = list.push(card(
-            dark,
-            column![
-                text("Applies to National, Probhat, and UniJoy")
-                    .size(12)
-                    .color(muted),
-                toggle_inline(
-                    dark,
-                    "Auto Vowel Forming",
-                    fixed.auto_vowel_forming,
-                    Message::ToggleFixedAutoVowel,
-                ),
-                toggle_inline(
-                    dark,
-                    "Auto Chandra Position",
-                    fixed.auto_chandra_position,
-                    Message::ToggleFixedAutoChandra,
-                ),
-                toggle_inline(
-                    dark,
-                    "Traditional Kar",
-                    fixed.traditional_kar,
-                    Message::ToggleFixedTraditionalKar,
-                ),
-                toggle_inline(dark, "Old Reph", fixed.old_reph, Message::ToggleFixedOldReph),
-                toggle_inline(
-                    dark,
-                    "Bengali Numberpad",
-                    fixed.numberpad,
-                    Message::ToggleFixedNumberpad,
-                ),
-            ]
-            .spacing(10),
-        ));
+        let active_layout = &self.config_mgr.config.general.active_layout;
+        let cfg = &self.config_mgr.config;
+        if active_layout.contains("LPS") {
+            list = list.push(section_label(dark, "ACTIVE LAYOUT SETTINGS (LPS)"));
+            list = list.push(card(
+                dark,
+                column![
+                    text("Zero-case phonetic with Alt+1 / Alt+2 letter chips")
+                        .size(12)
+                        .color(muted),
+                    toggle_inline(
+                        dark,
+                        "Classic Mode (Zero AI)",
+                        self.is_classic(),
+                        Message::SetClassicMode,
+                    ),
+                    toggle_inline(
+                        dark,
+                        "Use Dictionary",
+                        cfg.phonetic.use_dictionary,
+                        Message::ToggleUseDict,
+                    ),
+                    toggle_inline(
+                        dark,
+                        "Include English Suggestions",
+                        cfg.phonetic.include_english,
+                        Message::ToggleIncludeEng,
+                    ),
+                    toggle_inline(
+                        dark,
+                        "Suggest Next Words",
+                        cfg.phonetic.enable_predictive_next_words,
+                        Message::TogglePredictiveNext,
+                    ),
+                    toggle_inline(
+                        dark,
+                        "Auto Dari (.)",
+                        cfg.general.auto_dari,
+                        Message::ToggleAutoDari,
+                    ),
+                ]
+                .spacing(10),
+            ));
+        } else if active_layout.contains("Avro") {
+            list = list.push(section_label(dark, "ACTIVE LAYOUT SETTINGS (AVRO)"));
+            list = list.push(card(
+                dark,
+                column![
+                    text("Classic Avro Phonetic rules & predictive suggestions")
+                        .size(12)
+                        .color(muted),
+                    toggle_inline(
+                        dark,
+                        "Classic Mode (Zero AI)",
+                        self.is_classic(),
+                        Message::SetClassicMode,
+                    ),
+                    toggle_inline(
+                        dark,
+                        "Use Dictionary",
+                        cfg.phonetic.use_dictionary,
+                        Message::ToggleUseDict,
+                    ),
+                    toggle_inline(
+                        dark,
+                        "Include English Suggestions",
+                        cfg.phonetic.include_english,
+                        Message::ToggleIncludeEng,
+                    ),
+                    toggle_inline(
+                        dark,
+                        "Auto Dari (.)",
+                        cfg.general.auto_dari,
+                        Message::ToggleAutoDari,
+                    ),
+                    toggle_inline(
+                        dark,
+                        "Enter Closes Candidate Window",
+                        cfg.phonetic.enter_key_closes_candidate_window,
+                        Message::ToggleEnterCloses,
+                    ),
+                ]
+                .spacing(10),
+            ));
+        } else {
+            let fixed = &cfg.fixed;
+            list = list.push(section_label(dark, "ACTIVE LAYOUT SETTINGS (FIXED)"));
+            list = list.push(card(
+                dark,
+                column![
+                    text(format!("Fixed keymap options for {active_layout}"))
+                        .size(12)
+                        .color(muted),
+                    toggle_inline(
+                        dark,
+                        "Auto Vowel Forming",
+                        fixed.auto_vowel_forming,
+                        Message::ToggleFixedAutoVowel,
+                    ),
+                    toggle_inline(
+                        dark,
+                        "Auto Chandra Position",
+                        fixed.auto_chandra_position,
+                        Message::ToggleFixedAutoChandra,
+                    ),
+                    toggle_inline(
+                        dark,
+                        "Traditional Kar",
+                        fixed.traditional_kar,
+                        Message::ToggleFixedTraditionalKar,
+                    ),
+                    toggle_inline(dark, "Old Reph", fixed.old_reph, Message::ToggleFixedOldReph),
+                    toggle_inline(
+                        dark,
+                        "Bengali Numberpad",
+                        fixed.numberpad,
+                        Message::ToggleFixedNumberpad,
+                    ),
+                    toggle_inline(
+                        dark,
+                        "Auto Dari (.)",
+                        cfg.general.auto_dari,
+                        Message::ToggleAutoDari,
+                    ),
+                ]
+                .spacing(10),
+            ));
+        }
         list.into()
     }
 
