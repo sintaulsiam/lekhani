@@ -570,8 +570,45 @@ impl LekhaniIBusEngine {
 
     async fn enable(&mut self) -> zbus::fdo::Result<()> {
         info!("IBus Engine Enabled");
-        let mut st = self.state.lock().await;
+        let mut guard = self.state.lock().await;
+        let st = &mut *guard;
         st.config_mgr.load();
+        st.config_mgr.config.apply_to_session(&mut st.session);
+        Ok(())
+    }
+
+    async fn property_activate(&mut self, prop_name: &str, _prop_state: u32) -> zbus::fdo::Result<()> {
+        if prop_name == "settings.open" {
+            let _ = std::process::Command::new("lekhani-settings").spawn();
+            return Ok(());
+        }
+        let mut guard = self.state.lock().await;
+        let st = &mut *guard;
+        let layout_opt = match prop_name {
+            "layout.lps" => Some("Lekhani Phonetic (LPS)"),
+            "layout.avro" => Some("Avro Phonetic"),
+            "layout.probaho" => Some("Lekhani Probaho"),
+            "layout.national" => Some("National (Jatiya)"),
+            "layout.probhat" => Some("Probhat"),
+            _ => None,
+        };
+        if let Some(layout_name) = layout_opt {
+            st.config_mgr.config.general.active_layout = layout_name.to_string();
+            st.active_layout_name = layout_name.to_string();
+            st.config_mgr.config.apply_to_session(&mut st.session);
+            st.session.reset();
+            st.config_mgr.save();
+        } else if prop_name == "mode.classic" {
+            let next = !st.config_mgr.config.phonetic.strict_avro_mode;
+            st.config_mgr.config.phonetic.strict_avro_mode = next;
+            st.config_mgr.config.phonetic.ai_profile = if next {
+                lekhani_settings::AiProfile::Off
+            } else {
+                lekhani_settings::AiProfile::Balanced
+            };
+            st.config_mgr.config.apply_to_session(&mut st.session);
+            st.config_mgr.save();
+        }
         Ok(())
     }
 
