@@ -282,13 +282,11 @@ pub fn rule_style(dark: bool) -> impl Fn(&Theme) -> rule::Style {
 
 pub fn layout_row_button_style(
     dark: bool,
-    active: bool,
+    _active: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let bg = if active {
-            Color::from_rgba8(0x10, 0xB9, 0x81, if dark { 0.12 } else { 0.10 })
-        } else if hovered {
+        let bg = if hovered {
             if dark {
                 Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.04)
             } else {
@@ -305,12 +303,8 @@ pub fn layout_row_button_style(
                 Color::from_rgb8(0x11, 0x18, 0x27)
             },
             border: Border {
-                color: if active {
-                    Color::from_rgba8(0x10, 0xB9, 0x81, 0.35)
-                } else {
-                    Color::TRANSPARENT
-                },
-                width: if active { 1.0 } else { 0.0 },
+                color: Color::TRANSPARENT,
+                width: 0.0,
                 radius: 8.0.into(),
             },
             ..Default::default()
@@ -321,7 +315,11 @@ pub fn layout_row_button_style(
 pub fn radio_dot_style(dark: bool, active: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(if active {
-            accent()
+            if dark {
+                Color::from_rgb8(0x0D, 0x10, 0x15)
+            } else {
+                Color::WHITE
+            }
         } else {
             Color::TRANSPARENT
         })),
@@ -333,8 +331,8 @@ pub fn radio_dot_style(dark: bool, active: bool) -> impl Fn(&Theme) -> container
             } else {
                 Color::from_rgba8(0x0F, 0x17, 0x2A, 0.28)
             },
-            width: 1.5,
-            radius: 7.0.into(),
+            width: if active { 4.5 } else { 1.5 },
+            radius: 8.0.into(),
         },
         ..Default::default()
     }

@@ -122,7 +122,14 @@ impl LekhaniSettingsApp {
             Self {
                 config_mgr,
                 session,
-                active_tab: Tab::Home,
+                active_tab: match std::env::var("LEKHANI_TAB").as_deref() {
+                    Ok("layouts") => Tab::Layouts,
+                    Ok("tools") => Tab::Tools,
+                    Ok("dictionary") => Tab::Dictionary,
+                    Ok("preferences") => Tab::Preferences,
+                    Ok("backup") => Tab::Backup,
+                    _ => Tab::Home,
+                },
                 dict_search: String::new(),
                 dict_trigger: String::new(),
                 dict_replacement: String::new(),
@@ -931,8 +938,8 @@ fn layout_group_view<'a>(
         let is_active = active_layout == *name;
         let mut row_content = row![
             container("")
-                .width(14)
-                .height(14)
+                .width(16)
+                .height(16)
                 .style(theme::radio_dot_style(dark, is_active)),
             column![text(*name).size(14), text(*desc).size(12).color(muted)]
                 .spacing(2)
@@ -949,7 +956,7 @@ fn layout_group_view<'a>(
         }
         rows = rows.push(
             button(row_content)
-                .padding([8, 10])
+                .padding([8, 6])
                 .width(Length::Fill)
                 .style(theme::layout_row_button_style(dark, is_active))
                 .on_press(Message::SelectLayout((*name).to_string())),
