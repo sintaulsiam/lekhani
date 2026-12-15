@@ -71,6 +71,13 @@ enum Message {
     ToggleFixedTraditionalKar(bool),
     ToggleFixedOldReph(bool),
     ToggleFixedNumberpad(bool),
+    OverrideClassicMode(bool),
+    OverrideUseDict(bool),
+    OverrideIncludeEng(bool),
+    OverridePredictiveNext(bool),
+    OverrideEnterCloses(bool),
+    OverrideAutoDari(bool),
+    ResetLayoutOverride,
     DictSearchChanged(String),
     DictTriggerChanged(String),
     DictReplacementChanged(String),
@@ -165,8 +172,12 @@ impl LekhaniSettingsApp {
     }
 
     fn is_classic(&self) -> bool {
-        self.config_mgr.config.phonetic.strict_avro_mode
-            || self.config_mgr.config.phonetic.ai_profile == AiProfile::Off
+        self.config_mgr.config.global_classic_mode()
+    }
+
+    fn is_active_classic(&self) -> bool {
+        let active = &self.config_mgr.config.general.active_layout;
+        self.config_mgr.config.effective_classic_mode(active)
     }
 
     fn save_and_sync(&mut self) {
@@ -234,6 +245,69 @@ impl LekhaniSettingsApp {
             Message::SetToggleKey(k) => {
                 self.config_mgr.config.general.toggle_key = k;
                 self.save_and_sync();
+            }
+            Message::OverrideClassicMode(v) => {
+                let active = self.config_mgr.config.general.active_layout.clone();
+                let global = self.config_mgr.config.global_classic_mode();
+                self.config_mgr.config.set_layout_override(&active, |o| {
+                    o.classic_mode = if v == global { None } else { Some(v) };
+                });
+                self.save_and_sync();
+                self.status_note = if v {
+                    format!("{active}: Classic Mode")
+                } else {
+                    format!("{active}: Smart Mode")
+                };
+                self.status_anim = 0.0;
+                self.last_tick = None;
+            }
+            Message::OverrideUseDict(v) => {
+                let active = self.config_mgr.config.general.active_layout.clone();
+                let global = self.config_mgr.config.phonetic.use_dictionary;
+                self.config_mgr.config.set_layout_override(&active, |o| {
+                    o.use_dictionary = if v == global { None } else { Some(v) };
+                });
+                self.save_and_sync();
+            }
+            Message::OverrideIncludeEng(v) => {
+                let active = self.config_mgr.config.general.active_layout.clone();
+                let global = self.config_mgr.config.phonetic.include_english;
+                self.config_mgr.config.set_layout_override(&active, |o| {
+                    o.include_english = if v == global { None } else { Some(v) };
+                });
+                self.save_and_sync();
+            }
+            Message::OverridePredictiveNext(v) => {
+                let active = self.config_mgr.config.general.active_layout.clone();
+                let global = self.config_mgr.config.phonetic.enable_predictive_next_words;
+                self.config_mgr.config.set_layout_override(&active, |o| {
+                    o.enable_predictive_next_words = if v == global { None } else { Some(v) };
+                });
+                self.save_and_sync();
+            }
+            Message::OverrideEnterCloses(v) => {
+                let active = self.config_mgr.config.general.active_layout.clone();
+                let global = self.config_mgr.config.phonetic.enter_key_closes_candidate_window;
+                self.config_mgr.config.set_layout_override(&active, |o| {
+                    o.enter_key_closes_candidate_window = if v == global { None } else { Some(v) };
+                });
+                self.save_and_sync();
+            }
+            Message::OverrideAutoDari(v) => {
+                let active = self.config_mgr.config.general.active_layout.clone();
+                let global = self.config_mgr.config.general.auto_dari;
+                self.config_mgr.config.set_layout_override(&active, |o| {
+                    o.auto_dari = if v == global { None } else { Some(v) };
+                });
+                self.save_and_sync();
+            }
+            Message::ResetLayoutOverride => {
+                let active = self.config_mgr.config.general.active_layout.clone();
+                self.config_mgr.config.clear_layout_override(&active);
+                self.save_and_sync();
+                self.status_note = format!("{active}: reset to global defaults");
+                self.status_anim = 0.0;
+                self.last_tick = None;
             }
             Message::ToggleUseDict(v) => {
                 self.config_mgr.config.phonetic.use_dictionary = v;
@@ -528,18 +602,18 @@ impl LekhaniSettingsApp {
     fn view_home(&self) -> Element<'_, Message> {
         let dark = self.dark();
         let muted = theme::muted_text(dark);
-        let classic = self.is_classic();
+        let classic = self.is_active_classic();
 
         let segmented_mode = container(
             row![
                 button(text("Smart").size(12))
                     .padding([5, 12])
                     .style(theme::pill_button_style(dark, !classic))
-                    .on_press(Message::SetClassicMode(false)),
+                    .on_press(Message::OverrideClassicMode(false)),
                 button(text("Classic").size(12))
                     .padding([5, 12])
                     .style(theme::pill_button_style(dark, classic))
-                    .on_press(Message::SetClassicMode(true)),
+                    .on_press(Message::OverrideClassicMode(true)),
             ]
             .spacing(3),
         )
@@ -677,43 +751,63 @@ impl LekhaniSettingsApp {
 
         let active_layout = &self.config_mgr.config.general.active_layout;
         let cfg = &self.config_mgr.config;
+        let has_override = cfg.has_layout_override(active_layout);
+        let override_header: Element<'_, Message> = if has_override {
+            row![
+                text("Custom override active for this layout")
+                    .size(12)
+                    .color(theme::accent())
+                    .width(Length::Fill),
+                button(text("Reset to Global").size(11))
+                    .padding([4, 10])
+                    .style(theme::pill_button_style(dark, false))
+                    .on_press(Message::ResetLayoutOverride),
+            ]
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            text("Inheriting global defaults from Preferences")
+                .size(12)
+                .color(muted)
+                .into()
+        };
+
         if active_layout.contains("LPS") {
             list = list.push(section_label(dark, "ACTIVE LAYOUT SETTINGS (LPS)"));
             list = list.push(card(
                 dark,
                 column![
-                    text("Zero-case phonetic with Alt+1 / Alt+2 letter chips")
-                        .size(12)
-                        .color(muted),
+                    override_header,
+                    hairline_rule(dark),
                     toggle_inline(
                         dark,
                         "Classic Mode (Zero AI)",
-                        self.is_classic(),
-                        Message::SetClassicMode,
+                        cfg.effective_classic_mode(active_layout),
+                        Message::OverrideClassicMode,
                     ),
                     toggle_inline(
                         dark,
                         "Use Dictionary",
-                        cfg.phonetic.use_dictionary,
-                        Message::ToggleUseDict,
+                        cfg.effective_use_dictionary(active_layout),
+                        Message::OverrideUseDict,
                     ),
                     toggle_inline(
                         dark,
                         "Include English Suggestions",
-                        cfg.phonetic.include_english,
-                        Message::ToggleIncludeEng,
+                        cfg.effective_include_english(active_layout),
+                        Message::OverrideIncludeEng,
                     ),
                     toggle_inline(
                         dark,
                         "Suggest Next Words",
-                        cfg.phonetic.enable_predictive_next_words,
-                        Message::TogglePredictiveNext,
+                        cfg.effective_predictive_next_words(active_layout),
+                        Message::OverridePredictiveNext,
                     ),
                     toggle_inline(
                         dark,
                         "Auto Dari (.)",
-                        cfg.general.auto_dari,
-                        Message::ToggleAutoDari,
+                        cfg.effective_auto_dari(active_layout),
+                        Message::OverrideAutoDari,
                     ),
                 ]
                 .spacing(10),
@@ -723,38 +817,37 @@ impl LekhaniSettingsApp {
             list = list.push(card(
                 dark,
                 column![
-                    text("Classic Avro Phonetic rules & predictive suggestions")
-                        .size(12)
-                        .color(muted),
+                    override_header,
+                    hairline_rule(dark),
                     toggle_inline(
                         dark,
                         "Classic Mode (Zero AI)",
-                        self.is_classic(),
-                        Message::SetClassicMode,
+                        cfg.effective_classic_mode(active_layout),
+                        Message::OverrideClassicMode,
                     ),
                     toggle_inline(
                         dark,
                         "Use Dictionary",
-                        cfg.phonetic.use_dictionary,
-                        Message::ToggleUseDict,
+                        cfg.effective_use_dictionary(active_layout),
+                        Message::OverrideUseDict,
                     ),
                     toggle_inline(
                         dark,
                         "Include English Suggestions",
-                        cfg.phonetic.include_english,
-                        Message::ToggleIncludeEng,
+                        cfg.effective_include_english(active_layout),
+                        Message::OverrideIncludeEng,
                     ),
                     toggle_inline(
                         dark,
                         "Auto Dari (.)",
-                        cfg.general.auto_dari,
-                        Message::ToggleAutoDari,
+                        cfg.effective_auto_dari(active_layout),
+                        Message::OverrideAutoDari,
                     ),
                     toggle_inline(
                         dark,
                         "Enter Closes Candidate Window",
-                        cfg.phonetic.enter_key_closes_candidate_window,
-                        Message::ToggleEnterCloses,
+                        cfg.effective_enter_closes(active_layout),
+                        Message::OverrideEnterCloses,
                     ),
                 ]
                 .spacing(10),
@@ -765,9 +858,8 @@ impl LekhaniSettingsApp {
             list = list.push(card(
                 dark,
                 column![
-                    text(format!("Fixed keymap options for {active_layout}"))
-                        .size(12)
-                        .color(muted),
+                    override_header,
+                    hairline_rule(dark),
                     toggle_inline(
                         dark,
                         "Auto Vowel Forming",
@@ -796,8 +888,8 @@ impl LekhaniSettingsApp {
                     toggle_inline(
                         dark,
                         "Auto Dari (.)",
-                        cfg.general.auto_dari,
-                        Message::ToggleAutoDari,
+                        cfg.effective_auto_dari(active_layout),
+                        Message::OverrideAutoDari,
                     ),
                 ]
                 .spacing(10),
@@ -955,7 +1047,7 @@ impl LekhaniSettingsApp {
         let cfg = &self.config_mgr.config;
         column![
             text("Preferences").size(22),
-            section_label(dark, "ENGINE & PREDICTIONS"),
+            section_label(dark, "GLOBAL ENGINE DEFAULTS"),
             card(
                 dark,
                 column![
