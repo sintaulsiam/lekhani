@@ -860,6 +860,11 @@ mod tests {
                 .unwrap()
                 .clear_user_data();
             (*engine_ptr).config_mgr.config.general.active_layout = "Avro Phonetic".to_string();
+            (*engine_ptr)
+                .config_mgr
+                .config
+                .clear_layout_override("Avro Phonetic");
+            (*engine_ptr).config_mgr.config.phonetic.strict_avro_mode = false;
             (*engine_ptr).config_mgr.config.phonetic.ai_profile =
                 lekhani_settings::AiProfile::Balanced;
             (*engine_ptr)

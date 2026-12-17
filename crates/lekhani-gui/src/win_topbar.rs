@@ -1,7 +1,7 @@
 //! Native Windows Floating Dynamic Island Topbar (Pure Win32 + DWM + resvg)
 //! Clean, slightly-rounded, non-activating (`WS_EX_NOACTIVATE`) 34px bar with
 //! crisp vector SVG icons, custom dark/light dropdowns, and hover tooltips:
-//!   [ ⋮⋮ | Logo | বা/EN | Layout ▾ | ✨ | ⌨ | ⚙ | ─ ]
+//!   [ ⋮⋮ | Logo | বা/EN | Layout ▾ | ✨ | ⌨ | ⚙ | ─ | ✕ ]
 
 #![cfg(windows)]
 
@@ -50,6 +50,7 @@ const SVG_SPARKLES: &[u8] = include_bytes!("../../../data/icons/ui/sparkles.svg"
 const SVG_KEYBOARD: &[u8] = include_bytes!("../../../data/icons/ui/keyboard.svg");
 const SVG_SETTINGS: &[u8] = include_bytes!("../../../data/icons/ui/settings.svg");
 const SVG_MINIMIZE: &[u8] = include_bytes!("../../../data/icons/ui/minimize.svg");
+const SVG_CLOSE: &[u8] = include_bytes!("../../../data/icons/ui/close.svg");
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -60,6 +61,7 @@ enum SvgIcon {
     Keyboard = 4,
     Settings = 5,
     Minimize = 6,
+    Close = 7,
 }
 
 impl SvgIcon {
@@ -71,6 +73,7 @@ impl SvgIcon {
             SvgIcon::Keyboard => SVG_KEYBOARD,
             SvgIcon::Settings => SVG_SETTINGS,
             SvgIcon::Minimize => SVG_MINIMIZE,
+            SvgIcon::Close => SVG_CLOSE,
         }
     }
 }
@@ -232,6 +235,7 @@ enum TopbarZone {
     Viewer,
     Settings,
     Minimize,
+    Close,
 }
 
 impl TopbarZone {
@@ -253,6 +257,7 @@ impl TopbarZone {
             TopbarZone::Viewer => Some("Layout Viewer".to_string()),
             TopbarZone::Settings => Some("Options & Tools".to_string()),
             TopbarZone::Minimize => Some("Minimize to System Tray".to_string()),
+            TopbarZone::Close => Some("Exit Lekhani".to_string()),
             TopbarZone::None => None,
         }
     }
@@ -270,6 +275,7 @@ struct ZoneRects {
     viewer: RECT,
     settings: RECT,
     minimize: RECT,
+    close: RECT,
 }
 
 #[derive(Clone)]
@@ -525,6 +531,9 @@ unsafe fn compute_zone_rects(state: &TopbarState, scale: f32) -> ZoneRects {
     cur_x += icon_w + gap;
 
     let minimize = make_rc(cur_x, icon_w);
+    cur_x += icon_w + gap;
+
+    let close = make_rc(cur_x, icon_w);
     cur_x += icon_w + pad_x;
 
     ZoneRects {
@@ -538,6 +547,7 @@ unsafe fn compute_zone_rects(state: &TopbarState, scale: f32) -> ZoneRects {
         viewer,
         settings,
         minimize,
+        close,
     }
 }
 
@@ -562,6 +572,8 @@ fn hit_test_zone(rects: &ZoneRects, x: i32, y: i32) -> TopbarZone {
         TopbarZone::Settings
     } else if rect_contains(rects.minimize, x, y) {
         TopbarZone::Minimize
+    } else if rect_contains(rects.close, x, y) {
+        TopbarZone::Close
     } else {
         TopbarZone::Grip
     }
@@ -782,6 +794,7 @@ unsafe fn show_tooltip_for_zone(topbar_hwnd: HWND, zone: TopbarZone) {
         TopbarZone::Viewer => rects.viewer,
         TopbarZone::Settings => rects.settings,
         TopbarZone::Minimize => rects.minimize,
+        TopbarZone::Close => rects.close,
         TopbarZone::None => return,
     };
 
@@ -1498,6 +1511,10 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
     if state.hover == TopbarZone::Minimize {
         draw_round_box(mem_dc, rects.minimize, hover_bg, hover_bg);
     }
+    if state.hover == TopbarZone::Close {
+        let close_hover_bg = if dark { 0x0026_1F4B } else { 0x00E2_E2FE };
+        draw_round_box(mem_dc, rects.close, close_hover_bg, close_hover_bg);
+    }
 
     // Text rendering (Mode badge + Layout label)
     let bn_face: Vec<u16> = "Nirmala UI\0".encode_utf16().collect();
@@ -1720,6 +1737,20 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         ico_sz,
         Some(if state.hover == TopbarZone::Minimize {
             text_primary
+        } else {
+            icon_muted
+        }),
+    );
+
+    // 8. Close / Exit Lekhani (15x15px)
+    center_composite(
+        dst_slice,
+        rects.close,
+        SvgIcon::Close,
+        ico_sz,
+        ico_sz,
+        Some(if state.hover == TopbarZone::Close {
+            0x0044_44EF // #EF4444
         } else {
             icon_muted
         }),
@@ -2483,6 +2514,10 @@ unsafe extern "system" fn topbar_wnd_proc(
                     crate::switch_windows_indicator_mode(
                         lekhani_settings::WindowsIndicatorMode::Tray,
                     );
+                }
+                TopbarZone::Close => {
+                    hide_dropdown_now();
+                    crate::request_windows_exit();
                 }
                 TopbarZone::Grip | TopbarZone::None => {
                     hide_dropdown_now();
