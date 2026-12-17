@@ -20,18 +20,19 @@ use windows_sys::Win32::Graphics::Gdi::{
     PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos,
     GetMessageW, GetSystemMetrics, GetWindowRect, KillTimer, LoadCursorW, PostMessageW,
     PostQuitMessage, RegisterClassW, SetCursor, SetLayeredWindowAttributes, SetTimer, SetWindowPos,
     ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, IDC_ARROW, IDC_HAND,
-    IDC_SIZEALL, LWA_ALPHA, MSG, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
-    WM_USER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    IDC_SIZEALL, LWA_ALPHA, MA_NOACTIVATE, MSG, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WM_CAPTURECHANGED,
+    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WM_USER, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const WM_MOUSELEAVE_EVT: u32 = 0x02A3;
@@ -370,6 +371,7 @@ struct DropdownState {
     width: i32,
     height: i32,
     hover_idx: Option<usize>,
+    pressed_idx: Option<usize>,
     tracking_mouse: bool,
     items: Vec<DropdownItem>,
 }
@@ -384,6 +386,7 @@ static DROPDOWN_STATE: Mutex<DropdownState> = Mutex::new(DropdownState {
     width: 220,
     height: 200,
     hover_idx: None,
+    pressed_idx: None,
     tracking_mouse: false,
     items: Vec::new(),
 });
@@ -876,11 +879,16 @@ unsafe fn hide_dropdown_now() {
         let prev = dd.visible;
         dd.visible = false;
         dd.hover_idx = None;
+        dd.pressed_idx = None;
         prev
     };
     if let Ok(guard) = DROPDOWN_HWND.lock() {
         if let Some(hwnd_val) = *guard {
-            ShowWindow(hwnd_val as HWND, SW_HIDE);
+            let dd_hwnd = hwnd_val as HWND;
+            if GetCapture() == dd_hwnd {
+                ReleaseCapture();
+            }
+            ShowWindow(dd_hwnd, SW_HIDE);
         }
     }
     if was_visible && TOPBAR_VISIBLE.load(Ordering::SeqCst) {
@@ -1270,6 +1278,7 @@ unsafe fn open_styled_dropdown(topbar_hwnd: HWND, kind: DropdownKind, anchor_x_r
         dd.width = width;
         dd.height = height;
         dd.hover_idx = None;
+        dd.pressed_idx = None;
         dd.tracking_mouse = false;
         dd.items = items;
     }
@@ -2162,8 +2171,12 @@ unsafe extern "system" fn dropdown_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
         WM_ERASEBKGND => 1,
         WM_DROPDOWN_HIDE => {
+            if GetCapture() == hwnd {
+                ReleaseCapture();
+            }
             ShowWindow(hwnd, SW_HIDE);
             if TOPBAR_VISIBLE.load(Ordering::SeqCst) {
                 if let Ok(guard) = TOPBAR_HWND.lock() {
@@ -2172,6 +2185,11 @@ unsafe extern "system" fn dropdown_wnd_proc(
                     }
                 }
             }
+            0
+        }
+        WM_CAPTURECHANGED => {
+            let mut dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+            dd.pressed_idx = None;
             0
         }
         WM_SETCURSOR => {
@@ -2231,21 +2249,52 @@ unsafe extern "system" fn dropdown_wnd_proc(
             }
             0
         }
+        WM_LBUTTONDOWN => {
+            let x = (lparam & 0xFFFF) as i16 as i32;
+            let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            let hit = {
+                let mut dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                let idx = dd.items.iter().position(|it| {
+                    !it.is_separator
+                        && x >= it.rect.left
+                        && x < it.rect.right
+                        && y >= it.rect.top
+                        && y < it.rect.bottom
+                });
+                dd.pressed_idx = idx;
+                dd.hover_idx = idx;
+                idx
+            };
+            if hit.is_some() {
+                SetCapture(hwnd);
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+            0
+        }
         WM_LBUTTONUP => {
+            if GetCapture() == hwnd {
+                ReleaseCapture();
+            }
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
             let action = {
-                let dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
-                dd.items
-                    .iter()
-                    .find(|it| {
-                        !it.is_separator
-                            && x >= it.rect.left
-                            && x < it.rect.right
-                            && y >= it.rect.top
-                            && y < it.rect.bottom
+                let mut dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                let pressed = dd.pressed_idx.take();
+                let hit_idx = dd.items.iter().position(|it| {
+                    !it.is_separator
+                        && x >= it.rect.left
+                        && x < it.rect.right
+                        && y >= it.rect.top
+                        && y < it.rect.bottom
+                });
+                let target_idx = hit_idx.or_else(|| {
+                    pressed.filter(|&idx| {
+                        dd.items.get(idx).is_some_and(|it| {
+                            !it.is_separator && y >= it.rect.top && y < it.rect.bottom
+                        })
                     })
-                    .and_then(|it| it.action.clone())
+                });
+                target_idx.and_then(|idx| dd.items.get(idx).and_then(|it| it.action.clone()))
             };
             if let Some(act) = action {
                 execute_dropdown_action(act);

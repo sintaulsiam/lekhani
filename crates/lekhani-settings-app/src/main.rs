@@ -39,7 +39,7 @@ fn notify_existing_settings_and_exit(mutex: windows_sys::Win32::Foundation::HAND
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
+        FindWindowW, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
     };
 
     unsafe {
@@ -59,7 +59,14 @@ fn notify_existing_settings_and_exit(mutex: windows_sys::Win32::Foundation::HAND
         let title: Vec<u16> = "Lekhani Settings\0".encode_utf16().collect();
         let existing = FindWindowW(std::ptr::null(), title.as_ptr());
         if existing != 0 as _ {
-            ShowWindow(existing, SW_RESTORE);
+            ShowWindow(
+                existing,
+                if IsIconic(existing) != 0 {
+                    SW_RESTORE
+                } else {
+                    SW_SHOW
+                },
+            );
             SetForegroundWindow(existing);
         }
     }
@@ -992,6 +999,22 @@ impl LekhaniSettingsApp {
                         self.active_tab = target;
                         self.tab_anim = 0.0;
                         self.last_tick = None;
+                    }
+                }
+                if let Some(hwnd) = self.native_hwnd {
+                    unsafe {
+                        use windows_sys::Win32::UI::WindowsAndMessaging::{
+                            IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+                        };
+                        ShowWindow(
+                            hwnd,
+                            if IsIconic(hwnd) != 0 {
+                                SW_RESTORE
+                            } else {
+                                SW_SHOW
+                            },
+                        );
+                        SetForegroundWindow(hwnd);
                     }
                 }
                 return window::get_latest().and_then(window::gain_focus);

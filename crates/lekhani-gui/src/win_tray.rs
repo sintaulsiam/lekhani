@@ -15,18 +15,22 @@ use windows_sys::Win32::Graphics::Gdi::{
     DeleteDC, DeleteObject, DrawTextW, FillRect, GetDC, ReleaseDC, RoundRect, SelectObject,
     SetBkMode, SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER, TRANSPARENT,
 };
-use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
+use windows_sys::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentThreadId, OpenEventW, SetEvent, EVENT_MODIFY_STATE,
+};
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
     NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
-    GetSystemMetrics, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassExW,
-    RegisterWindowMessageW, SetForegroundWindow, ShowWindow, TrackPopupMenu, HICON, ICONINFO,
-    IDI_APPLICATION, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SM_CXSMICON,
-    SW_RESTORE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK,
+    AllowSetForegroundWindow, AppendMenuW, BringWindowToTop, CreateIconIndirect, CreatePopupMenu,
+    CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW,
+    FindWindowW, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics,
+    GetWindowThreadProcessId, IsIconic, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, TrackPopupMenu, HICON,
+    HWND_NOTOPMOST, HWND_TOPMOST, ICONINFO, IDI_APPLICATION, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
+    MF_STRING, MF_UNCHECKED, MSG, SM_CXSMICON, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE,
+    SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK,
     WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW,
 };
 
@@ -468,12 +472,73 @@ pub fn open_settings() {
     open_settings_tab(None);
 }
 
+unsafe fn bring_window_to_front(hwnd: HWND) {
+    if IsIconic(hwnd) != 0 {
+        ShowWindow(hwnd, SW_RESTORE);
+    } else {
+        ShowWindow(hwnd, SW_SHOW);
+    }
+    let mut target_pid = 0u32;
+    let target_tid = GetWindowThreadProcessId(hwnd, &mut target_pid);
+    if target_pid != 0 {
+        AllowSetForegroundWindow(target_pid);
+    }
+    let fg = GetForegroundWindow();
+    let fg_tid = if fg != 0 as _ {
+        GetWindowThreadProcessId(fg, std::ptr::null_mut())
+    } else {
+        0
+    };
+    let cur_tid = GetCurrentThreadId();
+    let attached_fg =
+        fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, 1) != 0;
+    let attached_tgt = target_tid != 0
+        && target_tid != cur_tid
+        && target_tid != fg_tid
+        && AttachThreadInput(cur_tid, target_tid, 1) != 0;
+
+    BringWindowToTop(hwnd);
+    if SetForegroundWindow(hwnd) == 0 {
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
+        SetWindowPos(
+            hwnd,
+            HWND_NOTOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
+        SetForegroundWindow(hwnd);
+    }
+
+    if attached_tgt {
+        AttachThreadInput(cur_tid, target_tid, 0);
+    }
+    if attached_fg {
+        AttachThreadInput(cur_tid, fg_tid, 0);
+    }
+}
+
 pub fn open_settings_tab(tab: Option<&str>) {
     let title: Vec<u16> = "Lekhani Settings\0".encode_utf16().collect();
     unsafe {
         let existing = FindWindowW(std::ptr::null(), title.as_ptr());
         if existing != 0 as _ {
             lekhani_settings::write_settings_tab_request(tab);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(existing, &mut pid);
+            if pid != 0 {
+                AllowSetForegroundWindow(pid);
+            }
             let ev_name: Vec<u16> = lekhani_settings::WINDOWS_SETTINGS_WAKE_EVENT
                 .encode_utf16()
                 .collect();
@@ -482,8 +547,7 @@ pub fn open_settings_tab(tab: Option<&str>) {
                 SetEvent(ev);
                 CloseHandle(ev);
             }
-            ShowWindow(existing, SW_RESTORE);
-            SetForegroundWindow(existing);
+            bring_window_to_front(existing);
             return;
         }
     }
@@ -503,8 +567,12 @@ pub fn open_settings_tab(tab: Option<&str>) {
     };
     if let Some(t) = tab {
         cmd.env("LEKHANI_TAB", t);
+    } else {
+        cmd.env_remove("LEKHANI_TAB");
     }
-    let _ = cmd.spawn();
+    if let Err(e) = cmd.spawn() {
+        tracing::warn!("Failed to launch lekhani-settings: {e}");
+    }
 }
 
 unsafe fn update_tray_tooltip(hwnd: HWND, active: bool, layout_name: &str) {
