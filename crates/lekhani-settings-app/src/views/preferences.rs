@@ -1,11 +1,16 @@
-use iced::widget::{button, column, row, text, text_input};
+use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length};
 #[cfg(target_os = "windows")]
 use lekhani_settings::WindowsIndicatorMode;
 #[cfg(target_os = "linux")]
 use lekhani_settings::{is_linux_tray_running, LinuxImeBackend, LinuxWaylandCsd};
 
-use crate::widgets::{card, section_label, toggle_inline};
+#[cfg(target_os = "windows")]
+use crate::widgets::indicator_mode_picker_row;
+use crate::widgets::{
+    candidate_layout_picker_row, card, section_label, settings_group, theme_picker_row,
+    toggle_with_desc,
+};
 use crate::{theme, LekhaniSettingsApp, Message};
 
 impl LekhaniSettingsApp {
@@ -17,144 +22,152 @@ impl LekhaniSettingsApp {
         let matches = |text_val: &str| q.is_empty() || text_val.to_lowercase().contains(&q);
 
         let mut engine_items: Vec<Element<'_, Message>> = Vec::new();
-        if matches("classic mode zero ai") {
-            engine_items.push(toggle_inline(
+        if matches("classic mode zero ai strict phonetic rules") {
+            engine_items.push(toggle_with_desc(
                 dark,
                 "Classic Mode (Zero AI)",
+                "Strict phonetic rules only, without smart word ranking",
                 self.is_classic(),
                 Message::SetClassicMode,
             ));
         }
-        if matches("use dictionary") {
-            engine_items.push(toggle_inline(
+        if matches("use dictionary bengali words ranking") {
+            engine_items.push(toggle_with_desc(
                 dark,
                 "Use Dictionary",
+                "Suggest real Bengali words while you type",
                 cfg.phonetic.use_dictionary,
                 Message::ToggleUseDict,
             ));
         }
-        if matches("include english suggestions") {
-            engine_items.push(toggle_inline(
+        if matches("include english suggestions words") {
+            engine_items.push(toggle_with_desc(
                 dark,
                 "Include English Suggestions",
+                "Keep English words in the suggestion bar",
                 cfg.phonetic.include_english,
                 Message::ToggleIncludeEng,
             ));
         }
-        if matches("suggest next words") {
-            engine_items.push(toggle_inline(
+        if matches("suggest next words predict space") {
+            engine_items.push(toggle_with_desc(
                 dark,
                 "Suggest Next Words",
+                "Guess the next word after Space (আমার → সোনার)",
                 cfg.phonetic.enable_predictive_next_words,
                 Message::TogglePredictiveNext,
             ));
         }
         if matches("common phrase completion") {
-            engine_items.push(toggle_inline(
+            engine_items.push(toggle_with_desc(
                 dark,
                 "Common Phrase Completion",
+                "Finish everyday multi-word phrases quickly",
                 cfg.phonetic.enable_phrase_prediction,
                 Message::TogglePhrasePrediction,
             ));
         }
-        if matches("repeated words") {
-            engine_items.push(toggle_inline(
+        if matches("repeated words দ্বিরুক্ত doubled") {
+            engine_items.push(toggle_with_desc(
                 dark,
                 "Repeated Words (দ্বিরুক্ত)",
+                "Match doubled words like দিনদিন or সাথেসাথে",
                 cfg.phonetic.enable_reduplication,
                 Message::ToggleReduplication,
             ));
         }
-        if matches("quick math date tools") {
-            engine_items.push(toggle_inline(
+        if matches("quick math date tools =12+8 /date") {
+            engine_items.push(toggle_with_desc(
                 dark,
                 "Quick Math & Date Tools",
+                "Type =12+8 for ২০, or /date for today's date",
                 cfg.phonetic.enable_dynamic_macros,
                 Message::ToggleDynamicMacros,
             ));
         }
 
         let mut assist_items: Vec<Element<'_, Message>> = Vec::new();
-        if matches("code url shield") {
-            assist_items.push(toggle_inline(
+        if matches("code url shield links") {
+            assist_items.push(toggle_with_desc(
                 dark,
                 "Code & URL Shield",
+                "Pause conversion for website links and code",
                 cfg.phonetic.enable_code_shield,
                 Message::ToggleCodeShield,
             ));
         }
-        if matches("auto-separate joined words") {
-            assist_items.push(toggle_inline(
+        if matches("auto-separate joined words split amibangla") {
+            assist_items.push(toggle_with_desc(
                 dark,
                 "Auto-Separate Joined Words",
+                "Split joined words (amibangla → আমি বাংলা)",
                 cfg.phonetic.enable_word_segmentation,
                 Message::ToggleWordSegmentation,
             ));
         }
-        if matches("colloquial dialects") {
-            assist_items.push(toggle_inline(
+        if matches("colloquial dialects speech korchhi") {
+            assist_items.push(toggle_with_desc(
                 dark,
                 "Colloquial & Dialects",
+                "Recognize casual speech (korchhi → করছি)",
                 cfg.phonetic.enable_colloquial_dialects,
                 Message::ToggleColloquialDialects,
             ));
         }
-        if matches("chat shortcuts") {
-            assist_items.push(toggle_inline(
+        if matches("chat shortcuts kmn tmr") {
+            assist_items.push(toggle_with_desc(
                 dark,
                 "Chat Shortcuts",
+                "Expand chat words (kmn → কেমন, tmr → তোমার)",
                 cfg.phonetic.enable_banglish_shorthand,
                 Message::ToggleBanglishShorthand,
             ));
         }
-        if matches("auto dari") {
-            assist_items.push(toggle_inline(
+        if matches("auto dari period . ।") {
+            assist_items.push(toggle_with_desc(
                 dark,
                 "Auto Dari (.)",
+                "Pressing the period key (.) inserts ।",
                 cfg.general.auto_dari,
                 Message::ToggleAutoDari,
             ));
         }
-        if matches("enter closes candidate window") {
-            assist_items.push(toggle_inline(
+        if matches("enter closes candidate window newline") {
+            assist_items.push(toggle_with_desc(
                 dark,
                 "Enter Closes Candidate Window",
+                "Pick the highlighted word on Enter without a new line",
                 cfg.phonetic.enter_key_closes_candidate_window,
                 Message::ToggleEnterCloses,
             ));
         }
 
         let mut sys_items: Vec<Element<'_, Message>> = Vec::new();
-        if matches("horizontal candidate strip") {
-            sys_items.push(toggle_inline(
+        if matches("dark light mode theme appearance") {
+            sys_items.push(theme_picker_row(dark));
+        }
+        if matches("horizontal candidate strip vertical list suggestion layout") {
+            sys_items.push(candidate_layout_picker_row(
                 dark,
-                "Horizontal Candidate Strip",
                 cfg.ui.horizontal_candidates,
-                Message::ToggleHorizontalCandidates,
             ));
         }
-        if matches("show on-screen indicator osd") {
-            sys_items.push(toggle_inline(
+        if matches("show on-screen indicator osd toast") {
+            sys_items.push(toggle_with_desc(
                 dark,
                 "Show On-Screen Indicator (OSD)",
+                "Briefly show a banner when switching between বাংলা and English",
                 cfg.general.show_osd,
                 Message::ToggleShowOsd,
             ));
         }
         if matches("check for updates") {
-            sys_items.push(toggle_inline(
+            sys_items.push(toggle_with_desc(
                 dark,
                 "Check for Updates",
+                "Check for newer Lekhani versions",
                 cfg.general.check_updates,
                 Message::ToggleCheckUpdates,
-            ));
-        }
-        if matches("dark mode theme") {
-            sys_items.push(toggle_inline(
-                dark,
-                "Dark Mode",
-                cfg.ui.dark_mode,
-                Message::ToggleDarkMode,
             ));
         }
 
@@ -177,15 +190,15 @@ impl LekhaniSettingsApp {
 
         if !engine_items.is_empty() {
             col = col.push(section_label(dark, "Global Engine Defaults"));
-            col = col.push(card(dark, column(engine_items).spacing(10)));
+            col = col.push(settings_group(dark, engine_items));
         }
         if !assist_items.is_empty() {
             col = col.push(section_label(dark, "Smart Assistance"));
-            col = col.push(card(dark, column(assist_items).spacing(10)));
+            col = col.push(settings_group(dark, assist_items));
         }
         if !sys_items.is_empty() {
             col = col.push(section_label(dark, "Appearance & System"));
-            col = col.push(card(dark, column(sys_items).spacing(10)));
+            col = col.push(settings_group(dark, sys_items));
         }
         if show_platform {
             col = col.push(self.view_platform_settings());
@@ -373,60 +386,68 @@ impl LekhaniSettingsApp {
         #[cfg(target_os = "windows")]
         {
             let mode = cfg.platform.windows.indicator_mode;
+            let running = lekhani_settings::is_windows_service_running();
+            let (svc_label, svc_msg, svc_accent) = if !running {
+                ("Launch Topbar", Message::LaunchWindowsTopbarNow, true)
+            } else if mode == WindowsIndicatorMode::Hidden {
+                ("Show Topbar", Message::LaunchWindowsTopbarNow, false)
+            } else if mode == WindowsIndicatorMode::Tray {
+                ("Stop Tray", Message::ToggleWindowsServiceNow, false)
+            } else {
+                ("Stop Topbar", Message::ToggleWindowsServiceNow, false)
+            };
             column![
                 section_label(dark, "Windows Integration"),
-                card(
+                settings_group(
                     dark,
-                    column![
+                    vec![
                         row![
                             column![
-                                text(format!("Input Mode: {}", self.platform_diag.active_ime)).size(13),
-                                text("TSF works natively in UWP, Office, and Chromium; Compatibility Hook is a fallback.")
-                                    .size(12)
+                                row![
+                                    text(format!("Input Mode: {}", self.platform_diag.active_ime))
+                                        .size(13),
+                                    container(
+                                        text(if running { "Running" } else { "Stopped" }).size(11)
+                                    )
+                                    .padding([2, 7])
+                                    .style(theme::status_badge_style(dark, running)),
+                                ]
+                                .spacing(8)
+                                .align_y(Alignment::Center),
+                                text("Built-in Windows typing works best in browsers and Office.")
+                                    .size(11)
                                     .color(muted),
                             ]
-                            .spacing(2)
+                            .spacing(3)
                             .width(Length::Fill),
                             button(text("Refresh").size(12))
                                 .padding([6, 10])
                                 .style(theme::pill_button_style(dark, false))
                                 .on_press(Message::RefreshPlatformDiagnostics),
+                            button(text(svc_label).size(12))
+                                .padding([6, 10])
+                                .style(theme::pill_button_style(dark, svc_accent))
+                                .on_press(svc_msg),
                         ]
                         .spacing(8)
-                        .align_y(Alignment::Center),
-                        toggle_inline(
+                        .align_y(Alignment::Center)
+                        .into(),
+                        toggle_with_desc(
                             dark,
                             "Start with Windows",
+                            "Launch the Lekhani bar automatically when you sign in",
                             cfg.platform.windows.start_with_windows,
-                            Message::ToggleWindowsAutostart
+                            Message::ToggleWindowsAutostart,
                         ),
-                        toggle_inline(
+                        toggle_with_desc(
                             dark,
                             "Use Windows TSF (Recommended)",
+                            "Native Windows typing support across apps and browsers",
                             cfg.platform.windows.prefer_tsf,
-                            Message::ToggleWindowsPreferTsf
+                            Message::ToggleWindowsPreferTsf,
                         ),
-                        row![
-                            text("Status Indicator").size(13).width(Length::Fill),
-                            row![
-                                button(text("Floating Topbar").size(12))
-                                    .padding([5, 10])
-                                    .style(theme::pill_button_style(dark, mode == WindowsIndicatorMode::Topbar))
-                                    .on_press(Message::SetWindowsIndicatorMode(WindowsIndicatorMode::Topbar)),
-                                button(text("System Tray").size(12))
-                                    .padding([5, 10])
-                                    .style(theme::pill_button_style(dark, mode == WindowsIndicatorMode::Tray))
-                                    .on_press(Message::SetWindowsIndicatorMode(WindowsIndicatorMode::Tray)),
-                                button(text("Hidden").size(12))
-                                    .padding([5, 10])
-                                    .style(theme::pill_button_style(dark, mode == WindowsIndicatorMode::Hidden))
-                                    .on_press(Message::SetWindowsIndicatorMode(WindowsIndicatorMode::Hidden)),
-                            ]
-                            .spacing(6),
-                        ]
-                        .align_y(Alignment::Center),
-                    ]
-                    .spacing(10)
+                        indicator_mode_picker_row(dark, mode),
+                    ],
                 ),
             ]
             .spacing(10)
