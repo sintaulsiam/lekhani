@@ -1094,4 +1094,33 @@ mod tests {
         // Clean up
         lekhani_engine_free(engine_ptr);
     }
+
+    #[test]
+    fn test_engine_hide_candidates_when_disabled() {
+        let _guard = TEST_MUTEX.lock().unwrap();
+        let engine_ptr = lekhani_engine_new();
+        assert!(!engine_ptr.is_null());
+
+        unsafe {
+            (*engine_ptr).config_mgr.config.ui.show_candidates = false;
+        }
+        lekhani_engine_reset(engine_ptr);
+
+        // Type 'a' 'm' 'i'
+        lekhani_engine_process_key(engine_ptr, 0x0061, 0, 0, false);
+        lekhani_engine_process_key(engine_ptr, 0x006d, 0, 0, false);
+        lekhani_engine_process_key(engine_ptr, 0x0069, 0, 0, false);
+
+        // Preedit remains active while candidate strip and Tab navigation stay disabled
+        let preedit_ptr = lekhani_engine_get_preedit_text(engine_ptr);
+        assert!(!preedit_ptr.is_null());
+        assert_eq!(lekhani_engine_get_candidate_count(engine_ptr), 0);
+        assert!(lekhani_engine_get_auxiliary_text(engine_ptr).is_null());
+        assert!(!lekhani_engine_process_key(
+            engine_ptr, KEY_TAB, 0, 0, false
+        ));
+
+        lekhani_engine_reset(engine_ptr);
+        lekhani_engine_free(engine_ptr);
+    }
 }

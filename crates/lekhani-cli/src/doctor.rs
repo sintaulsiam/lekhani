@@ -494,15 +494,27 @@ fn check_fonts(checks: &mut Vec<CheckItem>) {
         let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".to_string());
         let fonts_dir = Path::new(&windir).join("Fonts");
         let known = [
-            ("Nirmala UI", "Nirmala.ttf"),
-            ("Nirmala UI (Win11)", "NirmalaS.ttf"),
-            ("Vrinda", "vrinda.ttf"),
-            ("Shonar Bangla", "Shonar.ttf"),
-            ("Kalpurush", "kalpurush.ttf"),
+            (
+                "Nirmala UI",
+                &["Nirmala.ttc", "Nirmala.ttf", "NirmalaS.ttf"][..],
+            ),
+            ("Vrinda", &["vrinda.ttf"][..]),
+            ("Shonar Bangla", &["Shonar.ttf"][..]),
+            ("Kalpurush", &["kalpurush.ttf"][..]),
         ];
+        let local_fonts_dir = std::env::var("LOCALAPPDATA")
+            .ok()
+            .map(|d| Path::new(&d).join("Microsoft\\Windows\\Fonts"));
         let found: Vec<String> = known
             .iter()
-            .filter(|(_, file)| fonts_dir.join(file).exists())
+            .filter(|(_, files)| {
+                files.iter().any(|f| {
+                    fonts_dir.join(f).exists()
+                        || local_fonts_dir
+                            .as_ref()
+                            .is_some_and(|ld| ld.join(f).exists())
+                })
+            })
             .map(|(name, _)| (*name).to_string())
             .collect();
         if found.is_empty() {
