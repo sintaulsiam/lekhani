@@ -76,6 +76,7 @@ static CANDIDATE_DATA: Mutex<Option<CandidateData>> = Mutex::new(None);
 static PENDING_UPDATE: Mutex<Option<PendingCandidateUpdate>> = Mutex::new(None);
 static CANDIDATE_HWND: Mutex<Option<usize>> = Mutex::new(None);
 static CANDIDATE_DARK_MODE: AtomicBool = AtomicBool::new(true);
+static CANDIDATE_HAS_DWM_CORNERS: AtomicBool = AtomicBool::new(false);
 static CACHED_ASYNC_CARET: Mutex<Option<CachedCaretResult>> = Mutex::new(None);
 static CARET_PROBE_TX: OnceLock<SyncSender<CaretProbeRequest>> = OnceLock::new();
 
@@ -835,27 +836,27 @@ unsafe fn perform_candidate_show(hwnd: HWND) {
     let hdc_screen = GetDC(0 as _);
     if hdc_screen != 0 as _ {
         let font_name: Vec<u16> = "Nirmala UI\0".encode_utf16().collect();
-        let font_size = (-13.5 * scale).round() as i32;
+        let font_size = (-13.0 * scale).round() as i32;
         let font = CreateFontW(
             font_size,
             0,
             0,
             0,
-            600,
+            500,
             0,
             0,
             0,
             1,
             0,
             0,
-            5,
+            4, // ANTIALIASED_QUALITY
             0,
             font_name.as_ptr(),
         );
         let old_font = SelectObject(hdc_screen, font as _);
 
         for (i, c) in display_cands.iter().enumerate() {
-            let label = format!("{}. {}", i + 1, c);
+            let label = format!("{} {}", i + 1, c);
             let label_utf16: Vec<u16> = label.encode_utf16().collect();
             let mut sz: SIZE = std::mem::zeroed();
             GetTextExtentPoint32W(
@@ -864,28 +865,28 @@ unsafe fn perform_candidate_show(hwnd: HWND) {
                 label_utf16.len() as i32,
                 &mut sz,
             );
-            let min_w = (58.0 * scale).round() as i32;
-            let pad = (18.0 * scale).round() as i32;
+            let min_w = (34.0 * scale).round() as i32;
+            let pad = (10.0 * scale).round() as i32;
             let w = (sz.cx + pad).max(min_w);
             item_widths.push(w);
         }
 
         if !badge_text.is_empty() {
             let segoe_name: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
-            let segoe_size = (-11.5 * scale).round() as i32;
+            let segoe_size = (-11.0 * scale).round() as i32;
             let segoe_font = CreateFontW(
                 segoe_size,
                 0,
                 0,
                 0,
-                700,
+                600,
                 0,
                 0,
                 0,
                 1,
                 0,
                 0,
-                5,
+                4, // ANTIALIASED_QUALITY
                 0,
                 segoe_name.as_ptr(),
             );
@@ -898,8 +899,8 @@ unsafe fn perform_candidate_show(hwnd: HWND) {
                 aux_utf16.len() as i32,
                 &mut sz_aux,
             );
-            let pad_aux = (16.0 * scale).round() as i32;
-            aux_width = (sz_aux.cx + pad_aux).max((36.0 * scale).round() as i32);
+            let pad_aux = (10.0 * scale).round() as i32;
+            aux_width = (sz_aux.cx + pad_aux).max((26.0 * scale).round() as i32);
             DeleteObject(segoe_font as _);
         }
 
@@ -907,43 +908,44 @@ unsafe fn perform_candidate_show(hwnd: HWND) {
         DeleteObject(font as _);
         ReleaseDC(0 as _, hdc_screen);
     } else {
-        let fallback_w = (76.0 * scale).round() as i32;
+        let fallback_w = (54.0 * scale).round() as i32;
         item_widths.resize(count, fallback_w);
         if !badge_text.is_empty() {
-            aux_width = (44.0 * scale).round() as i32;
+            aux_width = (30.0 * scale).round() as i32;
         }
     }
 
     let (total_width, height) = if pending.horizontal {
+        let edge_x = (5.0 * scale).round() as i32;
         let sum_w: i32 = item_widths.iter().sum();
-        let spacing = (count.saturating_sub(1) as i32) * (5.0 * scale).round() as i32;
+        let spacing = (count.saturating_sub(1) as i32) * (2.0 * scale).round() as i32;
         let aux_extra = if aux_width > 0 {
-            aux_width + (9.0 * scale).round() as i32
+            aux_width + (8.0 * scale).round() as i32
         } else {
             0
         };
         (
-            sum_w + spacing + aux_extra + (14.0 * scale).round() as i32,
-            (30.0 * scale).round() as i32,
+            sum_w + spacing + aux_extra + edge_x * 2,
+            (26.0 * scale).round() as i32,
         )
     } else {
-        let default_w = (150.0 * scale).round() as i32;
-        let min_col_w = (160.0 * scale).round() as i32;
+        let default_w = (130.0 * scale).round() as i32;
+        let min_col_w = (136.0 * scale).round() as i32;
         let max_w = item_widths
             .iter()
             .cloned()
             .max()
             .unwrap_or(default_w)
             .max(min_col_w)
-            .max(aux_width + (24.0 * scale).round() as i32);
-        let pad = (14.0 * scale).round() as i32;
-        let row_h = (26.0 * scale).round() as i32;
+            .max(aux_width + (18.0 * scale).round() as i32);
+        let pad = (10.0 * scale).round() as i32;
+        let row_h = (22.0 * scale).round() as i32;
         let header_h = if aux_width > 0 {
-            (24.0 * scale).round() as i32
+            (20.0 * scale).round() as i32
         } else {
             0
         };
-        let margin = (10.0 * scale).round() as i32;
+        let margin = (6.0 * scale).round() as i32;
         (max_w + pad, (count as i32 * row_h) + header_h + margin)
     };
 
@@ -992,6 +994,7 @@ unsafe fn perform_candidate_show(hwnd: HWND) {
 
     let dark = CANDIDATE_DARK_MODE.load(Ordering::SeqCst);
     let has_dwm_corners = apply_dwm_modern_styling(hwnd, dark);
+    CANDIDATE_HAS_DWM_CORNERS.store(has_dwm_corners, Ordering::SeqCst);
     SetWindowPos(
         hwnd,
         HWND_TOPMOST,
@@ -1002,7 +1005,7 @@ unsafe fn perform_candidate_show(hwnd: HWND) {
         SWP_NOACTIVATE | SWP_SHOWWINDOW,
     );
     if !has_dwm_corners {
-        let corner_r = (10.0 * scale).round() as i32;
+        let corner_r = (8.0 * scale).round() as i32;
         let rgn = CreateRoundRectRgn(0, 0, total_width + 1, height + 1, corner_r, corner_r);
         if rgn != 0 as _ {
             SetWindowRgn(hwnd, rgn, 1);
@@ -1032,30 +1035,31 @@ fn hit_test_data(data: &CandidateData, screen_x: i32, screen_y: i32) -> Option<u
 
     if data.horizontal {
         let aux_offset = if data.aux_width > 0 {
-            data.aux_width + (9.0 * scale).round() as i32
+            data.aux_width + (8.0 * scale).round() as i32
         } else {
             0
         };
-        let mut cur_x = (6.0 * scale).round() as i32 + aux_offset;
-        let pad_x = (5.0 * scale).round() as i32;
+        let edge_x = (5.0 * scale).round() as i32;
+        let mut cur_x = edge_x + aux_offset;
+        let pad_x = (2.0 * scale).round() as i32;
         for (i, &w) in data.item_widths.iter().take(count).enumerate() {
             if rel_x >= cur_x && rel_x <= cur_x + w + pad_x {
                 return Some(i);
             }
             cur_x += w + pad_x;
         }
-        if rel_x < (6.0 * scale).round() as i32 + aux_offset {
+        if rel_x < edge_x + aux_offset {
             return Some(0);
         }
         Some(count - 1)
     } else {
         let header_h = if data.aux_width > 0 {
-            (24.0 * scale).round() as i32
+            (20.0 * scale).round() as i32
         } else {
             0
         };
-        let item_h = (26.0 * scale).round() as i32;
-        let pad_top = (4.0 * scale).round() as i32 + header_h;
+        let item_h = (22.0 * scale).round() as i32;
+        let pad_top = (3.0 * scale).round() as i32 + header_h;
         for i in 0..count {
             let top = pad_top + (i as i32 * item_h);
             if rel_y >= top && rel_y <= top + item_h {
@@ -1255,8 +1259,8 @@ unsafe fn apply_dwm_modern_styling(hwnd: HWND, dark: bool) -> bool {
                 has_dwm_corners = true;
             }
 
-            // DWMWA_BORDER_COLOR (34): Emerald/Slate border
-            let border_color: u32 = if dark { 0x003B442F } else { 0x00CBD5E1 };
+            // DWMWA_BORDER_COLOR (34): Matches Topbar slate border
+            let border_color: u32 = if dark { 0x0046_372C } else { 0x00E1_D5CB };
             set_attr(
                 hwnd,
                 34,
@@ -1266,6 +1270,7 @@ unsafe fn apply_dwm_modern_styling(hwnd: HWND, dark: bool) -> bool {
         }
         FreeLibrary(lib);
     }
+    CANDIDATE_HAS_DWM_CORNERS.store(has_dwm_corners, Ordering::SeqCst);
     has_dwm_corners
 }
 
@@ -1302,33 +1307,50 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
     }
     let old_bmp = SelectObject(mem_dc, mem_bmp as _);
 
-    // Theme colors (in 0x00BBGGRR format for GDI):
-    // Dark: #0d1612 (rich deep emerald slate), Light: #f8fafc (clean frosted white)
-    let bg_color = if dark { 0x0012160D } else { 0x00FCFAF8 };
-    // Border: #263b31 (subtle emerald border) or #cbd5e1 (soft light slate)
-    let border_color = if dark { 0x00313B26 } else { 0x00E1D5CB };
-    // Active pill: Emerald brand #10b981 (R=16, G=185, B=129 -> 0x0081B910)
-    let active_pill_color = 0x0081B910;
-    // Active pill text: White in both modes for optimal contrast
-    let active_text_color = 0x00FFFFFF;
-    // Inactive text: #f1f5f9 (light text on dark bg) or #0f172a (dark slate text on light bg)
-    let inactive_text_color = if dark { 0x00F9F5F1 } else { 0x002A170F };
+    // Theme colors (in 0x00BBGGRR format for GDI), unified with Topbar (#11141D / #F9FAFC):
+    let bg_color = if dark { 0x001D_1411 } else { 0x00FC_F9F9 };
+    let border_color = if dark { 0x0046_372C } else { 0x00E1_D5CB };
+    let active_pill_color = if dark { 0x006A_9610 } else { 0x0069_9605 }; // Calm emerald #10966A / #059669
+    let active_text_color = 0x00FF_FFFF;
+    let inactive_text_color = if dark { 0x00F1_E9E2 } else { 0x0027_1811 };
 
     let bg_brush = CreateSolidBrush(bg_color);
     FillRect(mem_dc, &client_rect, bg_brush);
     DeleteObject(bg_brush as _);
 
-    let border_brush = CreateSolidBrush(border_color);
-    windows_sys::Win32::Graphics::Gdi::FrameRect(mem_dc, &client_rect, border_brush);
-    DeleteObject(border_brush as _);
+    if !CANDIDATE_HAS_DWM_CORNERS.load(Ordering::SeqCst) {
+        let border_brush = CreateSolidBrush(border_color);
+        windows_sys::Win32::Graphics::Gdi::FrameRect(mem_dc, &client_rect, border_brush);
+        DeleteObject(border_brush as _);
+    }
 
     SetBkMode(mem_dc, TRANSPARENT as _);
 
     // Prefer Nirmala UI (standard Indic font on Windows 10/11)
     let font_name: Vec<u16> = "Nirmala UI\0".encode_utf16().collect();
-    let font_size = (-13.5 * scale).round() as i32;
+    let font_size = (-13.0 * scale).round() as i32;
     let font = CreateFontW(
         font_size,
+        0,
+        0,
+        0,
+        500,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        4, // ANTIALIASED_QUALITY
+        0,
+        font_name.as_ptr(),
+    );
+
+    // Segoe UI font for English phonetic input / Prediction badge
+    let segoe_name: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
+    let segoe_size = (-11.0 * scale).round() as i32;
+    let segoe_font = CreateFontW(
+        segoe_size,
         0,
         0,
         0,
@@ -1339,75 +1361,34 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
         1,
         0,
         0,
-        5, // CLEARTYPE_QUALITY
-        0,
-        font_name.as_ptr(),
-    );
-
-    // Segoe UI font for English phonetic input / Prediction badge
-    let segoe_name: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
-    let segoe_size = (-11.5 * scale).round() as i32;
-    let segoe_font = CreateFontW(
-        segoe_size,
-        0,
-        0,
-        0,
-        700,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        5, // CLEARTYPE_QUALITY
+        4, // ANTIALIASED_QUALITY
         0,
         segoe_name.as_ptr(),
     );
 
     let count = data.candidates.len().min(5);
-    let mut cur_x = (6.0 * scale).round() as i32;
-    let item_height = (22.0 * scale).round() as i32;
-    let pad_y = (4.0 * scale).round() as i32;
-    let pad_x = (5.0 * scale).round() as i32;
-    let radius = (6.0 * scale).round() as i32;
-    let row_h = (26.0 * scale).round() as i32;
+    let mut cur_x = (5.0 * scale).round() as i32;
+    let item_height = (20.0 * scale).round() as i32;
+    let pad_y = (3.0 * scale).round() as i32;
+    let pad_x = (2.0 * scale).round() as i32;
+    let radius = (5.0 * scale).round() as i32;
+    let row_h = (22.0 * scale).round() as i32;
 
-    // Badge styling
+    // Subtle, borderless aux badge styling
     let is_prediction = data.is_prediction;
-    let aux_bg_color = if is_prediction {
-        if dark {
-            0x00332211
-        } else {
-            0x00F5EBE0
-        }
-    } else if dark {
-        0x00262114
-    } else {
-        0x00E8EDF2
-    };
-    let aux_border_color = if is_prediction {
-        if dark {
-            0x00664422
-        } else {
-            0x00D0B89C
-        }
-    } else if dark {
-        0x004A3C20
-    } else {
-        0x00CBD5E1
-    };
+    let aux_bg_color = if dark { 0x002B_201A } else { 0x00F0_EBE6 };
     let aux_text_color = if is_prediction {
         if dark {
-            0x00FAC878
+            0x00A1_E3A6
         } else {
-            0x008A4B1A
+            0x0069_9605
         }
     } else if dark {
-        0x00F8BD38
+        0x00B8_A394
     } else {
-        0x000284C7
+        0x0069_5547
     };
-    let sep_color = if dark { 0x00313B26 } else { 0x00CBD5E1 };
+    let sep_color = if dark { 0x0036_2923 } else { 0x00E0_D6CE };
 
     // 1. Paint Badge (if non-empty)
     if data.horizontal && data.aux_width > 0 && !data.aux_text.is_empty() {
@@ -1420,7 +1401,7 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
 
         let aux_brush = CreateSolidBrush(aux_bg_color);
         let old_brush = SelectObject(mem_dc, aux_brush as _);
-        let aux_pen = CreatePen(PS_SOLID as _, 1, aux_border_color);
+        let aux_pen = CreatePen(PS_SOLID, 1, aux_bg_color);
         let old_pen = SelectObject(mem_dc, aux_pen as _);
         RoundRect(
             mem_dc,
@@ -1449,20 +1430,20 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
         );
         SelectObject(mem_dc, old_f);
 
-        cur_x += data.aux_width + (4.0 * scale).round() as i32;
+        cur_x += data.aux_width + (3.0 * scale).round() as i32;
 
-        let sep_pen = CreatePen(PS_SOLID as _, 1, sep_color);
+        let sep_pen = CreatePen(PS_SOLID, 1, sep_color);
         let old_pen = SelectObject(mem_dc, sep_pen as _);
         MoveToEx(
             mem_dc,
             cur_x,
-            pad_y + (2.0 * scale).round() as i32,
+            pad_y + (3.0 * scale).round() as i32,
             std::ptr::null_mut(),
         );
         LineTo(
             mem_dc,
             cur_x,
-            pad_y + item_height - (2.0 * scale).round() as i32,
+            pad_y + item_height - (3.0 * scale).round() as i32,
         );
         SelectObject(mem_dc, old_pen);
         DeleteObject(sep_pen as _);
@@ -1472,17 +1453,17 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
 
     let mut header_offset = 0;
     if !data.horizontal && data.aux_width > 0 && !data.aux_text.is_empty() {
-        let header_h = (22.0 * scale).round() as i32;
+        let header_h = (18.0 * scale).round() as i32;
         let header_rect = RECT {
-            left: (8.0 * scale).round() as i32,
-            top: (4.0 * scale).round() as i32,
-            right: client_rect.right - (8.0 * scale).round() as i32,
-            bottom: (4.0 * scale).round() as i32 + header_h,
+            left: (7.0 * scale).round() as i32,
+            top: (3.0 * scale).round() as i32,
+            right: client_rect.right - (7.0 * scale).round() as i32,
+            bottom: (3.0 * scale).round() as i32 + header_h,
         };
 
         let old_f = SelectObject(mem_dc, segoe_font as _);
         SetTextColor(mem_dc, aux_text_color);
-        let header_str = format!("{}  ›", data.aux_text);
+        let header_str = data.aux_text.clone();
         let mut header_utf16: Vec<u16> = header_str.encode_utf16().collect();
         let mut draw_rect = header_rect;
         DrawTextW(
@@ -1494,27 +1475,27 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
         );
         SelectObject(mem_dc, old_f);
 
-        let sep_y = (4.0 * scale).round() as i32 + header_h + (2.0 * scale).round() as i32;
-        let sep_pen = CreatePen(PS_SOLID as _, 1, sep_color);
+        let sep_y = (3.0 * scale).round() as i32 + header_h + (1.0 * scale).round() as i32;
+        let sep_pen = CreatePen(PS_SOLID, 1, sep_color);
         let old_pen = SelectObject(mem_dc, sep_pen as _);
         MoveToEx(
             mem_dc,
-            (6.0 * scale).round() as i32,
+            (5.0 * scale).round() as i32,
             sep_y,
             std::ptr::null_mut(),
         );
         LineTo(
             mem_dc,
-            client_rect.right - (6.0 * scale).round() as i32,
+            client_rect.right - (5.0 * scale).round() as i32,
             sep_y,
         );
         SelectObject(mem_dc, old_pen);
         DeleteObject(sep_pen as _);
 
-        header_offset = header_h + (4.0 * scale).round() as i32;
+        header_offset = header_h + (2.0 * scale).round() as i32;
     }
 
-    // 2. Paint Candidates with numbering
+    // 2. Paint Candidates with compact numbering
     let old_font = SelectObject(mem_dc, font as _);
 
     for i in 0..count {
@@ -1522,7 +1503,7 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
             .item_widths
             .get(i)
             .copied()
-            .unwrap_or((52.0 * scale).round() as i32);
+            .unwrap_or((44.0 * scale).round() as i32);
         let item_rect = if data.horizontal {
             let r = RECT {
                 left: cur_x,
@@ -1534,9 +1515,9 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
             r
         } else {
             RECT {
-                left: (6.0 * scale).round() as i32,
+                left: (5.0 * scale).round() as i32,
                 top: pad_y + header_offset + (i as i32 * row_h),
-                right: client_rect.right - (6.0 * scale).round() as i32,
+                right: client_rect.right - (5.0 * scale).round() as i32,
                 bottom: pad_y + header_offset + (i as i32 * row_h) + item_height,
             }
         };
@@ -1544,6 +1525,8 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
         if i == data.selected_index {
             let active_brush = CreateSolidBrush(active_pill_color);
             let old_brush = SelectObject(mem_dc, active_brush as _);
+            let active_pen = CreatePen(PS_SOLID, 1, active_pill_color);
+            let old_pen = SelectObject(mem_dc, active_pen as _);
             RoundRect(
                 mem_dc,
                 item_rect.left,
@@ -1553,6 +1536,8 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
                 radius,
                 radius,
             );
+            SelectObject(mem_dc, old_pen);
+            DeleteObject(active_pen as _);
             SelectObject(mem_dc, old_brush);
             DeleteObject(active_brush as _);
 
@@ -1561,7 +1546,7 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
             SetTextColor(mem_dc, inactive_text_color);
         }
 
-        let label = format!("{}. {}", i + 1, data.candidates[i]);
+        let label = format!("{} {}", i + 1, data.candidates[i]);
         let mut label_utf16: Vec<u16> = label.encode_utf16().collect();
 
         let mut text_rect = item_rect;
