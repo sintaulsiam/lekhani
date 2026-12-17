@@ -167,18 +167,18 @@ fn map_spec(
     spec.iter()
         .map(|(norm_k, shift_k, alt_k, def)| {
             if let Some(map) = layout {
-                let val = match mode {
-                    0 => map.get(*norm_k).and_then(|v| v.as_str()),
-                    1 => map.get(*shift_k).and_then(|v| v.as_str()),
-                    _ => map
-                        .get(*alt_k)
+                let get_non_empty = |key: &str| -> Option<&str> {
+                    map.get(key)
                         .and_then(|v| v.as_str())
-                        .or_else(|| map.get(*norm_k).and_then(|v| v.as_str())),
+                        .filter(|s| !s.is_empty())
+                };
+                let val = match mode {
+                    0 => get_non_empty(norm_k).or_else(|| get_non_empty(shift_k)),
+                    1 => get_non_empty(shift_k),
+                    _ => get_non_empty(alt_k).or_else(|| get_non_empty(norm_k)),
                 };
                 if let Some(v) = val {
-                    if !v.is_empty() {
-                        return v.to_string();
-                    }
+                    return v.to_string();
                 }
             }
             def.to_string()
@@ -201,43 +201,66 @@ pub fn get_layout_rows(
             .unwrap_or(false);
 
     if is_phonetic {
-        let r1 = match mode {
-            0 => vec!["`", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯", "০", "-", "="],
-            1 => vec!["~", "!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+"],
-            _ => vec!["`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "–", "≠"],
-        }
-        .into_iter()
-        .map(String::from)
-        .collect();
+        let qwerty_r1_norm = ["`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="];
+        let qwerty_r1_shift = ["~", "!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+"];
+        let qwerty_r2_norm = ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]", "\\"];
+        let qwerty_r2_shift = ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "{", "}", "|"];
+        let qwerty_r3_norm = ["a", "s", "d", "f", "g", "h", "j", "k", "l", ";", "'"];
+        let qwerty_r3_shift = ["A", "S", "D", "F", "G", "H", "J", "K", "L", ":", "\""];
+        let qwerty_r4_norm = ["z", "x", "c", "v", "b", "n", "m", ",", ".", "/"];
+        let qwerty_r4_shift = ["Z", "X", "C", "V", "B", "N", "M", "<", ">", "?"];
 
-        let r2 = match mode {
-            0 => vec!["ক", "ও", "এ", "র", "ট", "য়", "উ", "ই", "ও", "প", "[", "]", "\\"],
-            1 => vec!["ক", "ঢ়", "ঈ", "ড়", "ঠ", "য়", "ঊ", "ঈ", "ঔ", "ফ", "{", "}", "|"],
-            _ => vec!["q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]", "\\"],
+        if mode == 2 {
+            return (
+                qwerty_r1_norm.iter().map(|s| (*s).to_string()).collect(),
+                qwerty_r2_norm.iter().map(|s| (*s).to_string()).collect(),
+                qwerty_r3_norm.iter().map(|s| (*s).to_string()).collect(),
+                qwerty_r4_norm.iter().map(|s| (*s).to_string()).collect(),
+            );
         }
-        .into_iter()
-        .map(String::from)
-        .collect();
 
-        let r3 = match mode {
-            0 => vec!["আ", "স", "ড", "ফ", "গ", "হ", "জ", "ক", "ল", ";", "'"],
-            1 => vec!["অ", "শ", "ঢ", "ফ", "ঘ", "ঃ", "ঝ", "খ", "ল", ":", "\""],
-            _ => vec!["a", "s", "d", "f", "g", "h", "j", "k", "l", ";", "'"],
-        }
-        .into_iter()
-        .map(String::from)
-        .collect();
+        let is_lps = clean.contains("lps") || clean.contains("lekhani phonetic");
+        let lps = is_lps.then(lekhani_parser::lps::LpsEngine::new);
+        let avro = (!is_lps).then(lekhani_parser::default_avro_parser);
 
-        let r4 = match mode {
-            0 => vec!["য", "ক্স", "চ", "ভ", "ব", "ন", "ম", ",", ".", "/"],
-            1 => vec!["য", "ক্স", "ছ", "ভ", "ভ", "ণ", "ং", "<", ">", "?"],
-            _ => vec!["z", "x", "c", "v", "b", "n", "m", "<", ">", "?"],
-        }
-        .into_iter()
-        .map(String::from)
-        .collect();
+        let convert_row = |keys: &[&str]| -> Vec<String> {
+            keys.iter()
+                .map(|&k| {
+                    let mapped = if let Some(ref engine) = lps {
+                        engine
+                            .convert_to_strings(k)
+                            .into_iter()
+                            .next()
+                            .unwrap_or_default()
+                    } else if let Some(ref parser) = avro {
+                        parser.convert(k)
+                    } else {
+                        String::new()
+                    };
+                    if mapped.is_empty() {
+                        k.to_string()
+                    } else {
+                        mapped
+                    }
+                })
+                .collect()
+        };
 
-        return (r1, r2, r3, r4);
+        return if mode == 1 {
+            (
+                convert_row(&qwerty_r1_shift),
+                convert_row(&qwerty_r2_shift),
+                convert_row(&qwerty_r3_shift),
+                convert_row(&qwerty_r4_shift),
+            )
+        } else {
+            (
+                convert_row(&qwerty_r1_norm),
+                convert_row(&qwerty_r2_norm),
+                convert_row(&qwerty_r3_norm),
+                convert_row(&qwerty_r4_norm),
+            )
+        };
     }
 
     let json_val = layout_mgr.load_layout_json(layout_name);

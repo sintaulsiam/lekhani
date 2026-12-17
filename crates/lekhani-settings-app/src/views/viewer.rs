@@ -10,24 +10,37 @@ impl LekhaniSettingsApp {
         let dark = self.dark();
         let muted = theme::muted_text(dark);
 
-        let layouts = [
-            "Lekhani Phonetic (LPS)",
-            "Avro Phonetic",
-            "Lekhani Probaho",
-            "National (Jatiya)",
-            "Probhat",
-            "UniJoy",
-        ];
+        let mut layouts = self.layout_mgr.get_layout_list();
+        if layouts.is_empty() {
+            layouts = vec![
+                "Lekhani Phonetic (LPS)".to_string(),
+                "Avro Phonetic".to_string(),
+                "Probaho".to_string(),
+                "National (Jatiya)".to_string(),
+                "Probhat".to_string(),
+                "Unijoy".to_string(),
+            ];
+        }
 
-        let mut layout_pills = row![].spacing(6);
-        for name in layouts {
-            let active = self.viewer_layout == name;
-            layout_pills = layout_pills.push(
-                button(text(name).size(11))
-                    .padding([5, 10])
-                    .style(theme::pill_button_style(dark, active))
-                    .on_press(Message::SetViewerLayout(name.to_string())),
-            );
+        let resolved_viewer = self
+            .layout_mgr
+            .get_layout(&self.viewer_layout)
+            .map(|i| i.name.clone())
+            .unwrap_or_else(|| self.viewer_layout.clone());
+
+        let mut layout_rows = column![].spacing(6);
+        for chunk in layouts.chunks(5) {
+            let mut r = row![].spacing(6);
+            for name in chunk {
+                let active = resolved_viewer == *name;
+                r = r.push(
+                    button(text(name.clone()).size(11))
+                        .padding([5, 10])
+                        .style(theme::pill_button_style(dark, active))
+                        .on_press(Message::SetViewerLayout(name.clone())),
+                );
+            }
+            layout_rows = layout_rows.push(r);
         }
 
         let mode_row = row![
@@ -48,17 +61,46 @@ impl LekhaniSettingsApp {
         .spacing(6)
         .align_y(Alignment::Center);
 
-        let (r1, r2, r3, r4) = get_layout_rows(&self.layout_mgr, &self.viewer_layout, self.viewer_mode);
+        let (r1, r2, r3, r4) =
+            get_layout_rows(&self.layout_mgr, &resolved_viewer, self.viewer_mode);
 
-        let render_row = |keys: Vec<String>| -> Element<'_, Message> {
+        let q1: &[&str] = if self.viewer_mode == 1 {
+            &["~", "!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+"]
+        } else {
+            &["`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="]
+        };
+        let q2: &[&str] = if self.viewer_mode == 1 {
+            &["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "{", "}", "|"]
+        } else {
+            &["q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]", "\\"]
+        };
+        let q3: &[&str] = if self.viewer_mode == 1 {
+            &["A", "S", "D", "F", "G", "H", "J", "K", "L", ":", "\""]
+        } else {
+            &["a", "s", "d", "f", "g", "h", "j", "k", "l", ";", "'"]
+        };
+        let q4: &[&str] = if self.viewer_mode == 1 {
+            &["Z", "X", "C", "V", "B", "N", "M", "<", ">", "?"]
+        } else {
+            &["z", "x", "c", "v", "b", "n", "m", ",", ".", "/"]
+        };
+
+        let render_row = |keys: Vec<String>, labels: &[&'static str]| -> Element<'_, Message> {
             let mut r = row![].spacing(5);
-            for k in keys {
+            for (k, &lbl) in keys.into_iter().zip(labels.iter()) {
                 r = r.push(
-                    container(text(k).size(13))
-                        .padding([8, 4])
-                        .width(Length::Fill)
-                        .align_x(Alignment::Center)
-                        .style(theme::segmented_track_style(dark)),
+                    container(
+                        column![
+                            text(lbl).size(9).color(muted),
+                            text(k).size(14),
+                        ]
+                        .spacing(1)
+                        .align_x(Alignment::Center),
+                    )
+                    .padding([6, 4])
+                    .width(Length::Fill)
+                    .align_x(Alignment::Center)
+                    .style(theme::segmented_track_style(dark)),
                 );
             }
             r.into()
@@ -67,16 +109,16 @@ impl LekhaniSettingsApp {
         column![
             text("Layout Viewer").size(22),
             section_label(dark, "Select Layout"),
-            card(dark, column![layout_pills, mode_row].spacing(10)),
+            card(dark, column![layout_rows, mode_row].spacing(10)),
             section_label(dark, "Keyboard Map"),
             card(
                 dark,
                 column![
-                    text(self.viewer_layout.clone()).size(14),
-                    render_row(r1),
-                    render_row(r2),
-                    render_row(r3),
-                    render_row(r4),
+                    text(resolved_viewer).size(14),
+                    render_row(r1, q1),
+                    render_row(r2, q2),
+                    render_row(r3, q3),
+                    render_row(r4, q4),
                 ]
                 .spacing(6)
             ),

@@ -8,6 +8,7 @@ description = "Configuration and Layout management for Lekhani"
 
 [dependencies]
 lekhani-core.workspace = true
+lekhani-parser.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
