@@ -212,17 +212,20 @@ impl LekhaniEngineContext {
             None
         };
 
+        let show_cands = self.config_mgr.config.ui.show_candidates;
         let aux = self.session.get_auxiliary_text();
-        self.last_aux = if !aux.is_empty() {
+        self.last_aux = if show_cands && !aux.is_empty() {
             CString::new(aux).ok()
         } else {
             None
         };
 
         self.last_candidates.clear();
-        for cand in self.session.get_candidates() {
-            if let Ok(c_str) = CString::new(cand.as_str()) {
-                self.last_candidates.push(c_str);
+        if show_cands {
+            for cand in self.session.get_candidates() {
+                if let Ok(c_str) = CString::new(cand.as_str()) {
+                    self.last_candidates.push(c_str);
+                }
             }
         }
     }
@@ -399,7 +402,11 @@ pub extern "C" fn lekhani_engine_process_key(
     }
 
     // Direct Selection via 1..5 in Prediction Mode (only without Ctrl or Alt)
-    if !is_ctrl && !(is_alt && !engine.alt_gr) && engine.session.is_prediction_mode() {
+    if engine.config_mgr.config.ui.show_candidates
+        && !is_ctrl
+        && !(is_alt && !engine.alt_gr)
+        && engine.session.is_prediction_mode()
+    {
         let cand_idx = if (KEY_1..=KEY_5).contains(&keyval) {
             Some((keyval - KEY_1) as usize)
         } else if (KEY_KP_1..=KEY_KP_5).contains(&keyval) {
@@ -412,11 +419,12 @@ pub extern "C" fn lekhani_engine_process_key(
             if idx < engine.session.get_candidates().len() {
                 if let Some(committed) = engine.commit(idx) {
                     engine.last_commit = CString::new(committed).ok();
-                    if engine
-                        .config_mgr
-                        .config
-                        .phonetic
-                        .enable_predictive_next_words
+                    if engine.config_mgr.config.ui.show_candidates
+                        && engine
+                            .config_mgr
+                            .config
+                            .phonetic
+                            .enable_predictive_next_words
                     {
                         engine.session.populate_predictions();
                     }
@@ -444,11 +452,12 @@ pub extern "C" fn lekhani_engine_process_key(
                 let idx = engine.session.get_selected_index();
                 if let Some(committed) = engine.commit(idx) {
                     engine.last_commit = CString::new(committed).ok();
-                    if engine
-                        .config_mgr
-                        .config
-                        .phonetic
-                        .enable_predictive_next_words
+                    if engine.config_mgr.config.ui.show_candidates
+                        && engine
+                            .config_mgr
+                            .config
+                            .phonetic
+                            .enable_predictive_next_words
                     {
                         engine.session.populate_predictions();
                     }
@@ -465,11 +474,12 @@ pub extern "C" fn lekhani_engine_process_key(
             let idx = engine.session.get_selected_index();
             if let Some(committed) = engine.commit(idx) {
                 engine.last_commit = CString::new(committed).ok();
-                if engine
-                    .config_mgr
-                    .config
-                    .phonetic
-                    .enable_predictive_next_words
+                if engine.config_mgr.config.ui.show_candidates
+                    && engine
+                        .config_mgr
+                        .config
+                        .phonetic
+                        .enable_predictive_next_words
                 {
                     engine.session.populate_predictions();
                 }
@@ -491,11 +501,12 @@ pub extern "C" fn lekhani_engine_process_key(
                 let idx = engine.session.get_selected_index();
                 if let Some(committed) = engine.commit(idx) {
                     engine.last_commit = CString::new(committed).ok();
-                    if engine
-                        .config_mgr
-                        .config
-                        .phonetic
-                        .enable_predictive_next_words
+                    if engine.config_mgr.config.ui.show_candidates
+                        && engine
+                            .config_mgr
+                            .config
+                            .phonetic
+                            .enable_predictive_next_words
                     {
                         engine.session.populate_predictions();
                     }
@@ -512,11 +523,12 @@ pub extern "C" fn lekhani_engine_process_key(
             let idx = engine.session.get_selected_index();
             if let Some(committed) = engine.commit(idx) {
                 engine.last_commit = CString::new(committed).ok();
-                if engine
-                    .config_mgr
-                    .config
-                    .phonetic
-                    .enable_predictive_next_words
+                if engine.config_mgr.config.ui.show_candidates
+                    && engine
+                        .config_mgr
+                        .config
+                        .phonetic
+                        .enable_predictive_next_words
                 {
                     engine.session.populate_predictions();
                 }
@@ -528,7 +540,7 @@ pub extern "C" fn lekhani_engine_process_key(
 
     // Candidate Navigation & Selection (strictly Down, Up, Tab, Shift+Tab)
     if keyval == KEY_DOWN || keyval == KEY_TAB {
-        if engine.session.is_active() {
+        if engine.config_mgr.config.ui.show_candidates && engine.session.is_active() {
             engine.session.select_next();
             engine.update_cached_strings();
             return true;
@@ -537,7 +549,7 @@ pub extern "C" fn lekhani_engine_process_key(
     }
 
     if keyval == KEY_UP || keyval == KEY_ISO_LEFT_TAB {
-        if engine.session.is_active() {
+        if engine.config_mgr.config.ui.show_candidates && engine.session.is_active() {
             engine.session.select_prev();
             engine.update_cached_strings();
             return true;

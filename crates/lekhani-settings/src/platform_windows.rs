@@ -1,0 +1,350 @@
+//! Windows-specific TSF IPC, registry diagnostics, service lifecycle, and startup helpers.
+
+use crate::{AppConfig, PlatformDiagnostics};
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+pub const WINDOWS_SETTINGS_MUTEX: &str = "Local\\LekhaniSettingsSingleton\0";
+pub const WINDOWS_SETTINGS_WAKE_EVENT: &str = "Local\\LekhaniSettingsWakeEvent\0";
+pub const WINDOWS_GUI_MUTEX: &str = "Local\\LekhaniGuiSingleton\0";
+pub const WINDOWS_GUI_EXIT_EVENT: &str = "Local\\LekhaniGuiExitEvent\0";
+pub const WINDOWS_TSF_IPC_WINDOW: &str = "LekhaniCandidateIpc\0";
+pub const WINDOWS_TSF_IPC_MAGIC: usize = 0x4C4B_5453; // 'LKTS'
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+pub enum TsfIpcMessage {
+    ShowCandidates {
+        aux: String,
+        candidates: Vec<String>,
+        selected: usize,
+        horizontal: bool,
+        anchor_rect: Option<[i32; 4]>,
+    },
+    HideCandidates,
+    ModeChanged {
+        is_bengali: bool,
+        layout_name: String,
+        show_osd: bool,
+    },
+    CandidateSelected {
+        index: usize,
+    },
+    TipFocus {
+        fg_hwnd: usize,
+        active: bool,
+    },
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn detect_windows_diagnostics(config: &AppConfig) -> PlatformDiagnostics {
+    let tsf_reg = is_windows_tsf_registered();
+    let active_ime = match (config.platform.windows.prefer_tsf, tsf_reg) {
+        (true, true) => "TSF (Active)".to_string(),
+        (true, false) => "Compatibility Hook (TSF Not Registered)".to_string(),
+        (false, _) => "Compatibility Hook".to_string(),
+    };
+    PlatformDiagnostics {
+        os_name: "Windows",
+        display_server: "Win32 / DWM".to_string(),
+        active_ime,
+        autostart_enabled: config.platform.windows.start_with_windows,
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+#[allow(dead_code)]
+pub(crate) fn detect_windows_diagnostics(_config: &AppConfig) -> PlatformDiagnostics {
+    PlatformDiagnostics::default()
+}
+
+#[cfg(target_os = "windows")]
+fn resolve_windows_gui_exe() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("lekhani-gui.exe")))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| PathBuf::from("lekhani-gui.exe"))
+}
+
+/// Returns `true` when the Windows `lekhani-gui.exe` background service is running.
+pub fn is_windows_service_running() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::OpenMutexW;
+        const SYNCHRONIZE_ACCESS: u32 = 0x0010_0000;
+        let name: Vec<u16> = WINDOWS_GUI_MUTEX.encode_utf16().collect();
+        unsafe {
+            let h = OpenMutexW(SYNCHRONIZE_ACCESS, 0, name.as_ptr());
+            if !h.is_null() {
+                CloseHandle(h);
+                true
+            } else {
+                false
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+/// Start `lekhani-gui.exe` on Windows if not already running.
+pub fn start_windows_service() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        if is_windows_service_running() {
+            return Ok(());
+        }
+        let exe = resolve_windows_gui_exe();
+        std::process::Command::new(exe)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Failed to start lekhani-gui.exe: {e}"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Only supported on Windows".to_string())
+    }
+}
+
+/// Gracefully stop the running `lekhani-gui.exe` service on Windows.
+pub fn stop_windows_service() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
+        let ev_name: Vec<u16> = WINDOWS_GUI_EXIT_EVENT.encode_utf16().collect();
+        unsafe {
+            let ev = OpenEventW(EVENT_MODIFY_STATE, 0, ev_name.as_ptr());
+            if ev.is_null() {
+                return Err("Lekhani service is not running".to_string());
+            }
+            let ok = SetEvent(ev) != 0;
+            CloseHandle(ev);
+            if !ok {
+                return Err("Failed to signal Lekhani service exit".to_string());
+            }
+        }
+        for _ in 0..25 {
+            if !is_windows_service_running() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Only supported on Windows".to_string())
+    }
+}
+
+/// Returns `true` if Windows Run-key startup entry for `Lekhani` is present.
+pub fn is_windows_autostart_enabled() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+        use windows_sys::Win32::System::Registry::{
+            RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        };
+        unsafe {
+            let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
+                .encode_utf16()
+                .collect();
+            let value_name: Vec<u16> = "Lekhani\0".encode_utf16().collect();
+            let mut hkey: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey)
+                == ERROR_SUCCESS
+            {
+                let mut data_type = 0;
+                let mut data_len = 0;
+                let res = RegQueryValueExW(
+                    hkey,
+                    value_name.as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut data_type,
+                    std::ptr::null_mut(),
+                    &mut data_len,
+                );
+                RegCloseKey(hkey);
+                res == ERROR_SUCCESS && data_len > 0
+            } else {
+                false
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+/// Enable or disable `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Lekhani` pointing to `lekhani-gui.exe`.
+pub fn set_windows_autostart(enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+        use windows_sys::Win32::System::Registry::{
+            RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+            KEY_WRITE, REG_SZ,
+        };
+        unsafe {
+            let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
+                .encode_utf16()
+                .collect();
+            let value_name: Vec<u16> = "Lekhani\0".encode_utf16().collect();
+            let mut hkey: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_WRITE, &mut hkey)
+                != ERROR_SUCCESS
+            {
+                return Err("Could not open Windows startup registry key".to_string());
+            }
+            let res = if enabled {
+                let exe = resolve_windows_gui_exe();
+                let path_str = format!("\"{}\" --tray\0", exe.to_string_lossy());
+                let path_utf16: Vec<u16> = path_str.encode_utf16().collect();
+                if RegSetValueExW(
+                    hkey,
+                    value_name.as_ptr(),
+                    0,
+                    REG_SZ,
+                    path_utf16.as_ptr() as *const u8,
+                    (path_utf16.len() * 2) as u32,
+                ) == ERROR_SUCCESS
+                {
+                    Ok(())
+                } else {
+                    Err("Failed to write Windows startup entry".to_string())
+                }
+            } else {
+                let _ = RegDeleteValueW(hkey, value_name.as_ptr());
+                Ok(())
+            };
+            RegCloseKey(hkey);
+            res
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = enabled;
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn read_reg_sz(root: windows_sys::Win32::System::Registry::HKEY, subkey: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, KEY_READ, REG_EXPAND_SZ, REG_SZ,
+    };
+    let subkey_w: Vec<u16> = format!("{subkey}\0").encode_utf16().collect();
+    let mut hkey = std::ptr::null_mut();
+    unsafe {
+        if RegOpenKeyExW(root, subkey_w.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
+            return None;
+        }
+        let mut buf = [0u16; 512];
+        let mut bytes: u32 = (buf.len() * 2) as u32;
+        let mut ty: u32 = 0;
+        let res = RegQueryValueExW(
+            hkey,
+            std::ptr::null(),
+            std::ptr::null(),
+            &mut ty,
+            buf.as_mut_ptr() as *mut u8,
+            &mut bytes,
+        );
+        RegCloseKey(hkey);
+        if res != 0 || (ty != REG_SZ && ty != REG_EXPAND_SZ) {
+            return None;
+        }
+        let count = (bytes as usize / 2).min(buf.len());
+        let s = String::from_utf16_lossy(&buf[..count]);
+        Some(s.trim_end_matches('\0').to_string())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn reg_key_exists(root: windows_sys::Win32::System::Registry::HKEY, subkey: &str) -> bool {
+    use windows_sys::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, KEY_READ};
+    let subkey_w: Vec<u16> = format!("{subkey}\0").encode_utf16().collect();
+    let mut hkey = std::ptr::null_mut();
+    unsafe {
+        if RegOpenKeyExW(root, subkey_w.as_ptr(), 0, KEY_READ, &mut hkey) == 0 {
+            RegCloseKey(hkey);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Returns `true` when `lekhani_tsf.dll` COM server and Windows CTF Bengali profile are registered.
+pub fn is_windows_tsf_registered() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::System::Registry::{
+            HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+        };
+        let dll_path = read_reg_sz(
+            HKEY_CLASSES_ROOT,
+            "CLSID\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\InprocServer32",
+        )
+        .or_else(|| {
+            read_reg_sz(
+                HKEY_CURRENT_USER,
+                "Software\\Classes\\CLSID\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\InprocServer32",
+            )
+        });
+        let Some(path) = dll_path else {
+            return false;
+        };
+        if !std::path::Path::new(&path).exists() {
+            return false;
+        }
+        let profile_subkey =
+            "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile\\0x00000845\\{9B24D980-A4D2-475C-9A81-A6B4628DF801}";
+        reg_key_exists(HKEY_LOCAL_MACHINE, profile_subkey)
+            || reg_key_exists(HKEY_CURRENT_USER, profile_subkey)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+fn settings_tab_request_path() -> PathBuf {
+    if let Some(p) = ProjectDirs::from("io.github", "lekhani", "lekhani") {
+        let dir = p.data_dir().to_path_buf();
+        let _ = std::fs::create_dir_all(&dir);
+        dir.join("settings_tab.req")
+    } else {
+        let base = std::env::var("APPDATA")
+            .or_else(|_| std::env::var("HOME"))
+            .unwrap_or_else(|_| ".".to_string());
+        PathBuf::from(base).join("Lekhani").join("settings_tab.req")
+    }
+}
+
+/// Write a pending tab navigation request for an already-running Settings window.
+pub fn write_settings_tab_request(tab: Option<&str>) {
+    let path = settings_tab_request_path();
+    let payload = tab.unwrap_or("").trim();
+    let _ = std::fs::write(path, payload);
+}
+
+/// Consume and clear a pending tab navigation request if present.
+pub fn take_settings_tab_request() -> Option<String> {
+    let path = settings_tab_request_path();
+    let text = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
