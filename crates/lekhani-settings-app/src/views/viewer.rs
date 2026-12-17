@@ -66,9 +66,9 @@ impl LekhaniSettingsApp {
 
         column![
             text("Layout Viewer").size(22),
-            section_label(dark, "SELECT LAYOUT"),
+            section_label(dark, "Select Layout"),
             card(dark, column![layout_pills, mode_row].spacing(10)),
-            section_label(dark, "KEYBOARD MAP"),
+            section_label(dark, "Keyboard Map"),
             card(
                 dark,
                 column![

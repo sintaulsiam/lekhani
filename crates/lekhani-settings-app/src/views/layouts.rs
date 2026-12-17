@@ -2,7 +2,7 @@ use iced::widget::{button, column, row, text};
 use iced::{Alignment, Element, Length};
 
 use crate::widgets::{
-    card, ease_out_cubic, hairline_rule, layout_group_view, layout_reference_view, section_label,
+    card, ease_out_cubic, layout_group_view, layout_reference_view, section_label,
     toggle_inline,
 };
 use crate::{theme, LekhaniSettingsApp, Message};
@@ -68,12 +68,11 @@ impl LekhaniSettingsApp {
         };
 
         if active_layout.contains("LPS") {
-            list = list.push(section_label(dark, "ACTIVE LAYOUT SETTINGS (LPS)"));
+            list = list.push(section_label(dark, "Active Layout Settings (LPS)"));
             list = list.push(card(
                 dark,
                 column![
                     override_header,
-                    hairline_rule(dark),
                     toggle_inline(
                         dark,
                         "Classic Mode (Zero AI)",
@@ -108,12 +107,11 @@ impl LekhaniSettingsApp {
                 .spacing(10),
             ));
         } else if active_layout.contains("Avro") {
-            list = list.push(section_label(dark, "ACTIVE LAYOUT SETTINGS (AVRO)"));
+            list = list.push(section_label(dark, "Active Layout Settings (Avro)"));
             list = list.push(card(
                 dark,
                 column![
                     override_header,
-                    hairline_rule(dark),
                     toggle_inline(
                         dark,
                         "Classic Mode (Zero AI)",
@@ -149,12 +147,11 @@ impl LekhaniSettingsApp {
             ));
         } else {
             let fixed = &cfg.fixed;
-            list = list.push(section_label(dark, "ACTIVE LAYOUT SETTINGS (FIXED)"));
+            list = list.push(section_label(dark, "Active Layout Settings (Fixed)"));
             list = list.push(card(
                 dark,
                 column![
                     override_header,
-                    hairline_rule(dark),
                     toggle_inline(
                         dark,
                         "Auto Vowel Forming",

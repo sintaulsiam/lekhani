@@ -1,7 +1,7 @@
 use iced::widget::{button, column, row, text};
 use iced::{Alignment, Element, Length};
 
-use crate::widgets::{card, hairline_rule};
+use crate::widgets::card;
 use crate::{theme, LekhaniSettingsApp, Message};
 
 impl LekhaniSettingsApp {
@@ -56,7 +56,6 @@ impl LekhaniSettingsApp {
                         },
                     ]
                     .align_y(Alignment::Center),
-                    hairline_rule(dark),
                     row![
                         text("Restore Default Settings").size(14).width(Length::Fill),
                         if self.confirm_restore_defaults {

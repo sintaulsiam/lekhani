@@ -3,7 +3,7 @@ use iced::{Alignment, Element, Length};
 #[cfg(target_os = "linux")]
 use lekhani_settings::{LinuxImeBackend, LinuxWaylandCsd};
 
-use crate::widgets::{card, hairline_rule, section_label, toggle_inline};
+use crate::widgets::{card, section_label, toggle_inline};
 use crate::{theme, LekhaniSettingsApp, Message};
 
 impl LekhaniSettingsApp {
@@ -89,15 +89,15 @@ impl LekhaniSettingsApp {
             || show_platform;
 
         if !engine_items.is_empty() {
-            col = col.push(section_label(dark, "GLOBAL ENGINE DEFAULTS"));
+            col = col.push(section_label(dark, "Global Engine Defaults"));
             col = col.push(card(dark, column(engine_items).spacing(10)));
         }
         if !assist_items.is_empty() {
-            col = col.push(section_label(dark, "SMART ASSISTANCE"));
+            col = col.push(section_label(dark, "Smart Assistance"));
             col = col.push(card(dark, column(assist_items).spacing(10)));
         }
         if !sys_items.is_empty() {
-            col = col.push(section_label(dark, "APPEARANCE & SYSTEM"));
+            col = col.push(section_label(dark, "Appearance & System"));
             col = col.push(card(dark, column(sys_items).spacing(10)));
         }
         if show_platform {
@@ -134,7 +134,7 @@ impl LekhaniSettingsApp {
             let backend = cfg.platform.linux.ime_backend;
             let csd = cfg.platform.linux.wayland_csd;
             column![
-                section_label(dark, "LINUX INTEGRATION"),
+                section_label(dark, "Linux Integration"),
                 card(
                     dark,
                     column![
@@ -158,7 +158,6 @@ impl LekhaniSettingsApp {
                         ]
                         .spacing(8)
                         .align_y(Alignment::Center),
-                        hairline_rule(dark),
                         row![
                             text("Preferred IME Backend").size(13).width(Length::Fill),
                             row![
@@ -214,7 +213,7 @@ impl LekhaniSettingsApp {
         #[cfg(target_os = "windows")]
         {
             column![
-                section_label(dark, "WINDOWS INTEGRATION"),
+                section_label(dark, "Windows Integration"),
                 card(
                     dark,
                     column![
@@ -234,7 +233,6 @@ impl LekhaniSettingsApp {
                         ]
                         .spacing(8)
                         .align_y(Alignment::Center),
-                        hairline_rule(dark),
                         toggle_inline(
                             dark,
                             "Start with Windows",

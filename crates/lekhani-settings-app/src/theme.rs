@@ -339,39 +339,6 @@ pub fn selectable_tile_style(
     }
 }
 
-pub fn radio_dot_style(
-    dark: bool,
-    active: bool,
-    progress: f32,
-) -> impl Fn(&Theme) -> container::Style {
-    move |_| {
-        let p = progress.clamp(0.0, 1.0);
-        container::Style {
-            background: Some(Background::Color(if active {
-                if dark {
-                    Color::from_rgb8(0x0D, 0x10, 0x15)
-                } else {
-                    Color::WHITE
-                }
-            } else {
-                Color::TRANSPARENT
-            })),
-            border: Border {
-                color: if active {
-                    lerp_color(muted_text(dark), accent(), p)
-                } else if dark {
-                    Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.28)
-                } else {
-                    Color::from_rgba8(0x0F, 0x17, 0x2A, 0.28)
-                },
-                width: if active { 1.5 + 3.0 * p } else { 1.5 },
-                radius: 8.0.into(),
-            },
-            ..Default::default()
-        }
-    }
-}
-
 pub fn active_badge_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(Color::from_rgba8(

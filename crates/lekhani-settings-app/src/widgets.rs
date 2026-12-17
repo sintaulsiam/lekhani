@@ -1,4 +1,4 @@
-use iced::widget::{button, column, container, horizontal_rule, row, text, toggler};
+use iced::widget::{button, column, container, row, text, toggler};
 use iced::{Alignment, Element, Length};
 use lekhani_core::session::InputSession;
 
@@ -58,10 +58,6 @@ pub fn layout_group_view<'a>(
         grid = grid.push(r);
     }
     grid.into()
-}
-
-pub fn hairline_rule<'a>(dark: bool) -> Element<'a, Message> {
-    horizontal_rule(1).style(theme::rule_style(dark)).into()
 }
 
 pub fn section_label<'a>(dark: bool, label: &'a str) -> Element<'a, Message> {

@@ -1,7 +1,7 @@
 use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length};
 
-use crate::widgets::{card, hairline_rule, section_label};
+use crate::widgets::{card, section_label};
 use crate::{theme, LekhaniSettingsApp, Message, Tab};
 
 impl LekhaniSettingsApp {
@@ -54,7 +54,7 @@ impl LekhaniSettingsApp {
 
         column![
             text("Home").size(22),
-            section_label(dark, "ACTIVE INPUT"),
+            section_label(dark, "Active Input"),
             card(
                 dark,
                 column![
@@ -78,7 +78,6 @@ impl LekhaniSettingsApp {
                             .on_press(Message::SelectTab(Tab::Layouts)),
                     ]
                     .align_y(Alignment::Center),
-                    hairline_rule(dark),
                     row![
                         column![
                             text("Engine Mode").size(14),
@@ -95,7 +94,6 @@ impl LekhaniSettingsApp {
                         segmented_mode,
                     ]
                     .align_y(Alignment::Center),
-                    hairline_rule(dark),
                     text(format!(
                         "{} shortcuts  •  {} learned words  •  {} phrases",
                         self.user_dict.len(),
@@ -105,11 +103,11 @@ impl LekhaniSettingsApp {
                     .size(12)
                     .color(muted),
                 ]
-                .spacing(12)
+                .spacing(14)
             ),
-            section_label(dark, "TRY TYPING"),
+            section_label(dark, "Try Typing"),
             card(dark, try_typing_col),
-            section_label(dark, "QUICK ACCESS"),
+            section_label(dark, "Quick Access"),
             row![
                 card(
                     dark,
