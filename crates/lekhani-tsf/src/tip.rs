@@ -113,6 +113,7 @@ pub struct TipInner {
     pub active_layout_name: String,
     pub commit_counter: usize,
     pub last_config_check: Instant,
+    pub window_modes: std::collections::HashMap<usize, bool>,
 }
 
 impl Drop for TipInner {
@@ -241,6 +242,7 @@ impl LekhaniTextInputProcessor {
             active_layout_name,
             commit_counter: 0,
             last_config_check: Instant::now(),
+            window_modes: std::collections::HashMap::new(),
         };
 
         let obj = Box::new(Self {
@@ -520,6 +522,7 @@ unsafe extern "system" fn tip_activate_ex(
         ((*km_vtbl).parent.Release)(key_mgr);
     }
 
+    let fg_now = GetForegroundWindow() as usize;
     let mode_msg = {
         let mut inner = (*p_this).inner.lock().unwrap_or_else(|e| e.into_inner());
         if !inner.thread_mgr.is_null() {
@@ -529,13 +532,22 @@ unsafe extern "system" fn tip_activate_ex(
         inner.thread_mgr = ptim;
         inner.client_id = tid;
         inner.sync_config_if_needed(true);
+        if inner
+            .config_mgr
+            .config
+            .platform
+            .windows
+            .remember_window_mode
+            && fg_now != 0
+        {
+            inner.bengali_active = *inner.window_modes.get(&fg_now).unwrap_or(&true);
+        }
         TsfIpcMessage::ModeChanged {
             is_bengali: inner.bengali_active,
             layout_name: inner.active_layout_name.clone(),
             show_osd: false,
         }
     };
-    let fg_now = GetForegroundWindow() as usize;
     send_tsf_ipc(&TsfIpcMessage::TipFocus {
         fg_hwnd: fg_now,
         active: fg_now != 0,
@@ -611,6 +623,16 @@ unsafe extern "system" fn key_sink_on_set_focus(this: *mut c_void, f_foreground:
         } else {
             inner.sync_config_if_needed(true);
             let fg_now = GetForegroundWindow() as usize;
+            if inner
+                .config_mgr
+                .config
+                .platform
+                .windows
+                .remember_window_mode
+                && fg_now != 0
+            {
+                inner.bengali_active = *inner.window_modes.get(&fg_now).unwrap_or(&true);
+            }
             [
                 TsfIpcMessage::TipFocus {
                     fg_hwnd: fg_now,
@@ -1171,6 +1193,10 @@ unsafe extern "system" fn key_sink_on_key_down(
                 inner.config_mgr.save();
             }
             inner.bengali_active = true;
+            let fg_now = GetForegroundWindow() as usize;
+            if fg_now != 0 {
+                inner.window_modes.insert(fg_now, true);
+            }
             inner.session.clear_context();
             let show_osd = inner.config_mgr.config.general.show_osd;
             ipc_events.push(TsfIpcMessage::HideCandidates);
@@ -1191,6 +1217,11 @@ unsafe extern "system" fn key_sink_on_key_down(
                 }
             }
             inner.bengali_active = !inner.bengali_active;
+            let fg_now = GetForegroundWindow() as usize;
+            if fg_now != 0 {
+                let active_now = inner.bengali_active;
+                inner.window_modes.insert(fg_now, active_now);
+            }
             inner.session.clear_context();
             let show_osd = inner.config_mgr.config.general.show_osd;
             ipc_events.push(TsfIpcMessage::HideCandidates);

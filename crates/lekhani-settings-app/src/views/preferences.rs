@@ -1,4 +1,6 @@
-use iced::widget::{button, column, container, row, text, text_input};
+#[cfg(target_os = "windows")]
+use iced::widget::container;
+use iced::widget::{button, column, row, text, text_input};
 use iced::{Alignment, Element, Length};
 #[cfg(target_os = "windows")]
 use lekhani_settings::WindowsIndicatorMode;
@@ -463,6 +465,13 @@ impl LekhaniSettingsApp {
                             "Native Windows typing support across apps and browsers",
                             cfg.platform.windows.prefer_tsf,
                             Message::ToggleWindowsPreferTsf,
+                        ),
+                        toggle_with_desc(
+                            dark,
+                            "Remember input mode per window",
+                            "Keep separate Bengali / English state for each app window",
+                            cfg.platform.windows.remember_window_mode,
+                            Message::ToggleWindowsRememberWindowMode,
                         ),
                         indicator_mode_picker_row(dark, mode),
                     ],

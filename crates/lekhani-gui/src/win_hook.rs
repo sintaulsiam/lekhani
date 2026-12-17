@@ -86,6 +86,18 @@ struct HookState {
     osd_win: Option<OsdWindow>,
     config_mgr: ConfigManager,
     commit_counter: usize,
+    window_modes: std::collections::HashMap<usize, bool>,
+}
+
+fn is_external_hwnd(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
+    if hwnd == 0 as _ {
+        return false;
+    }
+    let mut pid: u32 = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, &mut pid);
+    }
+    pid != 0 && pid != std::process::id()
 }
 
 fn is_grapheme_backspace_foreground() -> bool {
@@ -145,6 +157,7 @@ impl HookState {
             osd_win: None,
             config_mgr,
             commit_counter: 0,
+            window_modes: std::collections::HashMap::new(),
         }
     }
 
@@ -295,6 +308,10 @@ pub fn set_bengali_mode(active: bool) {
                 }
             }
             state.reset();
+            let fg = unsafe { GetForegroundWindow() };
+            if is_external_hwnd(fg) {
+                state.window_modes.insert(fg as usize, active);
+            }
             layout_name = state.active_layout_name.clone();
             let show_osd = state.config_mgr.config.general.show_osd;
             if let Some(ref tray) = state.tray {
@@ -569,7 +586,7 @@ pub fn spawn_windows_hook(initial_layout: String, tray: Option<Arc<WindowsTray>>
 unsafe extern "system" fn win_event_foreground_proc(
     _h_win_event_hook: HWINEVENTHOOK,
     _event: u32,
-    _hwnd: windows_sys::Win32::Foundation::HWND,
+    hwnd: windows_sys::Win32::Foundation::HWND,
     _id_object: i32,
     _id_child: i32,
     _id_event_thread: u32,
@@ -577,6 +594,7 @@ unsafe extern "system" fn win_event_foreground_proc(
 ) {
     crate::win_candidate::clear_mouse_click();
     crate::win_topbar::dismiss_dropdown();
+    let mut mode_sync: Option<(bool, String)> = None;
     if let Ok(mut guard) = HOOK_STATE.lock() {
         if let Some(ref mut state) = *guard {
             if state.uncommitted_units > 0 || state.session.is_prediction_mode() {
@@ -586,6 +604,32 @@ unsafe extern "system" fn win_event_foreground_proc(
                 if let Some(ref win) = state.candidate_win {
                     win.hide();
                 }
+            }
+            if state
+                .config_mgr
+                .config
+                .platform
+                .windows
+                .remember_window_mode
+                && is_external_hwnd(hwnd)
+            {
+                let target_active = *state.window_modes.get(&(hwnd as usize)).unwrap_or(&false);
+                if target_active != BENGALI_ACTIVE.load(Ordering::SeqCst) {
+                    BENGALI_ACTIVE.store(target_active, Ordering::SeqCst);
+                    state.reset();
+                    let layout_name = state.active_layout_name.clone();
+                    if let Some(ref tray) = state.tray {
+                        tray.set_bengali_active(target_active, &layout_name);
+                    }
+                    mode_sync = Some((target_active, layout_name));
+                }
+            }
+        }
+    }
+    if let Some((active, layout_name)) = mode_sync {
+        if let Ok(guard) = MODE_CALLBACK.lock() {
+            if let Some(ref cb) = *guard {
+                cb(active, &layout_name);
             }
         }
     }

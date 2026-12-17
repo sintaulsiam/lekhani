@@ -182,6 +182,8 @@ enum Message {
     #[cfg(target_os = "windows")]
     ToggleWindowsPreferTsf(bool),
     #[cfg(target_os = "windows")]
+    ToggleWindowsRememberWindowMode(bool),
+    #[cfg(target_os = "windows")]
     SetWindowsIndicatorMode(WindowsIndicatorMode),
     RefreshPlatformDiagnostics,
     ToggleFixedAutoVowel(bool),
@@ -715,6 +717,11 @@ impl LekhaniSettingsApp {
                 self.config_mgr.config.platform.windows.prefer_tsf = v;
                 self.save_and_sync();
                 self.platform_diag = detect_platform_diagnostics(&self.config_mgr.config);
+            }
+            #[cfg(target_os = "windows")]
+            Message::ToggleWindowsRememberWindowMode(v) => {
+                self.config_mgr.config.platform.windows.remember_window_mode = v;
+                self.save_and_sync();
             }
             #[cfg(target_os = "windows")]
             Message::SetWindowsIndicatorMode(mode) => {
