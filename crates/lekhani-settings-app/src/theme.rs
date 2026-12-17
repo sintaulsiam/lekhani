@@ -68,7 +68,7 @@ pub fn group_style(dark: bool) -> impl Fn(&Theme) -> container::Style {
         border: Border {
             color: Color::TRANSPARENT,
             width: 0.0,
-            radius: 10.0.into(),
+            radius: 12.0.into(),
         },
         ..Default::default()
     }
@@ -290,17 +290,34 @@ pub fn rule_style(dark: bool) -> impl Fn(&Theme) -> rule::Style {
     }
 }
 
-pub fn layout_row_button_style(
+pub fn selectable_tile_style(
     dark: bool,
-    _active: bool,
+    active: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let bg = if hovered {
+        let bg = if active {
             if dark {
-                Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.04)
+                Color::from_rgba8(0x10, 0xB9, 0x81, 0.14)
             } else {
-                Color::from_rgba8(0x0F, 0x17, 0x2A, 0.04)
+                Color::from_rgba8(0x05, 0x96, 0x69, 0.10)
+            }
+        } else if hovered {
+            if dark {
+                Color::from_rgb8(0x1D, 0x22, 0x2D)
+            } else {
+                Color::from_rgb8(0xF8, 0xFA, 0xFC)
+            }
+        } else {
+            group_surface(dark)
+        };
+        let border_color = if active {
+            accent()
+        } else if hovered {
+            if dark {
+                Color::from_rgb8(0x2D, 0x35, 0x45)
+            } else {
+                Color::from_rgb8(0xCB, 0xD5, 0xE1)
             }
         } else {
             Color::TRANSPARENT
@@ -313,9 +330,9 @@ pub fn layout_row_button_style(
                 Color::from_rgb8(0x11, 0x18, 0x27)
             },
             border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: 8.0.into(),
+                color: border_color,
+                width: if active { 1.5 } else if hovered { 1.0 } else { 0.0 },
+                radius: 12.0.into(),
             },
             ..Default::default()
         }

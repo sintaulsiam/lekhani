@@ -25,30 +25,24 @@ impl LekhaniSettingsApp {
         let layout_progress = ease_out_cubic(self.layout_anim);
         let mut list = column![
             text("Layouts & Fixed").size(22),
-            section_label(dark, "PHONETIC"),
-            card(
+            section_label(dark, "Phonetic"),
+            layout_group_view(
                 dark,
-                layout_group_view(
-                    dark,
-                    &self.config_mgr.config.general.active_layout,
-                    &phonetic_layouts,
-                    muted,
-                    layout_progress,
-                ),
+                &self.config_mgr.config.general.active_layout,
+                &phonetic_layouts,
+                muted,
+                layout_progress,
             ),
-            section_label(dark, "FIXED & ERGONOMIC"),
-            card(
+            section_label(dark, "Fixed & Ergonomic"),
+            layout_group_view(
                 dark,
-                layout_group_view(
-                    dark,
-                    &self.config_mgr.config.general.active_layout,
-                    &fixed_layouts,
-                    muted,
-                    layout_progress,
-                ),
+                &self.config_mgr.config.general.active_layout,
+                &fixed_layouts,
+                muted,
+                layout_progress,
             ),
         ]
-        .spacing(10);
+        .spacing(12);
 
         let active_layout = &self.config_mgr.config.general.active_layout;
         let cfg = &self.config_mgr.config;
@@ -197,7 +191,7 @@ impl LekhaniSettingsApp {
             ));
         }
 
-        list = list.push(section_label(dark, "KEYBOARD QUICK REFERENCE"));
+        list = list.push(section_label(dark, "Quick Reference"));
         list = list.push(card(
             dark,
             layout_reference_view(&self.config_mgr.config.general.active_layout, muted),
@@ -214,7 +208,7 @@ impl LekhaniSettingsApp {
                     .on_press(Message::SetToggleKey(tk.to_string())),
             );
         }
-        list = list.push(section_label(dark, "SWITCH SHORTCUT"));
+        list = list.push(section_label(dark, "Switch Shortcut"));
         list = list.push(card(dark, key_row.align_y(Alignment::Center)));
         list.into()
     }

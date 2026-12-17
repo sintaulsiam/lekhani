@@ -26,41 +26,38 @@ pub fn layout_group_view<'a>(
     active_layout: &str,
     items: &[(&'static str, &'static str)],
     muted: iced::Color,
-    progress: f32,
+    _progress: f32,
 ) -> Element<'a, Message> {
-    let mut rows = column![].spacing(4);
-    for (idx, (name, desc)) in items.iter().enumerate() {
-        if idx > 0 {
-            rows = rows.push(hairline_rule(dark));
-        }
-        let is_active = active_layout == *name;
-        let mut row_content = row![
-            container("")
-                .width(16)
-                .height(16)
-                .style(theme::radio_dot_style(dark, is_active, progress)),
-            column![text(*name).size(14), text(*desc).size(12).color(muted)]
-                .spacing(2)
-                .width(Length::Fill),
-        ]
-        .spacing(12)
-        .align_y(Alignment::Center);
-        if is_active {
-            row_content = row_content.push(
-                container(text("Active").size(11))
-                    .padding([3, 8])
-                    .style(theme::active_badge_style(dark)),
+    let mut grid = column![].spacing(10);
+    for pair in items.chunks(2) {
+        let mut r = row![].spacing(10);
+        for (name, desc) in pair {
+            let is_active = active_layout == *name;
+            let mut header = row![text(*name).size(14).width(Length::Fill)]
+                .align_y(Alignment::Center)
+                .spacing(8);
+            if is_active {
+                header = header.push(
+                    container(text("Active").size(11))
+                        .padding([2, 8])
+                        .style(theme::active_badge_style(dark)),
+                );
+            }
+            let content = column![header, text(*desc).size(12).color(muted)].spacing(4);
+            r = r.push(
+                button(content)
+                    .padding([12, 14])
+                    .width(Length::Fill)
+                    .style(theme::selectable_tile_style(dark, is_active))
+                    .on_press(Message::SelectLayout((*name).to_string())),
             );
         }
-        rows = rows.push(
-            button(row_content)
-                .padding([8, 6])
-                .width(Length::Fill)
-                .style(theme::layout_row_button_style(dark, is_active))
-                .on_press(Message::SelectLayout((*name).to_string())),
-        );
+        if pair.len() == 1 {
+            r = r.push(iced::widget::Space::with_width(Length::Fill));
+        }
+        grid = grid.push(r);
     }
-    rows.into()
+    grid.into()
 }
 
 pub fn hairline_rule<'a>(dark: bool) -> Element<'a, Message> {
@@ -69,7 +66,7 @@ pub fn hairline_rule<'a>(dark: bool) -> Element<'a, Message> {
 
 pub fn section_label<'a>(dark: bool, label: &'a str) -> Element<'a, Message> {
     text(label)
-        .size(11)
+        .size(13)
         .color(theme::muted_text(dark))
         .into()
 }
