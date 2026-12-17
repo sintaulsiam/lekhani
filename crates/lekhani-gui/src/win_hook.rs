@@ -3,7 +3,7 @@
 
 #![cfg(windows)]
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -29,6 +29,20 @@ use lekhani_core::{ActiveLayoutType, KeycodeMapper, MODIFIER_ALT_GR, MODIFIER_SH
 use lekhani_settings::{ConfigManager, LayoutManager};
 
 static BENGALI_ACTIVE: AtomicBool = AtomicBool::new(false);
+// 0 = F12, 1 = Ctrl+Space, 2 = Shift+Space, 3 = Right Alt / AltGr
+static TOGGLE_KEY_MODE: AtomicU8 = AtomicU8::new(0);
+
+fn encode_toggle_key(s: &str) -> u8 {
+    if s.eq_ignore_ascii_case("Ctrl+Space") {
+        1
+    } else if s.eq_ignore_ascii_case("Shift+Space") {
+        2
+    } else if s.eq_ignore_ascii_case("Right Alt") || s.eq_ignore_ascii_case("AltGr") {
+        3
+    } else {
+        0
+    }
+}
 
 /// Custom extra-info marker to distinguish Lekhani's synthetic keystrokes ('LEKH' in ASCII)
 pub const LEKHANI_EXTRA_INFO: usize = 0x4C454B48;
@@ -67,6 +81,10 @@ impl HookState {
         let dark = config_mgr.config.ui.dark_mode;
         crate::win_candidate::set_dark_mode(dark);
         crate::win_osd::set_dark_mode(dark);
+        TOGGLE_KEY_MODE.store(
+            encode_toggle_key(&config_mgr.config.general.toggle_key),
+            Ordering::Relaxed,
+        );
 
         Self {
             session,
@@ -271,6 +289,10 @@ pub fn reload_config() {
             let dark = state.config_mgr.config.ui.dark_mode;
             crate::win_candidate::set_dark_mode(dark);
             crate::win_osd::set_dark_mode(dark);
+            TOGGLE_KEY_MODE.store(
+                encode_toggle_key(&state.config_mgr.config.general.toggle_key),
+                Ordering::Relaxed,
+            );
             tracing::info!(
                 "HookState reloaded configuration: toggle_key = {}",
                 state.config_mgr.config.general.toggle_key
@@ -530,31 +552,25 @@ unsafe extern "system" fn low_level_keyboard_proc(
         return 1;
     }
 
-    // Check global toggle hotkeys based on user configuration with F12 safe fallback
-    let configured_toggle = if let Ok(guard) = HOOK_STATE.lock() {
-        guard
-            .as_ref()
-            .map(|s| s.config_mgr.config.general.toggle_key.clone())
-            .unwrap_or_else(|| "F12".to_string())
-    } else {
-        "F12".to_string()
-    };
-
-    let is_toggle = if configured_toggle.eq_ignore_ascii_case("Ctrl+Space") {
-        (vk == VK_SPACE && real_ctrl_down && !real_alt_down && !win_down)
-            || (vk == VK_F12 && !real_ctrl_down && !shift_down && !real_alt_down && !win_down)
-    } else if configured_toggle.eq_ignore_ascii_case("Shift+Space") {
-        (vk == VK_SPACE && shift_down && !real_ctrl_down && !real_alt_down && !win_down)
-            || (vk == VK_F12 && !real_ctrl_down && !shift_down && !real_alt_down && !win_down)
-    } else if configured_toggle.eq_ignore_ascii_case("Right Alt")
-        || configured_toggle.eq_ignore_ascii_case("AltGr")
-    {
-        (vk == VK_RMENU && !real_ctrl_down && !win_down)
-            || (vk == VK_F12 && !real_ctrl_down && !shift_down && !real_alt_down && !win_down)
-    } else {
-        // Default F12, plus allow Ctrl+Space as standard convenience
-        (vk == VK_F12 && !real_ctrl_down && !shift_down && !real_alt_down && !win_down)
-            || (vk == VK_SPACE && real_ctrl_down && !real_alt_down && !win_down)
+    // Check cached toggle hotkey with zero lock acquisition on hot path
+    let toggle_mode = TOGGLE_KEY_MODE.load(Ordering::Relaxed);
+    let is_toggle = match toggle_mode {
+        1 => {
+            (vk == VK_SPACE && real_ctrl_down && !real_alt_down && !win_down)
+                || (vk == VK_F12 && !real_ctrl_down && !shift_down && !real_alt_down && !win_down)
+        }
+        2 => {
+            (vk == VK_SPACE && shift_down && !real_ctrl_down && !real_alt_down && !win_down)
+                || (vk == VK_F12 && !real_ctrl_down && !shift_down && !real_alt_down && !win_down)
+        }
+        3 => {
+            (vk == VK_RMENU && !real_ctrl_down && !win_down)
+                || (vk == VK_F12 && !real_ctrl_down && !shift_down && !real_alt_down && !win_down)
+        }
+        _ => {
+            (vk == VK_F12 && !real_ctrl_down && !shift_down && !real_alt_down && !win_down)
+                || (vk == VK_SPACE && real_ctrl_down && !real_alt_down && !win_down)
+        }
     };
 
     if is_toggle {
