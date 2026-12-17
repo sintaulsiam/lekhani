@@ -160,6 +160,25 @@ pub fn switch_windows_indicator_mode(mode: lekhani_settings::WindowsIndicatorMod
 fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std::error::Error>> {
     use lekhani_settings::WindowsIndicatorMode;
     use std::sync::atomic::Ordering;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+
+    let mutex_name: Vec<u16> = "Local\\LekhaniGuiSingleton\0".encode_utf16().collect();
+    let instance_mutex = unsafe { CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr()) };
+    if !instance_mutex.is_null() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        unsafe { CloseHandle(instance_mutex) };
+        tracing::info!("Another Lekhani instance is already running; exiting duplicate startup.");
+        return Ok(());
+    }
+    struct MutexGuard(windows_sys::Win32::Foundation::HANDLE);
+    impl Drop for MutexGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CloseHandle(self.0) };
+            }
+        }
+    }
+    let _instance_guard = MutexGuard(instance_mutex);
 
     let current_layout = config_mgr.config.general.active_layout.clone();
     let desired_autostart = config_mgr.config.platform.windows.start_with_windows;

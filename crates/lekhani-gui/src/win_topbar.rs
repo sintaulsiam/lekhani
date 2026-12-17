@@ -1,71 +1,261 @@
-//! Native Windows Floating Topbar Pill (Pure Win32 + DWM, Double-Buffered)
-//! Draggable, non-activating `WS_EX_NOACTIVATE` floating control bar:
-//!   [ ⋮⋮ | বাংলা / EN | Active Layout ▾ | AI / Classic | ⌨ | ••• ]
+//! Native Windows Floating Dynamic Island Topbar (Pure Win32 + DWM + resvg)
+//! Clean, slightly-rounded, non-activating (`WS_EX_NOACTIVATE`) 34px bar with
+//! crisp vector SVG icons, custom dark/light dropdowns, and hover tooltips:
+//!   [ ⋮⋮ | Logo | বা/EN | Layout ▾ | ✨ | ⌨ | ⚙ | ─ ]
 
 #![cfg(windows)]
 
 use lekhani_settings::{layouts_match, short_layout_label};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
-    CreateRoundRectRgn, CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint,
-    FillRect, GetDC, GetMonitorInfoW, GetTextExtentPoint32W, InvalidateRect, LineTo,
-    MonitorFromPoint, MoveToEx, ReleaseDC, RoundRect, SelectObject, SetBkMode, SetTextColor,
-    SetWindowRgn, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    MONITOR_DEFAULTTOPRIMARY, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
+    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePen,
+    CreateRoundRectRgn, CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect,
+    GdiFlush, GetDC, GetMonitorInfoW, GetTextExtentPoint32W, InvalidateRect, MonitorFromPoint,
+    ReleaseDC, RoundRect, SelectObject, SetBkMode, SetTextColor, SetWindowRgn, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CENTER, DT_LEFT, DT_RIGHT, DT_SINGLELINE,
+    DT_VCENTER, HBITMAP, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+    PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowRect,
-    LoadCursorW, PostMessageW, RegisterClassW, SetCursor, SetForegroundWindow, SetWindowPos,
-    ShowWindow, TrackPopupMenu, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, IDC_ARROW,
-    IDC_HAND, IDC_SIZEALL, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos,
+    GetMessageW, GetSystemMetrics, GetWindowRect, KillTimer, LoadCursorW, PostMessageW,
+    PostQuitMessage, RegisterClassW, SetCursor, SetTimer, SetWindowPos, ShowWindow,
+    TranslateMessage, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZEALL, MSG,
     SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
     SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SW_HIDE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN,
-    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_USER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    SW_HIDE, SW_SHOWNOACTIVATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WM_USER, WNDCLASSW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const WM_MOUSELEAVE_EVT: u32 = 0x02A3;
 const WM_TOPBAR_UPDATE: u32 = WM_USER + 201;
 const WM_TOPBAR_VISIBILITY: u32 = WM_USER + 202;
 const WM_TOPBAR_CLOSE: u32 = WM_USER + 203;
+const WM_DROPDOWN_HIDE: u32 = WM_USER + 204;
 
-const ID_TOPBAR_TOGGLE_MODE: usize = 2001;
-const ID_TOPBAR_CYCLE_LAYOUT: usize = 2002;
-const ID_TOPBAR_TOGGLE_CLASSIC: usize = 2003;
-const ID_TOPBAR_TOGGLE_HORIZONTAL: usize = 2004;
-const ID_TOPBAR_TOGGLE_OSD: usize = 2005;
-const ID_TOPBAR_TOGGLE_DARK: usize = 2006;
-const ID_TOPBAR_VIEWER: usize = 2007;
-const ID_TOPBAR_TOOLS: usize = 2008;
-const ID_TOPBAR_DICTIONARY: usize = 2009;
-const ID_TOPBAR_SETTINGS: usize = 2010;
-const ID_TOPBAR_RESET_POS: usize = 2011;
-const ID_TOPBAR_SWITCH_TRAY: usize = 2012;
-const ID_TOPBAR_HIDE: usize = 2013;
-const ID_TOPBAR_EXIT: usize = 2014;
+const TOOLTIP_TIMER_ID: usize = 0x2001;
+const TOOLTIP_DELAY_MS: u32 = 300;
 
-const ID_TOPBAR_LAYOUT_BASE: usize = 2100;
-const ID_TOPBAR_LAYOUT_MAX: usize = 2199;
+// Embedded vector SVGs (pure paths/shapes, rasterized cleanly at exact DPI)
+const SVG_LOGO: &[u8] = include_bytes!("../../../data/icons/lekhani.svg");
+const SVG_CHEVRON: &[u8] = include_bytes!("../../../data/icons/ui/chevron_down.svg");
+const SVG_SPARKLES: &[u8] = include_bytes!("../../../data/icons/ui/sparkles.svg");
+const SVG_KEYBOARD: &[u8] = include_bytes!("../../../data/icons/ui/keyboard.svg");
+const SVG_SETTINGS: &[u8] = include_bytes!("../../../data/icons/ui/settings.svg");
+const SVG_MINIMIZE: &[u8] = include_bytes!("../../../data/icons/ui/minimize.svg");
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+enum SvgIcon {
+    Logo = 1,
+    Chevron = 2,
+    Sparkles = 3,
+    Keyboard = 4,
+    Settings = 5,
+    Minimize = 6,
+}
+
+impl SvgIcon {
+    fn bytes(self) -> &'static [u8] {
+        match self {
+            SvgIcon::Logo => SVG_LOGO,
+            SvgIcon::Chevron => SVG_CHEVRON,
+            SvgIcon::Sparkles => SVG_SPARKLES,
+            SvgIcon::Keyboard => SVG_KEYBOARD,
+            SvgIcon::Settings => SVG_SETTINGS,
+            SvgIcon::Minimize => SVG_MINIMIZE,
+        }
+    }
+}
+
+type SvgCacheMap = HashMap<(u8, u32, u32), Vec<u8>>;
+static SVG_CACHE: Mutex<Option<SvgCacheMap>> = Mutex::new(None);
+static HAS_DWM_CORNERS: AtomicBool = AtomicBool::new(false);
+
+fn get_cached_svg_rgba(icon: SvgIcon, w: u32, h: u32) -> Option<Vec<u8>> {
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let key = (icon as u8, w, h);
+    {
+        let mut guard = SVG_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let map = guard.get_or_insert_with(HashMap::new);
+        if let Some(existing) = map.get(&key) {
+            return Some(existing.clone());
+        }
+    }
+
+    let opt = resvg::usvg::Options::default();
+    let tree = resvg::usvg::Tree::from_data(icon.bytes(), &opt).ok()?;
+    let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
+    let sx = w as f32 / tree.size().width().max(1.0);
+    let sy = h as f32 / tree.size().height().max(1.0);
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(sx, sy),
+        &mut pixmap.as_mut(),
+    );
+    let data = pixmap.take();
+
+    let mut guard = SVG_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(HashMap::new);
+    map.insert(key, data.clone());
+    Some(data)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn composite_svg_onto_bgra(
+    dst_bgra: &mut [u32],
+    dst_w: i32,
+    dst_h: i32,
+    icon: SvgIcon,
+    x: i32,
+    y: i32,
+    icon_w: i32,
+    icon_h: i32,
+    tint_bbggrr: Option<u32>,
+) {
+    if icon_w <= 0 || icon_h <= 0 || dst_w <= 0 || dst_h <= 0 {
+        return;
+    }
+    let Some(src) = get_cached_svg_rgba(icon, icon_w as u32, icon_h as u32) else {
+        return;
+    };
+
+    let (tr, tg, tb) = if let Some(c) = tint_bbggrr {
+        (c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF)
+    } else {
+        (0, 0, 0)
+    };
+
+    for row in 0..icon_h {
+        let dy = y + row;
+        if dy < 0 || dy >= dst_h {
+            continue;
+        }
+        for col in 0..icon_w {
+            let dx = x + col;
+            if dx < 0 || dx >= dst_w {
+                continue;
+            }
+            let si = ((row * icon_w + col) * 4) as usize;
+            let sa = src[si + 3] as u32;
+            if sa == 0 {
+                continue;
+            }
+            let di = (dy * dst_w + dx) as usize;
+            let dst_px = dst_bgra[di];
+            let db = dst_px & 0xFF;
+            let dg = (dst_px >> 8) & 0xFF;
+            let dr = (dst_px >> 16) & 0xFF;
+
+            let (sr_pm, sg_pm, sb_pm) = if tint_bbggrr.is_some() {
+                ((tr * sa) / 255, (tg * sa) / 255, (tb * sa) / 255)
+            } else {
+                (src[si] as u32, src[si + 1] as u32, src[si + 2] as u32)
+            };
+
+            let inv_a = 255 - sa;
+            let out_r = (sr_pm + (dr * inv_a) / 255).min(255);
+            let out_g = (sg_pm + (dg * inv_a) / 255).min(255);
+            let out_b = (sb_pm + (db * inv_a) / 255).min(255);
+            dst_bgra[di] = (0xFF << 24) | (out_r << 16) | (out_g << 8) | out_b;
+        }
+    }
+}
+
+fn fill_solid_rect_bgra(dst_bgra: &mut [u32], dst_size: (i32, i32), rect: RECT, bbggrr: u32) {
+    let (dst_w, dst_h) = dst_size;
+    let r = bbggrr & 0xFF;
+    let g = (bbggrr >> 8) & 0xFF;
+    let b = (bbggrr >> 16) & 0xFF;
+    let px = (0xFF << 24) | (r << 16) | (g << 8) | b;
+    for y in rect.top..rect.bottom {
+        if y < 0 || y >= dst_h {
+            continue;
+        }
+        for x in rect.left..rect.right {
+            if x < 0 || x >= dst_w {
+                continue;
+            }
+            dst_bgra[(y * dst_w + x) as usize] = px;
+        }
+    }
+}
+
+unsafe fn create_topdown_dib(hdc_ref: HDC, w: i32, h: i32) -> Option<(HDC, HBITMAP, *mut u32)> {
+    let mem_dc = CreateCompatibleDC(hdc_ref);
+    if mem_dc == 0 as _ {
+        return None;
+    }
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        },
+        bmiColors: [std::mem::zeroed()],
+    };
+    let mut bits_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+    let bmp = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, 0 as _, 0);
+    if bmp == 0 as _ || bits_ptr.is_null() {
+        DeleteDC(mem_dc);
+        return None;
+    }
+    Some((mem_dc, bmp, bits_ptr as *mut u32))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum TopbarZone {
     #[default]
     None,
     Grip,
+    Logo,
     Mode,
     Layout,
-    Engine,
+    Ai,
     Viewer,
-    Menu,
+    Settings,
+    Minimize,
+}
+
+impl TopbarZone {
+    fn tooltip(self, state: &TopbarState) -> Option<String> {
+        match self {
+            TopbarZone::Grip => Some("Drag to move".to_string()),
+            TopbarZone::Logo => Some("Open Lekhani Settings".to_string()),
+            TopbarZone::Mode => Some(if state.is_bengali {
+                "Bengali Active (F12 -> English)".to_string()
+            } else {
+                "English Mode (F12 -> Bengali)".to_string()
+            }),
+            TopbarZone::Layout => Some(format!("Layout: {} (Click to switch)", state.layout_name)),
+            TopbarZone::Ai => Some(if state.classic_mode {
+                "Classic Mode (Zero AI) — Click for Smart AI".to_string()
+            } else {
+                "Smart AI Mode ON — Click for Classic".to_string()
+            }),
+            TopbarZone::Viewer => Some("Layout Viewer".to_string()),
+            TopbarZone::Settings => Some("Options & Tools".to_string()),
+            TopbarZone::Minimize => Some("Minimize to System Tray".to_string()),
+            TopbarZone::None => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -73,11 +263,13 @@ struct ZoneRects {
     width: i32,
     height: i32,
     grip: RECT,
+    logo: RECT,
     mode: RECT,
     layout: RECT,
-    engine: RECT,
+    ai: RECT,
     viewer: RECT,
-    menu: RECT,
+    settings: RECT,
+    minimize: RECT,
 }
 
 #[derive(Clone)]
@@ -96,25 +288,6 @@ struct TopbarState {
     drag_moved: bool,
 }
 
-impl Default for TopbarState {
-    fn default() -> Self {
-        Self {
-            is_bengali: false,
-            layout_name: "Avro Phonetic".to_string(),
-            classic_mode: false,
-            dark_mode: true,
-            horizontal_candidates: true,
-            show_osd: true,
-            hover: TopbarZone::None,
-            tracking_mouse: false,
-            dragging: false,
-            drag_start_cursor: (0, 0),
-            drag_start_win: (0, 0),
-            drag_moved: false,
-        }
-    }
-}
-
 static TOPBAR_STATE: Mutex<TopbarState> = Mutex::new(TopbarState {
     is_bengali: false,
     layout_name: String::new(),
@@ -129,7 +302,74 @@ static TOPBAR_STATE: Mutex<TopbarState> = Mutex::new(TopbarState {
     drag_start_win: (0, 0),
     drag_moved: false,
 });
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DropdownKind {
+    Layouts,
+    Options,
+}
+
+#[derive(Clone)]
+enum DropdownAction {
+    SelectEnglish,
+    SelectLayout(String),
+    CycleLayout,
+    ToggleBengali,
+    ToggleClassic,
+    ToggleHorizontal,
+    ToggleOsd,
+    ToggleDark,
+    OpenTab(Option<&'static str>),
+    ResetPos,
+    SwitchToTray,
+    HideIndicator,
+    ExitApp,
+}
+
+#[derive(Clone)]
+struct DropdownItem {
+    rect: RECT,
+    label: String,
+    shortcut: String,
+    checked: bool,
+    is_separator: bool,
+    is_danger: bool,
+    action: Option<DropdownAction>,
+}
+
+#[derive(Clone)]
+struct DropdownState {
+    visible: bool,
+    kind: DropdownKind,
+    title: String,
+    subtitle: String,
+    dark_mode: bool,
+    scale: f32,
+    width: i32,
+    height: i32,
+    hover_idx: Option<usize>,
+    tracking_mouse: bool,
+    items: Vec<DropdownItem>,
+}
+
+static DROPDOWN_STATE: Mutex<DropdownState> = Mutex::new(DropdownState {
+    visible: false,
+    kind: DropdownKind::Layouts,
+    title: String::new(),
+    subtitle: String::new(),
+    dark_mode: true,
+    scale: 1.0,
+    width: 220,
+    height: 200,
+    hover_idx: None,
+    tracking_mouse: false,
+    items: Vec::new(),
+});
+
+static TOOLTIP_TEXT: Mutex<Option<String>> = Mutex::new(None);
 static TOPBAR_HWND: Mutex<Option<usize>> = Mutex::new(None);
+static DROPDOWN_HWND: Mutex<Option<usize>> = Mutex::new(None);
+static TOOLTIP_HWND: Mutex<Option<usize>> = Mutex::new(None);
 static TOPBAR_VISIBLE: AtomicBool = AtomicBool::new(true);
 
 unsafe fn get_dpi(hwnd: HWND) -> u32 {
@@ -142,9 +382,10 @@ unsafe fn get_dpi(hwnd: HWND) -> u32 {
     }
 }
 
-unsafe fn apply_dwm_pill_style(hwnd: HWND, dark: bool) {
+unsafe fn apply_dwm_style(hwnd: HWND, dark: bool, border_color: Option<u32>) -> bool {
     use windows_sys::Win32::Foundation::FreeLibrary;
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
+    let mut has_dwm_corners = false;
     let lib = LoadLibraryA(c"dwmapi.dll".as_ptr() as *const u8);
     if lib != 0 as _ {
         if let Some(dwm_set_attr) =
@@ -160,127 +401,143 @@ unsafe fn apply_dwm_pill_style(hwnd: HWND, dark: bool) {
                 &dark_val as *const u32 as *const _,
                 std::mem::size_of::<u32>() as u32,
             );
-            let corner_pref: u32 = 2; // DWMWCP_ROUND
-            set_attr(
+            let corner_pref: u32 = 2; // DWMWCP_ROUND (~8px subtle native Win11 rounding)
+            if set_attr(
                 hwnd,
                 33,
                 &corner_pref as *const u32 as *const _,
                 std::mem::size_of::<u32>() as u32,
-            );
+            ) == 0
+            {
+                has_dwm_corners = true;
+            }
+            if let Some(bc) = border_color {
+                set_attr(
+                    hwnd,
+                    34,
+                    &bc as *const u32 as *const _,
+                    std::mem::size_of::<u32>() as u32,
+                );
+            }
         }
         FreeLibrary(lib);
     }
+    has_dwm_corners
+}
+
+unsafe fn apply_window_rounding(
+    hwnd: HWND,
+    dark: bool,
+    border_color: u32,
+    w: i32,
+    h: i32,
+    fallback_radius: i32,
+) {
+    let has_dwm = apply_dwm_style(hwnd, dark, Some(border_color));
+    HAS_DWM_CORNERS.store(has_dwm, Ordering::SeqCst);
+    if has_dwm {
+        // Clear any Win32 region so DWM renders hardware-antialiased corners + border
+        SetWindowRgn(hwnd, 0 as _, 1);
+    } else {
+        let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, fallback_radius * 2, fallback_radius * 2);
+        if rgn != 0 as _ {
+            SetWindowRgn(hwnd, rgn, 1);
+        }
+    }
+}
+
+unsafe fn measure_text_width(text: &str, font_size: i32, weight: i32) -> i32 {
+    let hdc = GetDC(0 as _);
+    if hdc == 0 as _ {
+        return 60;
+    }
+    let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
+    let font = CreateFontW(
+        font_size,
+        0,
+        0,
+        0,
+        weight,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        4,
+        0,
+        face.as_ptr(),
+    );
+    let old_f = SelectObject(hdc, font as _);
+    let w16: Vec<u16> = text.encode_utf16().collect();
+    let mut sz: SIZE = std::mem::zeroed();
+    GetTextExtentPoint32W(hdc, w16.as_ptr(), w16.len() as i32, &mut sz);
+    SelectObject(hdc, old_f);
+    DeleteObject(font as _);
+    ReleaseDC(0 as _, hdc);
+    sz.cx
 }
 
 unsafe fn compute_zone_rects(state: &TopbarState, scale: f32) -> ZoneRects {
     let s = |v: f32| (v * scale).round() as i32;
-    let height = s(38.0);
+    let height = s(34.0);
     let pad_x = s(6.0);
-    let pad_y = s(5.0);
-    let gap = s(4.0);
+    let pad_y = s(4.0); // 26px inner height at 100% DPI
+    let btn_h = height - pad_y * 2;
+    let gap = s(3.0);
 
-    let grip_w = s(18.0);
-    let mode_w = s(64.0);
-    let engine_w = if state.classic_mode { s(54.0) } else { s(34.0) };
-    let viewer_w = s(30.0);
-    let menu_w = s(30.0);
+    let grip_w = s(14.0);
+    let logo_w = s(26.0);
+    let mode_w = s(32.0);
+    let icon_w = s(26.0);
 
-    // Dynamically measure active layout label width so it never clips
-    let label = format!("{} ▾", short_layout_label(&state.layout_name));
-    let label_w16: Vec<u16> = label.encode_utf16().collect();
-    let hdc_screen = GetDC(0 as _);
-    let mut text_w = s(64.0);
-    if hdc_screen != 0 as _ {
-        let font_face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
-        let font = CreateFontW(
-            -s(12.5),
-            0,
-            0,
-            0,
-            600,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            5,
-            0,
-            font_face.as_ptr(),
-        );
-        let old_f = SelectObject(hdc_screen, font as _);
-        let mut sz: SIZE = std::mem::zeroed();
-        GetTextExtentPoint32W(
-            hdc_screen,
-            label_w16.as_ptr(),
-            label_w16.len() as i32,
-            &mut sz,
-        );
-        text_w = sz.cx;
-        SelectObject(hdc_screen, old_f);
-        DeleteObject(font as _);
-        ReleaseDC(0 as _, hdc_screen);
-    }
-    let layout_w = (text_w + s(18.0)).clamp(s(66.0), s(150.0));
+    let label = short_layout_label(&state.layout_name);
+    let text_w = measure_text_width(&label, -s(12.5), 600);
+    let layout_w = (text_w + s(24.0)).clamp(s(58.0), s(134.0));
 
     let mut cur_x = pad_x;
-    let grip = RECT {
-        left: cur_x,
+    let make_rc = |x: i32, w: i32| RECT {
+        left: x,
         top: pad_y,
-        right: cur_x + grip_w,
-        bottom: height - pad_y,
+        right: x + w,
+        bottom: pad_y + btn_h,
     };
+
+    let grip = make_rc(cur_x, grip_w);
     cur_x += grip_w + s(2.0);
 
-    let mode = RECT {
-        left: cur_x,
-        top: pad_y,
-        right: cur_x + mode_w,
-        bottom: height - pad_y,
-    };
+    let logo = make_rc(cur_x, logo_w);
+    cur_x += logo_w + gap;
+
+    let mode = make_rc(cur_x, mode_w);
     cur_x += mode_w + gap;
 
-    let layout = RECT {
-        left: cur_x,
-        top: pad_y,
-        right: cur_x + layout_w,
-        bottom: height - pad_y,
-    };
-    cur_x += layout_w + gap;
+    let layout = make_rc(cur_x, layout_w);
+    cur_x += layout_w + s(4.0);
 
-    let engine = RECT {
-        left: cur_x,
-        top: pad_y,
-        right: cur_x + engine_w,
-        bottom: height - pad_y,
-    };
-    cur_x += engine_w + gap;
+    let ai = make_rc(cur_x, icon_w);
+    cur_x += icon_w + gap;
 
-    let viewer = RECT {
-        left: cur_x,
-        top: pad_y,
-        right: cur_x + viewer_w,
-        bottom: height - pad_y,
-    };
-    cur_x += viewer_w + gap;
+    let viewer = make_rc(cur_x, icon_w);
+    cur_x += icon_w + gap;
 
-    let menu = RECT {
-        left: cur_x,
-        top: pad_y,
-        right: cur_x + menu_w,
-        bottom: height - pad_y,
-    };
-    cur_x += menu_w + pad_x;
+    let settings = make_rc(cur_x, icon_w);
+    cur_x += icon_w + gap;
+
+    let minimize = make_rc(cur_x, icon_w);
+    cur_x += icon_w + pad_x;
 
     ZoneRects {
         width: cur_x,
         height,
         grip,
+        logo,
         mode,
         layout,
-        engine,
+        ai,
         viewer,
-        menu,
+        settings,
+        minimize,
     }
 }
 
@@ -289,16 +546,22 @@ fn rect_contains(rc: RECT, x: i32, y: i32) -> bool {
 }
 
 fn hit_test_zone(rects: &ZoneRects, x: i32, y: i32) -> TopbarZone {
-    if rect_contains(rects.mode, x, y) {
+    if rect_contains(rects.grip, x, y) {
+        TopbarZone::Grip
+    } else if rect_contains(rects.logo, x, y) {
+        TopbarZone::Logo
+    } else if rect_contains(rects.mode, x, y) {
         TopbarZone::Mode
     } else if rect_contains(rects.layout, x, y) {
         TopbarZone::Layout
-    } else if rect_contains(rects.engine, x, y) {
-        TopbarZone::Engine
+    } else if rect_contains(rects.ai, x, y) {
+        TopbarZone::Ai
     } else if rect_contains(rects.viewer, x, y) {
         TopbarZone::Viewer
-    } else if rect_contains(rects.menu, x, y) {
-        TopbarZone::Menu
+    } else if rect_contains(rects.settings, x, y) {
+        TopbarZone::Settings
+    } else if rect_contains(rects.minimize, x, y) {
+        TopbarZone::Minimize
     } else {
         TopbarZone::Grip
     }
@@ -327,11 +590,23 @@ unsafe fn update_window_size_and_region(hwnd: HWND, rects: &ZoneRects, scale: f3
         );
     }
 
-    let r = (18.0 * scale).round() as i32;
-    let rgn = CreateRoundRectRgn(0, 0, rects.width + 1, rects.height + 1, r, r);
-    if rgn != 0 as _ {
-        SetWindowRgn(hwnd, rgn, 1);
-    }
+    let state = TOPBAR_STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let border_color = if state.dark_mode {
+        0x0038_2924
+    } else {
+        0x00E1_D5CB
+    };
+    apply_window_rounding(
+        hwnd,
+        state.dark_mode,
+        border_color,
+        rects.width,
+        rects.height,
+        (8.0 * scale).round() as i32,
+    );
 }
 
 fn load_topbar_state_from_config(state: &mut TopbarState) {
@@ -379,7 +654,6 @@ unsafe fn resolve_initial_position(pill_w: i32, pill_h: i32) -> (i32, i32) {
     let cfg_x = cfg_mgr.config.ui.topbar_x;
     let cfg_y = cfg_mgr.config.ui.topbar_y;
 
-    // Default placeholder (200, 50) from AppConfig::default() -> center nicely at top
     if cfg_x == 200 && cfg_y == 50 {
         return get_default_top_center_pos(pill_w);
     }
@@ -459,39 +733,61 @@ fn toggle_classic_mode_from_topbar() {
     }
 }
 
-unsafe fn show_layout_picker_menu(hwnd: HWND, anchor_rect: RECT) {
-    let cur_layout = {
-        TOPBAR_STATE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .layout_name
-            .clone()
-    };
-    let layouts = crate::win_tray::discover_available_layouts();
-
-    let hmenu = CreatePopupMenu();
-    for (idx, name) in layouts.iter().enumerate() {
-        if ID_TOPBAR_LAYOUT_BASE + idx > ID_TOPBAR_LAYOUT_MAX {
-            break;
+unsafe fn hide_tooltip() {
+    if let Ok(guard) = TOOLTIP_HWND.lock() {
+        if let Some(tip_hwnd) = *guard {
+            ShowWindow(tip_hwnd as HWND, SW_HIDE);
         }
-        let is_active = layouts_match(name, &cur_layout);
-        let label: Vec<u16> = format!("{name}\0").encode_utf16().collect();
-        AppendMenuW(
-            hmenu,
-            MF_STRING | if is_active { MF_CHECKED } else { MF_UNCHECKED },
-            ID_TOPBAR_LAYOUT_BASE + idx,
-            label.as_ptr(),
-        );
+    }
+}
+
+unsafe fn show_tooltip_for_zone(topbar_hwnd: HWND, zone: TopbarZone) {
+    let state = TOPBAR_STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let Some(tip_text) = zone.tooltip(&state) else {
+        hide_tooltip();
+        return;
+    };
+
+    let dd_visible = DROPDOWN_STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .visible;
+    if dd_visible {
+        hide_tooltip();
+        return;
     }
 
-    AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
-    let cycle_label: Vec<u16> = "Cycle Next Layout (Ctrl+F12)\0".encode_utf16().collect();
-    AppendMenuW(
-        hmenu,
-        MF_STRING,
-        ID_TOPBAR_CYCLE_LAYOUT,
-        cycle_label.as_ptr(),
-    );
+    let tip_hwnd = match TOOLTIP_HWND.lock() {
+        Ok(g) => match *g {
+            Some(v) => v as HWND,
+            None => return,
+        },
+        Err(_) => return,
+    };
+
+    *TOOLTIP_TEXT.lock().unwrap_or_else(|e| e.into_inner()) = Some(tip_text.clone());
+
+    let scale = (get_dpi(topbar_hwnd) as f32 / 96.0).max(1.0);
+    let s = |v: f32| (v * scale).round() as i32;
+    let rects = compute_zone_rects(&state, scale);
+    let zrc = match zone {
+        TopbarZone::Grip => rects.grip,
+        TopbarZone::Logo => rects.logo,
+        TopbarZone::Mode => rects.mode,
+        TopbarZone::Layout => rects.layout,
+        TopbarZone::Ai => rects.ai,
+        TopbarZone::Viewer => rects.viewer,
+        TopbarZone::Settings => rects.settings,
+        TopbarZone::Minimize => rects.minimize,
+        TopbarZone::None => return,
+    };
+
+    let text_w = measure_text_width(&tip_text, -s(11.0), 500);
+    let tip_w = text_w + s(16.0);
+    let tip_h = s(22.0);
 
     let mut win_rc = RECT {
         left: 0,
@@ -499,204 +795,483 @@ unsafe fn show_layout_picker_menu(hwnd: HWND, anchor_rect: RECT) {
         right: 0,
         bottom: 0,
     };
-    GetWindowRect(hwnd, &mut win_rc);
-    let screen_h = GetSystemMetrics(SM_CYSCREEN);
-    let open_above = win_rc.bottom + 200 > screen_h;
+    GetWindowRect(topbar_hwnd, &mut win_rc);
 
-    let menu_x = win_rc.left + anchor_rect.left;
-    let menu_y = if open_above {
-        win_rc.top - 4
-    } else {
-        win_rc.bottom + 4
-    };
-    let flags = TPM_LEFTALIGN
-        | TPM_RETURNCMD
-        | if open_above {
-            TPM_BOTTOMALIGN
-        } else {
-            TPM_TOPALIGN
-        };
+    let center_x = win_rc.left + (zrc.left + zrc.right) / 2;
+    let mut tx = center_x - tip_w / 2;
+    let mut ty = win_rc.bottom + s(6.0);
 
-    SetForegroundWindow(hwnd);
-    let cmd = TrackPopupMenu(hmenu, flags, menu_x, menu_y, 0, hwnd, std::ptr::null()) as usize;
-    PostMessageW(hwnd, 0, 0, 0);
-    DestroyMenu(hmenu);
-
-    if (ID_TOPBAR_LAYOUT_BASE..=ID_TOPBAR_LAYOUT_MAX).contains(&cmd) {
-        let idx = cmd - ID_TOPBAR_LAYOUT_BASE;
-        if let Some(name) = layouts.get(idx) {
-            switch_layout_from_topbar(name);
+    let h_mon = MonitorFromPoint(
+        POINT {
+            x: center_x,
+            y: win_rc.top,
+        },
+        MONITOR_DEFAULTTONEAREST,
+    );
+    let mut mi: MONITORINFO = std::mem::zeroed();
+    mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    if h_mon != 0 as _ && GetMonitorInfoW(h_mon, &mut mi) != 0 {
+        if ty + tip_h > mi.rcWork.bottom - 4 {
+            ty = win_rc.top - tip_h - s(6.0);
         }
-    } else if cmd == ID_TOPBAR_CYCLE_LAYOUT {
-        crate::win_hook::cycle_layout();
+        tx = tx.clamp(
+            mi.rcWork.left + 4,
+            (mi.rcWork.right - tip_w - 4).max(mi.rcWork.left + 4),
+        );
+    }
+
+    let dark = state.dark_mode;
+    apply_window_rounding(
+        tip_hwnd,
+        dark,
+        if dark { 0x004D_372E } else { 0x00D8_CEC6 },
+        tip_w,
+        tip_h,
+        s(6.0),
+    );
+    SetWindowPos(
+        tip_hwnd,
+        HWND_TOPMOST,
+        tx,
+        ty,
+        tip_w,
+        tip_h,
+        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+    );
+    InvalidateRect(tip_hwnd, std::ptr::null(), 0);
+}
+
+unsafe fn hide_dropdown_now() {
+    {
+        let mut dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        dd.visible = false;
+        dd.hover_idx = None;
+    }
+    if let Ok(guard) = DROPDOWN_HWND.lock() {
+        if let Some(hwnd_val) = *guard {
+            ShowWindow(hwnd_val as HWND, SW_HIDE);
+        }
     }
 }
 
-unsafe fn show_topbar_context_menu(hwnd: HWND, screen_pt: POINT, open_above: bool) {
-    let (is_bn, cur_layout, classic_mode, horiz, show_osd, dark_mode) = {
-        let st = TOPBAR_STATE.lock().unwrap_or_else(|e| e.into_inner());
-        (
-            st.is_bengali,
-            st.layout_name.clone(),
-            st.classic_mode,
-            st.horizontal_candidates,
-            st.show_osd,
-            st.dark_mode,
-        )
-    };
+pub fn is_dropdown_visible() -> bool {
+    DROPDOWN_STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .visible
+}
 
-    let hmenu = CreatePopupMenu();
-    let toggle_label: Vec<u16> = if is_bn {
-        "Switch to English (F12)\0".encode_utf16().collect()
-    } else {
-        "Switch to Bengali (F12)\0".encode_utf16().collect()
-    };
-    AppendMenuW(
-        hmenu,
-        MF_STRING,
-        ID_TOPBAR_TOGGLE_MODE,
-        toggle_label.as_ptr(),
-    );
-
-    // Layout submenu
-    let hsub_layout = CreatePopupMenu();
-    let layouts = crate::win_tray::discover_available_layouts();
-    for (idx, name) in layouts.iter().enumerate() {
-        if ID_TOPBAR_LAYOUT_BASE + idx > ID_TOPBAR_LAYOUT_MAX {
-            break;
+pub fn dismiss_dropdown() {
+    {
+        let mut dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        if !dd.visible {
+            return;
         }
-        let is_active = layouts_match(name, &cur_layout);
-        let label: Vec<u16> = format!("{name}\0").encode_utf16().collect();
-        AppendMenuW(
-            hsub_layout,
-            MF_STRING | if is_active { MF_CHECKED } else { MF_UNCHECKED },
-            ID_TOPBAR_LAYOUT_BASE + idx,
-            label.as_ptr(),
-        );
+        dd.visible = false;
+        dd.hover_idx = None;
     }
-    AppendMenuW(hsub_layout, MF_SEPARATOR, 0, std::ptr::null());
-    let cycle_label: Vec<u16> = "Cycle Next (Ctrl+F12)\0".encode_utf16().collect();
-    AppendMenuW(
-        hsub_layout,
-        MF_STRING,
-        ID_TOPBAR_CYCLE_LAYOUT,
-        cycle_label.as_ptr(),
-    );
-    let layout_sub_label: Vec<u16> = "Keyboard Layout\0".encode_utf16().collect();
-    AppendMenuW(
-        hmenu,
-        MF_POPUP,
-        hsub_layout as usize,
-        layout_sub_label.as_ptr(),
-    );
-
-    AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
-
-    let smart_label: Vec<u16> = "Smart AI Suggestions\0".encode_utf16().collect();
-    AppendMenuW(
-        hmenu,
-        MF_STRING
-            | if !classic_mode {
-                MF_CHECKED
-            } else {
-                MF_UNCHECKED
-            },
-        ID_TOPBAR_TOGGLE_CLASSIC,
-        smart_label.as_ptr(),
-    );
-    let horiz_label: Vec<u16> = "Horizontal Candidate Strip\0".encode_utf16().collect();
-    AppendMenuW(
-        hmenu,
-        MF_STRING | if horiz { MF_CHECKED } else { MF_UNCHECKED },
-        ID_TOPBAR_TOGGLE_HORIZONTAL,
-        horiz_label.as_ptr(),
-    );
-    let osd_label: Vec<u16> = "Show Mode Toast (OSD)\0".encode_utf16().collect();
-    AppendMenuW(
-        hmenu,
-        MF_STRING | if show_osd { MF_CHECKED } else { MF_UNCHECKED },
-        ID_TOPBAR_TOGGLE_OSD,
-        osd_label.as_ptr(),
-    );
-    let dark_label: Vec<u16> = "Dark Topbar Theme\0".encode_utf16().collect();
-    AppendMenuW(
-        hmenu,
-        MF_STRING | if dark_mode { MF_CHECKED } else { MF_UNCHECKED },
-        ID_TOPBAR_TOGGLE_DARK,
-        dark_label.as_ptr(),
-    );
-
-    AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
-
-    let viewer_label: Vec<u16> = "Layout Viewer...\0".encode_utf16().collect();
-    let tools_label: Vec<u16> = "Tools & Conjuncts...\0".encode_utf16().collect();
-    let dict_label: Vec<u16> = "Personal Dictionary...\0".encode_utf16().collect();
-    let settings_label: Vec<u16> = "Settings...\0".encode_utf16().collect();
-    AppendMenuW(hmenu, MF_STRING, ID_TOPBAR_VIEWER, viewer_label.as_ptr());
-    AppendMenuW(hmenu, MF_STRING, ID_TOPBAR_TOOLS, tools_label.as_ptr());
-    AppendMenuW(hmenu, MF_STRING, ID_TOPBAR_DICTIONARY, dict_label.as_ptr());
-    AppendMenuW(
-        hmenu,
-        MF_STRING,
-        ID_TOPBAR_SETTINGS,
-        settings_label.as_ptr(),
-    );
-
-    AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
-
-    let reset_pos_label: Vec<u16> = "Reset Position (Top Center)\0".encode_utf16().collect();
-    let switch_tray_label: Vec<u16> = "Switch to System Tray\0".encode_utf16().collect();
-    let hide_label: Vec<u16> = "Hide Indicator\0".encode_utf16().collect();
-    let exit_label: Vec<u16> = "Exit Lekhani\0".encode_utf16().collect();
-    AppendMenuW(
-        hmenu,
-        MF_STRING,
-        ID_TOPBAR_RESET_POS,
-        reset_pos_label.as_ptr(),
-    );
-    AppendMenuW(
-        hmenu,
-        MF_STRING,
-        ID_TOPBAR_SWITCH_TRAY,
-        switch_tray_label.as_ptr(),
-    );
-    AppendMenuW(hmenu, MF_STRING, ID_TOPBAR_HIDE, hide_label.as_ptr());
-    AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
-    AppendMenuW(hmenu, MF_STRING, ID_TOPBAR_EXIT, exit_label.as_ptr());
-
-    let flags = TPM_LEFTALIGN
-        | TPM_RETURNCMD
-        | if open_above {
-            TPM_BOTTOMALIGN
-        } else {
-            TPM_TOPALIGN
-        };
-    SetForegroundWindow(hwnd);
-    let cmd = TrackPopupMenu(
-        hmenu,
-        flags,
-        screen_pt.x,
-        screen_pt.y,
-        0,
-        hwnd,
-        std::ptr::null(),
-    ) as usize;
-    PostMessageW(hwnd, 0, 0, 0);
-    DestroyMenu(hmenu);
-
-    match cmd {
-        ID_TOPBAR_TOGGLE_MODE => crate::win_hook::toggle_bengali_mode(),
-        ID_TOPBAR_CYCLE_LAYOUT => {
-            crate::win_hook::cycle_layout();
-        }
-        id if (ID_TOPBAR_LAYOUT_BASE..=ID_TOPBAR_LAYOUT_MAX).contains(&id) => {
-            let idx = id - ID_TOPBAR_LAYOUT_BASE;
-            if let Some(name) = layouts.get(idx) {
-                switch_layout_from_topbar(name);
+    if let Ok(guard) = DROPDOWN_HWND.lock() {
+        if let Some(hwnd_val) = *guard {
+            unsafe {
+                PostMessageW(hwnd_val as HWND, WM_DROPDOWN_HIDE, 0, 0);
             }
         }
-        ID_TOPBAR_TOGGLE_CLASSIC => toggle_classic_mode_from_topbar(),
-        ID_TOPBAR_TOGGLE_HORIZONTAL => {
+    }
+}
+
+pub fn dismiss_dropdown_if_outside(screen_x: i32, screen_y: i32) {
+    if !is_dropdown_visible() {
+        return;
+    }
+    unsafe {
+        let mut in_dd = false;
+        if let Ok(guard) = DROPDOWN_HWND.lock() {
+            if let Some(hwnd_val) = *guard {
+                let mut rc = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                if GetWindowRect(hwnd_val as HWND, &mut rc) != 0
+                    && screen_x >= rc.left
+                    && screen_x <= rc.right
+                    && screen_y >= rc.top
+                    && screen_y <= rc.bottom
+                {
+                    in_dd = true;
+                }
+            }
+        }
+        let mut in_topbar = false;
+        if let Ok(guard) = TOPBAR_HWND.lock() {
+            if let Some(hwnd_val) = *guard {
+                let mut rc = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                if GetWindowRect(hwnd_val as HWND, &mut rc) != 0
+                    && screen_x >= rc.left
+                    && screen_x <= rc.right
+                    && screen_y >= rc.top
+                    && screen_y <= rc.bottom
+                {
+                    in_topbar = true;
+                }
+            }
+        }
+        if !in_dd && !in_topbar {
+            dismiss_dropdown();
+        }
+    }
+}
+
+unsafe fn open_styled_dropdown(topbar_hwnd: HWND, kind: DropdownKind, anchor_x_rel: i32) {
+    hide_tooltip();
+
+    let already_same = {
+        let dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        dd.visible && dd.kind == kind
+    };
+    if already_same {
+        hide_dropdown_now();
+        return;
+    }
+
+    let dd_hwnd = match DROPDOWN_HWND.lock() {
+        Ok(g) => match *g {
+            Some(v) => v as HWND,
+            None => return,
+        },
+        Err(_) => return,
+    };
+
+    let state = TOPBAR_STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let scale = (get_dpi(topbar_hwnd) as f32 / 96.0).max(1.0);
+    let s = |v: f32| (v * scale).round() as i32;
+
+    let pad = s(8.0);
+    let header_h = s(24.0);
+    let row_h = s(28.0);
+    let sep_h = s(9.0);
+    let row_gap = s(2.0);
+
+    struct RawEntry {
+        label: String,
+        shortcut: String,
+        checked: bool,
+        is_separator: bool,
+        is_danger: bool,
+        action: Option<DropdownAction>,
+    }
+
+    let (title, subtitle, raw_entries) = match kind {
+        DropdownKind::Layouts => {
+            let layouts = crate::win_tray::discover_available_layouts();
+            let mut entries = Vec::new();
+            entries.push(RawEntry {
+                label: "English (Standard)".to_string(),
+                shortcut: String::new(),
+                checked: !state.is_bengali,
+                is_separator: false,
+                is_danger: false,
+                action: Some(DropdownAction::SelectEnglish),
+            });
+            entries.push(RawEntry {
+                label: String::new(),
+                shortcut: String::new(),
+                checked: false,
+                is_separator: true,
+                is_danger: false,
+                action: None,
+            });
+            for name in layouts {
+                let checked = state.is_bengali && layouts_match(&name, &state.layout_name);
+                entries.push(RawEntry {
+                    label: name.clone(),
+                    shortcut: String::new(),
+                    checked,
+                    is_separator: false,
+                    is_danger: false,
+                    action: Some(DropdownAction::SelectLayout(name)),
+                });
+            }
+            entries.push(RawEntry {
+                label: String::new(),
+                shortcut: String::new(),
+                checked: false,
+                is_separator: true,
+                is_danger: false,
+                action: None,
+            });
+            entries.push(RawEntry {
+                label: "Cycle Next Layout".to_string(),
+                shortcut: "Ctrl+F12".to_string(),
+                checked: false,
+                is_separator: false,
+                is_danger: false,
+                action: Some(DropdownAction::CycleLayout),
+            });
+            ("KEYBOARD LAYOUT".to_string(), "F12".to_string(), entries)
+        }
+        DropdownKind::Options => {
+            let entries = vec![
+                RawEntry {
+                    label: "Open Full Settings...".to_string(),
+                    shortcut: String::new(),
+                    checked: false,
+                    is_separator: false,
+                    is_danger: false,
+                    action: Some(DropdownAction::OpenTab(None)),
+                },
+                RawEntry {
+                    label: String::new(),
+                    shortcut: String::new(),
+                    checked: false,
+                    is_separator: true,
+                    is_danger: false,
+                    action: None,
+                },
+                RawEntry {
+                    label: "Bengali Input Mode".to_string(),
+                    shortcut: "F12".to_string(),
+                    checked: state.is_bengali,
+                    is_separator: false,
+                    is_danger: false,
+                    action: Some(DropdownAction::ToggleBengali),
+                },
+                RawEntry {
+                    label: "Smart AI Suggestions".to_string(),
+                    shortcut: String::new(),
+                    checked: !state.classic_mode,
+                    is_separator: false,
+                    is_danger: false,
+                    action: Some(DropdownAction::ToggleClassic),
+                },
+                RawEntry {
+                    label: "Horizontal Candidate Strip".to_string(),
+                    shortcut: String::new(),
+                    checked: state.horizontal_candidates,
+                    is_separator: false,
+                    is_danger: false,
+                    action: Some(DropdownAction::ToggleHorizontal),
+                },
+                RawEntry {
+                    label: "Show Mode Toast (OSD)".to_string(),
+                    shortcut: String::new(),
+                    checked: state.show_osd,
+                    is_separator: false,
+                    is_danger: false,
+                    action: Some(DropdownAction::ToggleOsd),
+                },
+                RawEntry {
+                    label: "Dark Mode Theme".to_string(),
+                    shortcut: String::new(),
+                    checked: state.dark_mode,
+                    is_separator: false,
+                    is_danger: false,
+                    action: Some(DropdownAction::ToggleDark),
+                },
+                RawEntry {
+                    label: String::new(),
+                    shortcut: String::new(),
+                    checked: false,
+                    is_separator: true,
+                    is_danger: false,
+                    action: None,
+                },
+                RawEntry {
+                    label: "Layout Viewer...".to_string(),
+                    shortcut: String::new(),
+                    checked: false,
+                    is_separator: false,
+                    is_danger: false,
+                    action: Some(DropdownAction::OpenTab(Some("viewer"))),
+                },
+                RawEntry {
+                    label: "Personal Dictionary...".to_string(),
+                    shortcut: String::new(),
+                    checked: false,
+                    is_separator: false,
+                    is_danger: false,
+                    action: Some(DropdownAction::OpenTab(Some("dictionary"))),
+                },
+                RawEntry {
+                    label: "Bijoy Converter & Conjuncts...".to_string(),
+                    shortcut: String::new(),
+                    checked: false,
+                    is_separator: false,
+                    is_danger: false,
+                    action: Some(DropdownAction::OpenTab(Some("tools"))),
+                },
+                RawEntry {
+                    label: String::new(),
+                    shortcut: String::new(),
+                    checked: false,
+                    is_separator: true,
+                    is_danger: false,
+                    action: None,
+                },
+                RawEntry {
+                    label: "Reset Position (Top Center)".to_string(),
+                    shortcut: String::new(),
+                    checked: false,
+                    is_separator: false,
+                    is_danger: false,
+                    action: Some(DropdownAction::ResetPos),
+                },
+                RawEntry {
+                    label: "Switch to System Tray".to_string(),
+                    shortcut: String::new(),
+                    checked: false,
+                    is_separator: false,
+                    is_danger: false,
+                    action: Some(DropdownAction::SwitchToTray),
+                },
+                RawEntry {
+                    label: "Hide Indicator".to_string(),
+                    shortcut: String::new(),
+                    checked: false,
+                    is_separator: false,
+                    is_danger: false,
+                    action: Some(DropdownAction::HideIndicator),
+                },
+                RawEntry {
+                    label: "Exit Lekhani".to_string(),
+                    shortcut: String::new(),
+                    checked: false,
+                    is_separator: false,
+                    is_danger: true,
+                    action: Some(DropdownAction::ExitApp),
+                },
+            ];
+            ("LEKHANI OPTIONS".to_string(), String::new(), entries)
+        }
+    };
+
+    let mut max_label_w = s(170.0);
+    for e in &raw_entries {
+        if e.is_separator {
+            continue;
+        }
+        let lw = measure_text_width(&e.label, -s(12.0), if e.checked { 700 } else { 500 });
+        let sw = if e.shortcut.is_empty() {
+            0
+        } else {
+            measure_text_width(&e.shortcut, -s(10.5), 500) + s(14.0)
+        };
+        max_label_w = max_label_w.max(lw + sw + s(38.0));
+    }
+    let width = (max_label_w + pad * 2).clamp(s(220.0), s(290.0));
+
+    let mut y = pad + header_h + s(2.0);
+    let mut items = Vec::with_capacity(raw_entries.len());
+    for e in raw_entries {
+        let h = if e.is_separator { sep_h } else { row_h };
+        items.push(DropdownItem {
+            rect: RECT {
+                left: pad,
+                top: y,
+                right: width - pad,
+                bottom: y + h,
+            },
+            label: e.label,
+            shortcut: e.shortcut,
+            checked: e.checked,
+            is_separator: e.is_separator,
+            is_danger: e.is_danger,
+            action: e.action,
+        });
+        y += h + if e.is_separator { 0 } else { row_gap };
+    }
+    let height = y + pad;
+
+    let mut win_rc = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    GetWindowRect(topbar_hwnd, &mut win_rc);
+
+    let mut dx = win_rc.left + anchor_x_rel;
+    let mut dy = win_rc.bottom + s(6.0);
+
+    let h_mon = MonitorFromPoint(
+        POINT {
+            x: dx,
+            y: win_rc.top,
+        },
+        MONITOR_DEFAULTTONEAREST,
+    );
+    let mut mi: MONITORINFO = std::mem::zeroed();
+    mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    if h_mon != 0 as _ && GetMonitorInfoW(h_mon, &mut mi) != 0 {
+        if dy + height > mi.rcWork.bottom - 6 {
+            dy = (win_rc.top - height - s(6.0)).max(mi.rcWork.top + 6);
+        }
+        dx = dx.clamp(
+            mi.rcWork.left + 6,
+            (mi.rcWork.right - width - 6).max(mi.rcWork.left + 6),
+        );
+    }
+
+    {
+        let mut dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        dd.visible = true;
+        dd.kind = kind;
+        dd.title = title;
+        dd.subtitle = subtitle;
+        dd.dark_mode = state.dark_mode;
+        dd.scale = scale;
+        dd.width = width;
+        dd.height = height;
+        dd.hover_idx = None;
+        dd.tracking_mouse = false;
+        dd.items = items;
+    }
+
+    let dark = state.dark_mode;
+    apply_window_rounding(
+        dd_hwnd,
+        dark,
+        if dark { 0x0038_2924 } else { 0x00E1_D5CB },
+        width,
+        height,
+        s(8.0),
+    );
+    SetWindowPos(
+        dd_hwnd,
+        HWND_TOPMOST,
+        dx,
+        dy,
+        width,
+        height,
+        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+    );
+    InvalidateRect(dd_hwnd, std::ptr::null(), 0);
+}
+
+unsafe fn execute_dropdown_action(action: DropdownAction) {
+    hide_dropdown_now();
+    match action {
+        DropdownAction::SelectEnglish => {
+            if crate::win_hook::is_bengali_active() {
+                crate::win_hook::set_bengali_mode(false);
+            }
+        }
+        DropdownAction::SelectLayout(name) => switch_layout_from_topbar(&name),
+        DropdownAction::CycleLayout => {
+            crate::win_hook::cycle_layout();
+        }
+        DropdownAction::ToggleBengali => crate::win_hook::toggle_bengali_mode(),
+        DropdownAction::ToggleClassic => toggle_classic_mode_from_topbar(),
+        DropdownAction::ToggleHorizontal => {
             let mut cfg_mgr = lekhani_settings::ConfigManager::new();
             let next = !cfg_mgr.config.ui.horizontal_candidates;
             cfg_mgr.config.ui.horizontal_candidates = next;
@@ -707,7 +1282,7 @@ unsafe fn show_topbar_context_menu(hwnd: HWND, screen_pt: POINT, open_above: boo
                 .horizontal_candidates = next;
             crate::win_hook::reload_config();
         }
-        ID_TOPBAR_TOGGLE_OSD => {
+        DropdownAction::ToggleOsd => {
             let mut cfg_mgr = lekhani_settings::ConfigManager::new();
             let next = !cfg_mgr.config.general.show_osd;
             cfg_mgr.config.general.show_osd = next;
@@ -718,7 +1293,7 @@ unsafe fn show_topbar_context_menu(hwnd: HWND, screen_pt: POINT, open_above: boo
                 .show_osd = next;
             crate::win_hook::reload_config();
         }
-        ID_TOPBAR_TOGGLE_DARK => {
+        DropdownAction::ToggleDark => {
             let mut cfg_mgr = lekhani_settings::ConfigManager::new();
             let next = !cfg_mgr.config.ui.dark_mode;
             cfg_mgr.config.ui.dark_mode = next;
@@ -727,42 +1302,47 @@ unsafe fn show_topbar_context_menu(hwnd: HWND, screen_pt: POINT, open_above: boo
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .dark_mode = next;
-            apply_dwm_pill_style(hwnd, next);
-            InvalidateRect(hwnd, std::ptr::null(), 0);
+            crate::win_hook::reload_config();
+            if let Ok(guard) = TOPBAR_HWND.lock() {
+                if let Some(hwnd_val) = *guard {
+                    PostMessageW(hwnd_val as HWND, WM_TOPBAR_UPDATE, 0, 0);
+                }
+            }
         }
-        ID_TOPBAR_VIEWER => crate::win_tray::open_settings_tab(Some("viewer")),
-        ID_TOPBAR_TOOLS => crate::win_tray::open_settings_tab(Some("tools")),
-        ID_TOPBAR_DICTIONARY => crate::win_tray::open_settings_tab(Some("dictionary")),
-        ID_TOPBAR_SETTINGS => crate::win_tray::open_settings(),
-        ID_TOPBAR_RESET_POS => {
-            let mut rc = RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            };
-            GetWindowRect(hwnd, &mut rc);
-            let w = rc.right - rc.left;
-            let (nx, ny) = get_default_top_center_pos(w);
-            SetWindowPos(
-                hwnd,
-                0 as _,
-                nx,
-                ny,
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-            );
-            save_topbar_position(200, 50);
+        DropdownAction::OpenTab(tab) => crate::win_tray::open_settings_tab(tab),
+        DropdownAction::ResetPos => {
+            if let Ok(guard) = TOPBAR_HWND.lock() {
+                if let Some(hwnd_val) = *guard {
+                    let hwnd = hwnd_val as HWND;
+                    let mut rc = RECT {
+                        left: 0,
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                    };
+                    GetWindowRect(hwnd, &mut rc);
+                    let w = rc.right - rc.left;
+                    let (nx, ny) = get_default_top_center_pos(w);
+                    SetWindowPos(
+                        hwnd,
+                        0 as _,
+                        nx,
+                        ny,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                    save_topbar_position(200, 50);
+                }
+            }
         }
-        ID_TOPBAR_SWITCH_TRAY => {
+        DropdownAction::SwitchToTray => {
             crate::switch_windows_indicator_mode(lekhani_settings::WindowsIndicatorMode::Tray)
         }
-        ID_TOPBAR_HIDE => {
+        DropdownAction::HideIndicator => {
             crate::switch_windows_indicator_mode(lekhani_settings::WindowsIndicatorMode::Hidden)
         }
-        ID_TOPBAR_EXIT => crate::request_windows_exit(),
-        _ => {}
+        DropdownAction::ExitApp => crate::request_windows_exit(),
     }
 }
 
@@ -788,99 +1368,79 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
     let scale = (dpi as f32 / 96.0).max(1.0);
     let rects = compute_zone_rects(&state, scale);
 
-    // Double-buffered memory DC for zero flicker
-    let mem_dc = CreateCompatibleDC(hdc);
-    if mem_dc == 0 as _ {
+    let Some((mem_dc, mem_bmp, bits_ptr)) = create_topdown_dib(hdc, win_w, win_h) else {
         return;
-    }
-    let mem_bmp = CreateCompatibleBitmap(hdc, win_w, win_h);
-    if mem_bmp == 0 as _ {
-        DeleteDC(mem_dc);
-        return;
-    }
+    };
     let old_bmp = SelectObject(mem_dc, mem_bmp as _);
 
     let dark = state.dark_mode;
-    // Colors in Win32 0x00BBGGRR
-    let bg_color = if dark { 0x001B_1410 } else { 0x00FB_F9F8 };
-    let border_color = if dark { 0x003D_322A } else { 0x00D8_CEC6 };
-    let hover_bg = if dark { 0x002E_241E } else { 0x00EE_E9E4 };
-    let text_primary = if dark { 0x00F8_F5F2 } else { 0x0027_1811 };
-    let text_muted = if dark { 0x00A8_9B92 } else { 0x0073_645A };
-    let dot_color = if dark { 0x006A_5B52 } else { 0x00B2_A49A };
+    let bg_color = if dark { 0x0017_0F0D } else { 0x00FC_FAFB };
+    let border_color = if dark { 0x0038_2924 } else { 0x00E1_D5CB };
+    let hover_bg = if dark { 0x002B_201A } else { 0x00EE_E9E4 };
+    let mode_idle_bg = if dark { 0x0026_1A16 } else { 0x00EC_E8E4 };
+    let text_primary = if dark { 0x00FC_FAF8 } else { 0x0027_1811 };
+    let icon_muted = if dark { 0x00B8_A394 } else { 0x006E_5E54 };
+    let grip_col = if state.hover == TopbarZone::Grip || state.dragging {
+        if dark {
+            0x00F8_BD38
+        } else {
+            0x00C7_7802
+        }
+    } else if dark {
+        0x007A_685E
+    } else {
+        0x00A8_9B92
+    };
+    let accent_blue = if dark { 0x00F8_BD38 } else { 0x00C7_7802 };
+    let ai_bg = if dark { 0x0038_2615 } else { 0x00FE_F1E0 };
 
-    let outer_r = (18.0 * scale).round() as i32;
-    let pill_r = (12.0 * scale).round() as i32;
+    let s = |v: f32| (v * scale).round() as i32;
+    let inner_r = s(5.0);
 
+    // Clean full-rect background (DWM handles the slightly rounded corners & 1px border on Win11)
     let bg_brush = CreateSolidBrush(bg_color);
     FillRect(mem_dc, &rc, bg_brush);
-
-    let border_pen = CreatePen(PS_SOLID, 1, border_color);
-    let old_brush = SelectObject(mem_dc, bg_brush as _);
-    let old_pen = SelectObject(mem_dc, border_pen as _);
-    RoundRect(mem_dc, 0, 0, win_w, win_h, outer_r, outer_r);
-    SelectObject(mem_dc, old_brush);
-    SelectObject(mem_dc, old_pen);
-    DeleteObject(border_pen as _);
     DeleteObject(bg_brush as _);
+
+    if !HAS_DWM_CORNERS.load(Ordering::Relaxed) {
+        let border_pen = CreatePen(PS_SOLID, 1, border_color);
+        let null_br = CreateSolidBrush(bg_color);
+        let ob = SelectObject(mem_dc, null_br as _);
+        let op = SelectObject(mem_dc, border_pen as _);
+        RoundRect(mem_dc, 0, 0, win_w, win_h, s(16.0), s(16.0));
+        SelectObject(mem_dc, ob);
+        SelectObject(mem_dc, op);
+        DeleteObject(border_pen as _);
+        DeleteObject(null_br as _);
+    }
 
     SetBkMode(mem_dc, TRANSPARENT as i32);
 
-    let s = |v: f32| (v * scale).round() as i32;
-
-    // 1. Drag Grip (6 subtle dots in 2x3 matrix)
-    let grip_col = if state.hover == TopbarZone::Grip || state.dragging {
-        text_primary
-    } else {
-        dot_color
-    };
-    let dot_brush = CreateSolidBrush(grip_col);
-    let dot_pen = CreatePen(PS_SOLID, 1, grip_col);
-    let ob = SelectObject(mem_dc, dot_brush as _);
-    let op = SelectObject(mem_dc, dot_pen as _);
-    let dot_r = s(1.2).max(1);
-    let gx_center = (rects.grip.left + rects.grip.right) / 2;
-    let gy_center = (rects.grip.top + rects.grip.bottom) / 2;
-    for dx in [-s(3.0), s(3.0)] {
-        for dy in [-s(5.0), 0, s(5.0)] {
-            let cx = gx_center + dx;
-            let cy = gy_center + dy;
-            Ellipse(
-                mem_dc,
-                cx - dot_r,
-                cy - dot_r,
-                cx + dot_r + 1,
-                cy + dot_r + 1,
-            );
-        }
-    }
-    SelectObject(mem_dc, ob);
-    SelectObject(mem_dc, op);
-    DeleteObject(dot_brush as _);
-    DeleteObject(dot_pen as _);
-
-    // Helper to draw a rounded pill background
-    let draw_pill = |hdc_target: HDC, r_box: RECT, fill: u32, stroke: u32| {
+    let draw_round_box = |hdc_t: HDC, r_box: RECT, fill: u32, stroke: u32| {
         let br = CreateSolidBrush(fill);
         let pn = CreatePen(PS_SOLID, 1, stroke);
-        let prev_b = SelectObject(hdc_target, br as _);
-        let prev_p = SelectObject(hdc_target, pn as _);
+        let pb = SelectObject(hdc_t, br as _);
+        let pp = SelectObject(hdc_t, pn as _);
         RoundRect(
-            hdc_target,
+            hdc_t,
             r_box.left,
             r_box.top,
             r_box.right,
             r_box.bottom,
-            pill_r,
-            pill_r,
+            inner_r * 2,
+            inner_r * 2,
         );
-        SelectObject(hdc_target, prev_b);
-        SelectObject(hdc_target, prev_p);
+        SelectObject(hdc_t, pb);
+        SelectObject(hdc_t, pp);
         DeleteObject(br as _);
         DeleteObject(pn as _);
     };
 
-    // 2. Language Mode Pill (বাংলা / EN)
+    if state.hover == TopbarZone::Logo {
+        draw_round_box(mem_dc, rects.logo, hover_bg, hover_bg);
+    }
+
+    // Mode pill (বা / EN)
     let mode_fill = if state.is_bengali {
         if state.hover == TopbarZone::Mode {
             0x0092_C720
@@ -888,23 +1448,58 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
             0x0081_B910 // #10B981 Emerald
         }
     } else if state.hover == TopbarZone::Mode {
-        if dark {
-            0x003D_2F26
-        } else {
-            0x00E2_DCE0
-        }
-    } else if dark {
-        0x002E_241E
+        hover_bg
     } else {
-        0x00EC_E8E4
+        mode_idle_bg
     };
     let mode_stroke = if state.is_bengali {
         0x0081_B910
     } else {
         border_color
     };
-    draw_pill(mem_dc, rects.mode, mode_fill, mode_stroke);
+    draw_round_box(mem_dc, rects.mode, mode_fill, mode_stroke);
 
+    // Layout selector: clean borderless pill that highlights on hover or when open
+    let dd_open_layouts = {
+        let dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        dd.visible && dd.kind == DropdownKind::Layouts
+    };
+    if state.hover == TopbarZone::Layout || dd_open_layouts {
+        draw_round_box(mem_dc, rects.layout, hover_bg, hover_bg);
+    }
+
+    // Smart AI pill
+    if !state.classic_mode {
+        let fill = if state.hover == TopbarZone::Ai {
+            if dark {
+                0x0048_311B
+            } else {
+                0x00FA_E5CA
+            }
+        } else {
+            ai_bg
+        };
+        let stroke = if dark { 0x0064_4427 } else { 0x00F4_CE9C };
+        draw_round_box(mem_dc, rects.ai, fill, stroke);
+    } else if state.hover == TopbarZone::Ai {
+        draw_round_box(mem_dc, rects.ai, hover_bg, hover_bg);
+    }
+
+    let dd_open_opts = {
+        let dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        dd.visible && dd.kind == DropdownKind::Options
+    };
+    if state.hover == TopbarZone::Viewer {
+        draw_round_box(mem_dc, rects.viewer, hover_bg, hover_bg);
+    }
+    if state.hover == TopbarZone::Settings || dd_open_opts {
+        draw_round_box(mem_dc, rects.settings, hover_bg, hover_bg);
+    }
+    if state.hover == TopbarZone::Minimize {
+        draw_round_box(mem_dc, rects.minimize, hover_bg, hover_bg);
+    }
+
+    // Text rendering (Mode badge + Layout label)
     let bn_face: Vec<u16> = "Nirmala UI\0".encode_utf16().collect();
     let en_face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
     let bn_font = CreateFontW(
@@ -919,12 +1514,12 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         1,
         0,
         0,
-        5,
+        4,
         0,
         bn_face.as_ptr(),
     );
-    let en_bold_font = CreateFontW(
-        -s(12.0),
+    let en_bold = CreateFontW(
+        -s(11.5),
         0,
         0,
         0,
@@ -935,28 +1530,12 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         1,
         0,
         0,
-        4, // ANTIALIASED_QUALITY (zero ClearType RGB fringing on dark/colored pills)
-        0,
-        en_face.as_ptr(),
-    );
-    let en_semi_font = CreateFontW(
-        -s(12.0),
-        0,
-        0,
-        0,
-        600,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
         4,
         0,
         en_face.as_ptr(),
     );
-    let small_font = CreateFontW(
-        -s(12.0),
+    let en_semi = CreateFontW(
+        -s(12.5),
         0,
         0,
         0,
@@ -977,7 +1556,7 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         if state.is_bengali {
             bn_font as _
         } else {
-            en_bold_font as _
+            en_bold as _
         },
     );
     SetTextColor(
@@ -989,13 +1568,9 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         },
     );
     let mut mode_rc = rects.mode;
-    let mut mode_wstr: Vec<u16> = if state.is_bengali {
-        "বাংলা\0"
-    } else {
-        "EN\0"
-    }
-    .encode_utf16()
-    .collect();
+    let mut mode_wstr: Vec<u16> = if state.is_bengali { "বা\0" } else { "EN\0" }
+        .encode_utf16()
+        .collect();
     DrawTextW(
         mem_dc,
         mode_wstr.as_mut_ptr(),
@@ -1004,14 +1579,22 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         DT_CENTER | DT_VCENTER | DT_SINGLELINE,
     );
 
-    // 3. Layout Selector Pill
-    if state.hover == TopbarZone::Layout {
-        draw_pill(mem_dc, rects.layout, hover_bg, border_color);
-    }
-    SelectObject(mem_dc, en_semi_font as _);
-    SetTextColor(mem_dc, text_primary);
-    let mut layout_rc = rects.layout;
-    let layout_text = format!("{} ▾\0", short_layout_label(&state.layout_name));
+    SelectObject(mem_dc, en_semi as _);
+    SetTextColor(
+        mem_dc,
+        if dd_open_layouts {
+            accent_blue
+        } else {
+            text_primary
+        },
+    );
+    let mut layout_rc = RECT {
+        left: rects.layout.left + s(7.0),
+        top: rects.layout.top,
+        right: rects.layout.right - s(16.0),
+        bottom: rects.layout.bottom,
+    };
+    let layout_text = format!("{}\0", short_layout_label(&state.layout_name));
     let mut layout_wstr: Vec<u16> = layout_text.encode_utf16().collect();
     DrawTextW(
         mem_dc,
@@ -1021,131 +1604,619 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         DT_CENTER | DT_VCENTER | DT_SINGLELINE,
     );
 
-    // 4. Smart AI / Classic Mode Pill
-    let (eng_fill, eng_stroke, eng_fg, eng_label) = if state.classic_mode {
-        (
-            if state.hover == TopbarZone::Engine {
-                hover_bg
-            } else if dark {
-                0x0026_1F1A
-            } else {
-                0x00EF_ECEA
-            },
-            border_color,
-            text_muted,
-            "Classic\0",
-        )
-    } else {
-        (
-            if state.hover == TopbarZone::Engine {
-                if dark {
-                    0x0045_3018
-                } else {
-                    0x00DE_ECFE
-                }
-            } else if dark {
-                0x0033_2414
-            } else {
-                0x00E8_F1FD
-            },
-            if dark { 0x0075_4E22 } else { 0x00B8_D4F6 },
-            if dark { 0x00FF_DDA8 } else { 0x008A_460C },
-            "AI\0",
-        )
-    };
-    draw_pill(mem_dc, rects.engine, eng_fill, eng_stroke);
-    SelectObject(mem_dc, small_font as _);
-    SetTextColor(mem_dc, eng_fg);
-    let mut eng_rc = rects.engine;
-    let mut eng_wstr: Vec<u16> = eng_label.encode_utf16().collect();
-    DrawTextW(
-        mem_dc,
-        eng_wstr.as_mut_ptr(),
-        -1,
-        &mut eng_rc,
-        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-    );
-
-    // 5. Layout Viewer Icon Button (crisp geometric keyboard glyph)
-    if state.hover == TopbarZone::Viewer {
-        draw_pill(mem_dc, rects.viewer, hover_bg, border_color);
-    }
-    let icon_fg = if state.hover == TopbarZone::Viewer {
-        text_primary
-    } else {
-        text_muted
-    };
-    let vx_c = (rects.viewer.left + rects.viewer.right) / 2;
-    let vy_c = (rects.viewer.top + rects.viewer.bottom) / 2;
-    let kb_w = s(15.0);
-    let kb_h = s(10.0);
-    let kb_pen = CreatePen(PS_SOLID, 1, icon_fg);
-    let kb_br = CreateSolidBrush(if state.hover == TopbarZone::Viewer {
-        hover_bg
-    } else {
-        bg_color
-    });
-    let ob_k = SelectObject(mem_dc, kb_br as _);
-    let op_k = SelectObject(mem_dc, kb_pen as _);
-    RoundRect(
-        mem_dc,
-        vx_c - kb_w / 2,
-        vy_c - kb_h / 2,
-        vx_c + kb_w / 2,
-        vy_c + kb_h / 2,
-        s(3.0),
-        s(3.0),
-    );
-    // Tiny key rows inside keyboard outline
-    MoveToEx(mem_dc, vx_c - s(4.0), vy_c - s(1.5), std::ptr::null_mut());
-    LineTo(mem_dc, vx_c + s(4.0) + 1, vy_c - s(1.5));
-    MoveToEx(mem_dc, vx_c - s(3.0), vy_c + s(1.5), std::ptr::null_mut());
-    LineTo(mem_dc, vx_c + s(3.0) + 1, vy_c + s(1.5));
-    SelectObject(mem_dc, ob_k);
-    SelectObject(mem_dc, op_k);
-    DeleteObject(kb_br as _);
-    DeleteObject(kb_pen as _);
-
-    // 6. Menu / Settings Button (crisp 3-dot pill)
-    if state.hover == TopbarZone::Menu {
-        draw_pill(mem_dc, rects.menu, hover_bg, border_color);
-    }
-    let menu_fg = if state.hover == TopbarZone::Menu {
-        text_primary
-    } else {
-        text_muted
-    };
-    let m_br = CreateSolidBrush(menu_fg);
-    let m_pn = CreatePen(PS_SOLID, 1, menu_fg);
-    let ob_m = SelectObject(mem_dc, m_br as _);
-    let op_m = SelectObject(mem_dc, m_pn as _);
-    let mx_c = (rects.menu.left + rects.menu.right) / 2;
-    let my_c = (rects.menu.top + rects.menu.bottom) / 2;
-    let mdot_r = s(1.2).max(1);
-    for dx in [-s(5.0), 0, s(5.0)] {
-        Ellipse(
-            mem_dc,
-            mx_c + dx - mdot_r,
-            my_c - mdot_r,
-            mx_c + dx + mdot_r + 1,
-            my_c + mdot_r + 1,
-        );
-    }
-    SelectObject(mem_dc, ob_m);
-    SelectObject(mem_dc, op_m);
-    DeleteObject(m_br as _);
-    DeleteObject(m_pn as _);
-
     SelectObject(mem_dc, old_font);
     DeleteObject(bn_font as _);
-    DeleteObject(en_bold_font as _);
-    DeleteObject(en_semi_font as _);
-    DeleteObject(small_font as _);
+    DeleteObject(en_bold as _);
+    DeleteObject(en_semi as _);
+
+    // Flush GDI before pixel-crisp SVG & grip dot compositing
+    GdiFlush();
+    let dst_slice = std::slice::from_raw_parts_mut(bits_ptr, (win_w * win_h) as usize);
+
+    // 1. Crisp 6-dot drag grip (2x3 pixel-aligned 2x2px dots)
+    let dot_sz = s(2.0).max(2);
+    let gx_center = (rects.grip.left + rects.grip.right) / 2;
+    let gy_center = (rects.grip.top + rects.grip.bottom) / 2;
+    for dx in [-s(3.0), s(1.0)] {
+        for dy in [-s(6.0), -s(1.0), s(4.0)] {
+            let dot_rect = RECT {
+                left: gx_center + dx,
+                top: gy_center + dy,
+                right: gx_center + dx + dot_sz,
+                bottom: gy_center + dy + dot_sz,
+            };
+            fill_solid_rect_bgra(dst_slice, (win_w, win_h), dot_rect, grip_col);
+        }
+    }
+
+    let center_composite =
+        |dst: &mut [u32], zrc: RECT, icon: SvgIcon, iw: i32, ih: i32, tint: Option<u32>| {
+            let cx = zrc.left + (zrc.right - zrc.left - iw) / 2;
+            let cy = zrc.top + (zrc.bottom - zrc.top - ih) / 2;
+            composite_svg_onto_bgra(dst, win_w, win_h, icon, cx, cy, iw, ih, tint);
+        };
+
+    // 2. Full-color squircle Lekhani SVG logo (20x20px)
+    let logo_sz = s(20.0);
+    center_composite(dst_slice, rects.logo, SvgIcon::Logo, logo_sz, logo_sz, None);
+
+    // 3. Layout Dropdown Chevron SVG
+    let chev_w = s(10.0);
+    let chev_h = s(10.0);
+    let chev_x = rects.layout.right - chev_w - s(5.0);
+    let chev_y = rects.layout.top + (rects.layout.bottom - rects.layout.top - chev_h) / 2;
+    composite_svg_onto_bgra(
+        dst_slice,
+        win_w,
+        win_h,
+        SvgIcon::Chevron,
+        chev_x,
+        chev_y,
+        chev_w,
+        chev_h,
+        Some(if dd_open_layouts {
+            accent_blue
+        } else if state.hover == TopbarZone::Layout {
+            text_primary
+        } else {
+            icon_muted
+        }),
+    );
+
+    // 4. Smart AI (Sparkles SVG, 15x15px)
+    let ico_sz = s(15.0);
+    let ai_tint = if !state.classic_mode {
+        accent_blue
+    } else if state.hover == TopbarZone::Ai {
+        text_primary
+    } else {
+        icon_muted
+    };
+    center_composite(
+        dst_slice,
+        rects.ai,
+        SvgIcon::Sparkles,
+        ico_sz,
+        ico_sz,
+        Some(ai_tint),
+    );
+
+    // 5. Layout Viewer (15x15px)
+    center_composite(
+        dst_slice,
+        rects.viewer,
+        SvgIcon::Keyboard,
+        ico_sz,
+        ico_sz,
+        Some(if state.hover == TopbarZone::Viewer {
+            text_primary
+        } else {
+            icon_muted
+        }),
+    );
+
+    // 6. Options & Tools (Settings Gear, 15x15px)
+    center_composite(
+        dst_slice,
+        rects.settings,
+        SvgIcon::Settings,
+        ico_sz,
+        ico_sz,
+        Some(if dd_open_opts {
+            accent_blue
+        } else if state.hover == TopbarZone::Settings {
+            text_primary
+        } else {
+            icon_muted
+        }),
+    );
+
+    // 7. Minimize to Tray (15x15px)
+    center_composite(
+        dst_slice,
+        rects.minimize,
+        SvgIcon::Minimize,
+        ico_sz,
+        ico_sz,
+        Some(if state.hover == TopbarZone::Minimize {
+            text_primary
+        } else {
+            icon_muted
+        }),
+    );
 
     BitBlt(hdc, 0, 0, win_w, win_h, mem_dc, 0, 0, SRCCOPY);
     SelectObject(mem_dc, old_bmp);
     DeleteObject(mem_bmp as _);
     DeleteDC(mem_dc);
+}
+
+unsafe fn paint_dropdown(hwnd: HWND, hdc: HDC) {
+    let dd = DROPDOWN_STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if !dd.visible {
+        return;
+    }
+
+    let mut rc = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    GetClientRect(hwnd, &mut rc);
+    let win_w = rc.right - rc.left;
+    let win_h = rc.bottom - rc.top;
+    if win_w <= 0 || win_h <= 0 {
+        return;
+    }
+
+    let Some((mem_dc, mem_bmp, _)) = create_topdown_dib(hdc, win_w, win_h) else {
+        return;
+    };
+    let old_bmp = SelectObject(mem_dc, mem_bmp as _);
+
+    let dark = dd.dark_mode;
+    let scale = dd.scale.max(1.0);
+    let s = |v: f32| (v * scale).round() as i32;
+
+    let bg_color = if dark { 0x001D_120F } else { 0x00FF_FFFF };
+    let border_color = if dark { 0x0038_2924 } else { 0x00E1_D5CB };
+    let sep_color = if dark { 0x0034_241E } else { 0x00F0_E8E2 };
+    let header_color = if dark { 0x00B8_A394 } else { 0x008B_7464 };
+    let item_text = if dark { 0x00E1_D5CB } else { 0x003B_291E };
+    let active_bg = if dark { 0x003A_2716 } else { 0x00FE_F1E0 };
+    let active_fg = if dark { 0x00F8_BD38 } else { 0x00C7_7802 };
+    let hover_bg = if dark { 0x002B_201A } else { 0x00F8_F4F1 };
+    let danger_bg = if dark { 0x002B_203E } else { 0x00E2_E2FC };
+    let danger_fg = 0x0044_44EF;
+
+    let bg_br = CreateSolidBrush(bg_color);
+    FillRect(mem_dc, &rc, bg_br);
+    DeleteObject(bg_br as _);
+
+    if !HAS_DWM_CORNERS.load(Ordering::Relaxed) {
+        let border_pn = CreatePen(PS_SOLID, 1, border_color);
+        let null_br = CreateSolidBrush(bg_color);
+        let ob = SelectObject(mem_dc, null_br as _);
+        let op = SelectObject(mem_dc, border_pn as _);
+        RoundRect(mem_dc, 0, 0, win_w, win_h, s(16.0), s(16.0));
+        SelectObject(mem_dc, ob);
+        SelectObject(mem_dc, op);
+        DeleteObject(border_pn as _);
+        DeleteObject(null_br as _);
+    }
+
+    SetBkMode(mem_dc, TRANSPARENT as i32);
+
+    let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
+    let hdr_font = CreateFontW(
+        -s(10.0),
+        0,
+        0,
+        0,
+        700,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        4,
+        0,
+        face.as_ptr(),
+    );
+    let reg_font = CreateFontW(
+        -s(12.0),
+        0,
+        0,
+        0,
+        500,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        4,
+        0,
+        face.as_ptr(),
+    );
+    let bold_font = CreateFontW(
+        -s(12.0),
+        0,
+        0,
+        0,
+        700,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        4,
+        0,
+        face.as_ptr(),
+    );
+    let short_font = CreateFontW(
+        -s(10.5),
+        0,
+        0,
+        0,
+        500,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        4,
+        0,
+        face.as_ptr(),
+    );
+
+    let pad = s(8.0);
+    let mut hdr_rc = RECT {
+        left: pad + s(8.0),
+        top: pad,
+        right: win_w - pad - s(8.0),
+        bottom: pad + s(22.0),
+    };
+    let old_font = SelectObject(mem_dc, hdr_font as _);
+    SetTextColor(mem_dc, header_color);
+    let mut title_w: Vec<u16> = format!("{}\0", dd.title).encode_utf16().collect();
+    DrawTextW(
+        mem_dc,
+        title_w.as_mut_ptr(),
+        -1,
+        &mut hdr_rc,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+    );
+    if !dd.subtitle.is_empty() {
+        let mut sub_w: Vec<u16> = format!("{}\0", dd.subtitle).encode_utf16().collect();
+        DrawTextW(
+            mem_dc,
+            sub_w.as_mut_ptr(),
+            -1,
+            &mut hdr_rc,
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+        );
+    }
+
+    let item_r = s(10.0);
+    for (idx, item) in dd.items.iter().enumerate() {
+        if item.is_separator {
+            let sep_y = (item.rect.top + item.rect.bottom) / 2;
+            let sep_rc = RECT {
+                left: item.rect.left + s(4.0),
+                top: sep_y,
+                right: item.rect.right - s(4.0),
+                bottom: sep_y + 1,
+            };
+            let sbr = CreateSolidBrush(sep_color);
+            FillRect(mem_dc, &sep_rc, sbr);
+            DeleteObject(sbr as _);
+            continue;
+        }
+
+        let hovered = dd.hover_idx == Some(idx);
+        let row_bg = if hovered && item.is_danger {
+            Some(danger_bg)
+        } else if item.checked {
+            Some(active_bg)
+        } else if hovered {
+            Some(hover_bg)
+        } else {
+            None
+        };
+
+        if let Some(fill) = row_bg {
+            let br = CreateSolidBrush(fill);
+            let pn = CreatePen(PS_SOLID, 1, fill);
+            let pb = SelectObject(mem_dc, br as _);
+            let pp = SelectObject(mem_dc, pn as _);
+            RoundRect(
+                mem_dc,
+                item.rect.left,
+                item.rect.top,
+                item.rect.right,
+                item.rect.bottom,
+                item_r,
+                item_r,
+            );
+            SelectObject(mem_dc, pb);
+            SelectObject(mem_dc, pp);
+            DeleteObject(br as _);
+            DeleteObject(pn as _);
+        }
+
+        let fg = if hovered && item.is_danger {
+            danger_fg
+        } else if item.checked {
+            active_fg
+        } else if hovered {
+            if dark {
+                0x00FC_FAF8
+            } else {
+                0x001E_120B
+            }
+        } else {
+            item_text
+        };
+
+        SelectObject(
+            mem_dc,
+            if item.checked {
+                bold_font as _
+            } else {
+                reg_font as _
+            },
+        );
+        SetTextColor(mem_dc, fg);
+        let mut txt_rc = RECT {
+            left: item.rect.left + s(10.0),
+            top: item.rect.top,
+            right: item.rect.right - s(24.0),
+            bottom: item.rect.bottom,
+        };
+        let mut label_w: Vec<u16> = format!("{}\0", item.label).encode_utf16().collect();
+        DrawTextW(
+            mem_dc,
+            label_w.as_mut_ptr(),
+            -1,
+            &mut txt_rc,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+
+        if item.checked {
+            let mut chk_rc = RECT {
+                left: item.rect.right - s(22.0),
+                top: item.rect.top,
+                right: item.rect.right - s(8.0),
+                bottom: item.rect.bottom,
+            };
+            let mut chk_w: Vec<u16> = "✓\0".encode_utf16().collect();
+            DrawTextW(
+                mem_dc,
+                chk_w.as_mut_ptr(),
+                -1,
+                &mut chk_rc,
+                DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+            );
+        } else if !item.shortcut.is_empty() {
+            SelectObject(mem_dc, short_font as _);
+            SetTextColor(mem_dc, header_color);
+            let mut sh_rc = RECT {
+                left: item.rect.left + s(10.0),
+                top: item.rect.top,
+                right: item.rect.right - s(10.0),
+                bottom: item.rect.bottom,
+            };
+            let mut sh_w: Vec<u16> = format!("{}\0", item.shortcut).encode_utf16().collect();
+            DrawTextW(
+                mem_dc,
+                sh_w.as_mut_ptr(),
+                -1,
+                &mut sh_rc,
+                DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+            );
+        }
+    }
+
+    SelectObject(mem_dc, old_font);
+    DeleteObject(hdr_font as _);
+    DeleteObject(reg_font as _);
+    DeleteObject(bold_font as _);
+    DeleteObject(short_font as _);
+
+    BitBlt(hdc, 0, 0, win_w, win_h, mem_dc, 0, 0, SRCCOPY);
+    SelectObject(mem_dc, old_bmp);
+    DeleteObject(mem_bmp as _);
+    DeleteDC(mem_dc);
+}
+
+unsafe fn paint_tooltip(hwnd: HWND, hdc: HDC) {
+    let tip = TOOLTIP_TEXT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let Some(tip) = tip else {
+        return;
+    };
+
+    let mut rc = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    GetClientRect(hwnd, &mut rc);
+    let w = rc.right - rc.left;
+    let h = rc.bottom - rc.top;
+    if w <= 0 || h <= 0 {
+        return;
+    }
+
+    let dark = TOPBAR_STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .dark_mode;
+    let scale = (get_dpi(hwnd) as f32 / 96.0).max(1.0);
+    let s = |v: f32| (v * scale).round() as i32;
+
+    let bg = if dark { 0x0029_1B16 } else { 0x00FC_FAFB };
+    let border = if dark { 0x004D_372E } else { 0x00D8_CEC6 };
+    let fg = if dark { 0x00F0_E8E2 } else { 0x0027_1811 };
+
+    let bg_br = CreateSolidBrush(bg);
+    FillRect(hdc, &rc, bg_br);
+    DeleteObject(bg_br as _);
+
+    if !HAS_DWM_CORNERS.load(Ordering::Relaxed) {
+        let pn = CreatePen(PS_SOLID, 1, border);
+        let null_br = CreateSolidBrush(bg);
+        let ob = SelectObject(hdc, null_br as _);
+        let op = SelectObject(hdc, pn as _);
+        RoundRect(hdc, 0, 0, w, h, s(8.0), s(8.0));
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        DeleteObject(pn as _);
+        DeleteObject(null_br as _);
+    }
+
+    SetBkMode(hdc, TRANSPARENT as i32);
+    SetTextColor(hdc, fg);
+    let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
+    let font = CreateFontW(
+        -s(11.0),
+        0,
+        0,
+        0,
+        500,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        4,
+        0,
+        face.as_ptr(),
+    );
+    let old_f = SelectObject(hdc, font as _);
+    let mut trc = rc;
+    let mut wtext: Vec<u16> = format!("{tip}\0").encode_utf16().collect();
+    DrawTextW(
+        hdc,
+        wtext.as_mut_ptr(),
+        -1,
+        &mut trc,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+    );
+    SelectObject(hdc, old_f);
+    DeleteObject(font as _);
+}
+
+unsafe extern "system" fn dropdown_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => 1,
+        WM_DROPDOWN_HIDE => {
+            ShowWindow(hwnd, SW_HIDE);
+            0
+        }
+        WM_SETCURSOR => {
+            SetCursor(LoadCursorW(0 as _, IDC_HAND));
+            1
+        }
+        WM_MOUSEMOVE => {
+            let x = (lparam & 0xFFFF) as i16 as i32;
+            let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+
+            let mut need_track = false;
+            let mut need_paint = false;
+            {
+                let mut dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                if !dd.tracking_mouse {
+                    dd.tracking_mouse = true;
+                    need_track = true;
+                }
+                let hit = dd.items.iter().position(|it| {
+                    !it.is_separator
+                        && x >= it.rect.left
+                        && x < it.rect.right
+                        && y >= it.rect.top
+                        && y < it.rect.bottom
+                });
+                if dd.hover_idx != hit {
+                    dd.hover_idx = hit;
+                    need_paint = true;
+                }
+            }
+            if need_track {
+                let mut tme = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                TrackMouseEvent(&mut tme);
+            }
+            if need_paint {
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+            0
+        }
+        WM_MOUSELEAVE_EVT => {
+            let mut need_paint = false;
+            {
+                let mut dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                dd.tracking_mouse = false;
+                if dd.hover_idx.is_some() {
+                    dd.hover_idx = None;
+                    need_paint = true;
+                }
+            }
+            if need_paint {
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            let x = (lparam & 0xFFFF) as i16 as i32;
+            let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            let action = {
+                let dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                dd.items
+                    .iter()
+                    .find(|it| {
+                        !it.is_separator
+                            && x >= it.rect.left
+                            && x < it.rect.right
+                            && y >= it.rect.top
+                            && y < it.rect.bottom
+                    })
+                    .and_then(|it| it.action.clone())
+            };
+            if let Some(act) = action {
+                execute_dropdown_action(act);
+            }
+            0
+        }
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            paint_dropdown(hwnd, hdc);
+            EndPaint(hwnd, &ps);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+unsafe extern "system" fn tooltip_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => 1,
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            paint_tooltip(hwnd, hdc);
+            EndPaint(hwnd, &ps);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
 }
 
 unsafe extern "system" fn topbar_wnd_proc(
@@ -1163,7 +2234,6 @@ unsafe extern "system" fn topbar_wnd_proc(
                 .clone();
             let scale = (get_dpi(hwnd) as f32 / 96.0).max(1.0);
             let rects = compute_zone_rects(&state, scale);
-            apply_dwm_pill_style(hwnd, state.dark_mode);
             update_window_size_and_region(hwnd, &rects, scale);
             InvalidateRect(hwnd, std::ptr::null(), 0);
             0
@@ -1177,7 +2247,6 @@ unsafe extern "system" fn topbar_wnd_proc(
                     .clone();
                 let scale = (get_dpi(hwnd) as f32 / 96.0).max(1.0);
                 let rects = compute_zone_rects(&state, scale);
-                apply_dwm_pill_style(hwnd, state.dark_mode);
                 update_window_size_and_region(hwnd, &rects, scale);
                 SetWindowPos(
                     hwnd,
@@ -1190,11 +2259,25 @@ unsafe extern "system" fn topbar_wnd_proc(
                 );
                 InvalidateRect(hwnd, std::ptr::null(), 0);
             } else {
+                hide_tooltip();
+                hide_dropdown_now();
                 ShowWindow(hwnd, SW_HIDE);
             }
             0
         }
         WM_TOPBAR_CLOSE => {
+            hide_tooltip();
+            hide_dropdown_now();
+            if let Ok(guard) = TOOLTIP_HWND.lock() {
+                if let Some(th) = *guard {
+                    DestroyWindow(th as HWND);
+                }
+            }
+            if let Ok(guard) = DROPDOWN_HWND.lock() {
+                if let Some(dh) = *guard {
+                    DestroyWindow(dh as HWND);
+                }
+            }
             DestroyWindow(hwnd);
             0
         }
@@ -1241,6 +2324,16 @@ unsafe extern "system" fn topbar_wnd_proc(
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
+        WM_TIMER => {
+            if wparam == TOOLTIP_TIMER_ID {
+                KillTimer(hwnd, TOOLTIP_TIMER_ID);
+                let hover = TOPBAR_STATE.lock().unwrap_or_else(|e| e.into_inner()).hover;
+                if hover != TopbarZone::None {
+                    show_tooltip_for_zone(hwnd, hover);
+                }
+            }
+            0
+        }
         WM_MOUSEMOVE => {
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
@@ -1255,6 +2348,8 @@ unsafe extern "system" fn topbar_wnd_proc(
             };
 
             if let Some(((sx, sy), (wx, wy))) = drag_info {
+                hide_tooltip();
+                hide_dropdown_now();
                 let mut pt = POINT { x: 0, y: 0 };
                 GetCursorPos(&mut pt);
                 let dx = pt.x - sx;
@@ -1321,11 +2416,18 @@ unsafe extern "system" fn topbar_wnd_proc(
                 TrackMouseEvent(&mut tme);
             }
             if need_paint {
+                hide_tooltip();
+                KillTimer(hwnd, TOOLTIP_TIMER_ID);
+                if zone != TopbarZone::None {
+                    SetTimer(hwnd, TOOLTIP_TIMER_ID, TOOLTIP_DELAY_MS, None);
+                }
                 InvalidateRect(hwnd, std::ptr::null(), 0);
             }
             0
         }
         WM_MOUSELEAVE_EVT => {
+            KillTimer(hwnd, TOOLTIP_TIMER_ID);
+            hide_tooltip();
             let mut need_paint = false;
             {
                 let mut st = TOPBAR_STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -1341,6 +2443,8 @@ unsafe extern "system" fn topbar_wnd_proc(
             0
         }
         WM_LBUTTONDOWN => {
+            KillTimer(hwnd, TOOLTIP_TIMER_ID);
+            hide_tooltip();
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
             let state_snap = TOPBAR_STATE
@@ -1352,39 +2456,36 @@ unsafe extern "system" fn topbar_wnd_proc(
             let zone = hit_test_zone(&rects, x, y);
 
             match zone {
+                TopbarZone::Logo => {
+                    hide_dropdown_now();
+                    crate::win_tray::open_settings_tab(None);
+                }
                 TopbarZone::Mode => {
+                    hide_dropdown_now();
                     crate::win_hook::toggle_bengali_mode();
                 }
                 TopbarZone::Layout => {
-                    show_layout_picker_menu(hwnd, rects.layout);
+                    open_styled_dropdown(hwnd, DropdownKind::Layouts, rects.layout.left);
                 }
-                TopbarZone::Engine => {
+                TopbarZone::Ai => {
+                    hide_dropdown_now();
                     toggle_classic_mode_from_topbar();
                 }
                 TopbarZone::Viewer => {
+                    hide_dropdown_now();
                     crate::win_tray::open_settings_tab(Some("viewer"));
                 }
-                TopbarZone::Menu => {
-                    let mut win_rc = RECT {
-                        left: 0,
-                        top: 0,
-                        right: 0,
-                        bottom: 0,
-                    };
-                    GetWindowRect(hwnd, &mut win_rc);
-                    let screen_h = GetSystemMetrics(SM_CYSCREEN);
-                    let open_above = win_rc.bottom + 260 > screen_h;
-                    let anchor = POINT {
-                        x: win_rc.left + rects.menu.left,
-                        y: if open_above {
-                            win_rc.top - 4
-                        } else {
-                            win_rc.bottom + 4
-                        },
-                    };
-                    show_topbar_context_menu(hwnd, anchor, open_above);
+                TopbarZone::Settings => {
+                    open_styled_dropdown(hwnd, DropdownKind::Options, rects.settings.left);
+                }
+                TopbarZone::Minimize => {
+                    hide_dropdown_now();
+                    crate::switch_windows_indicator_mode(
+                        lekhani_settings::WindowsIndicatorMode::Tray,
+                    );
                 }
                 TopbarZone::Grip | TopbarZone::None => {
+                    hide_dropdown_now();
                     let mut pt = POINT { x: 0, y: 0 };
                     GetCursorPos(&mut pt);
                     let mut rc = RECT {
@@ -1433,11 +2534,8 @@ unsafe extern "system" fn topbar_wnd_proc(
             0
         }
         WM_RBUTTONUP => {
-            let mut pt = POINT { x: 0, y: 0 };
-            GetCursorPos(&mut pt);
-            let screen_h = GetSystemMetrics(SM_CYSCREEN);
-            let open_above = pt.y + 260 > screen_h;
-            show_topbar_context_menu(hwnd, pt, open_above);
+            let x = (lparam & 0xFFFF) as i16 as i32;
+            open_styled_dropdown(hwnd, DropdownKind::Options, x);
             0
         }
         WM_PAINT => {
@@ -1448,7 +2546,7 @@ unsafe extern "system" fn topbar_wnd_proc(
             0
         }
         WM_DESTROY => {
-            windows_sys::Win32::UI::WindowsAndMessaging::PostQuitMessage(0);
+            PostQuitMessage(0);
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -1468,6 +2566,7 @@ pub fn spawn_windows_topbar(initial_layout: String, initial_visible: bool) {
     std::thread::spawn(move || unsafe {
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
         let hmod = GetModuleHandleW(std::ptr::null());
+
         let class_name: Vec<u16> = "LekhaniTopbarPill\0".encode_utf16().collect();
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
@@ -1482,6 +2581,36 @@ pub fn spawn_windows_topbar(initial_layout: String, initial_visible: bool) {
             lpszClassName: class_name.as_ptr(),
         };
         RegisterClassW(&wc);
+
+        let dd_class: Vec<u16> = "LekhaniTopbarDropdown\0".encode_utf16().collect();
+        let dd_wc = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(dropdown_wnd_proc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hmod,
+            hIcon: 0 as _,
+            hCursor: LoadCursorW(0 as _, IDC_HAND),
+            hbrBackground: 0 as _,
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: dd_class.as_ptr(),
+        };
+        RegisterClassW(&dd_wc);
+
+        let tip_class: Vec<u16> = "LekhaniTopbarTooltip\0".encode_utf16().collect();
+        let tip_wc = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(tooltip_wnd_proc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hmod,
+            hIcon: 0 as _,
+            hCursor: LoadCursorW(0 as _, IDC_ARROW),
+            hbrBackground: 0 as _,
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: tip_class.as_ptr(),
+        };
+        RegisterClassW(&tip_wc);
 
         let initial_state = TOPBAR_STATE
             .lock()
@@ -1508,6 +2637,42 @@ pub fn spawn_windows_topbar(initial_layout: String, initial_visible: bool) {
             return;
         }
 
+        let dd_hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            dd_class.as_ptr(),
+            std::ptr::null(),
+            WS_POPUP,
+            0,
+            0,
+            220,
+            200,
+            0 as _,
+            0 as _,
+            hmod,
+            std::ptr::null(),
+        );
+        if dd_hwnd != 0 as _ {
+            *DROPDOWN_HWND.lock().unwrap_or_else(|e| e.into_inner()) = Some(dd_hwnd as usize);
+        }
+
+        let tip_hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            tip_class.as_ptr(),
+            std::ptr::null(),
+            WS_POPUP,
+            0,
+            0,
+            120,
+            22,
+            0 as _,
+            0 as _,
+            hmod,
+            std::ptr::null(),
+        );
+        if tip_hwnd != 0 as _ {
+            *TOOLTIP_HWND.lock().unwrap_or_else(|e| e.into_inner()) = Some(tip_hwnd as usize);
+        }
+
         let scale = (get_dpi(hwnd) as f32 / 96.0).max(1.0);
         let scaled_rects = compute_zone_rects(&initial_state, scale);
         let (sx, sy) = resolve_initial_position(scaled_rects.width, scaled_rects.height);
@@ -1520,12 +2685,18 @@ pub fn spawn_windows_topbar(initial_layout: String, initial_visible: bool) {
             scaled_rects.height,
             SWP_NOACTIVATE | SWP_NOZORDER,
         );
-        apply_dwm_pill_style(hwnd, initial_state.dark_mode);
-        let r = (18.0 * scale).round() as i32;
-        let rgn = CreateRoundRectRgn(0, 0, scaled_rects.width + 1, scaled_rects.height + 1, r, r);
-        if rgn != 0 as _ {
-            SetWindowRgn(hwnd, rgn, 1);
-        }
+        apply_window_rounding(
+            hwnd,
+            initial_state.dark_mode,
+            if initial_state.dark_mode {
+                0x0038_2924
+            } else {
+                0x00E1_D5CB
+            },
+            scaled_rects.width,
+            scaled_rects.height,
+            (8.0 * scale).round() as i32,
+        );
 
         *TOPBAR_HWND.lock().unwrap_or_else(|e| e.into_inner()) = Some(hwnd as usize);
 

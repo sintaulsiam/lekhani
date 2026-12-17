@@ -4,6 +4,7 @@
 
 #![cfg(windows)]
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -43,6 +44,11 @@ pub struct CandidateData {
 
 static CANDIDATE_DATA: Mutex<Option<CandidateData>> = Mutex::new(None);
 static CANDIDATE_HWND: Mutex<Option<usize>> = Mutex::new(None);
+static CANDIDATE_DARK_MODE: AtomicBool = AtomicBool::new(true);
+
+pub fn set_dark_mode(dark: bool) {
+    CANDIDATE_DARK_MODE.store(dark, Ordering::SeqCst);
+}
 pub static LAST_CLICK_POS: Mutex<Option<(usize, POINT)>> = Mutex::new(None);
 
 pub fn record_mouse_click(pt: POINT) {
@@ -386,7 +392,7 @@ impl CandidateWindow {
                 return;
             }
 
-            apply_dwm_modern_styling(hwnd, is_windows_dark_mode());
+            apply_dwm_modern_styling(hwnd, CANDIDATE_DARK_MODE.load(Ordering::SeqCst));
             *CANDIDATE_HWND.lock().unwrap_or_else(|e| e.into_inner()) = Some(hwnd as usize);
             let _ = tx.send(Some(hwnd as usize));
 
@@ -878,7 +884,8 @@ unsafe extern "system" fn candidate_wnd_proc(
                     .map(|d| (d.screen_pos, d.total_width, d.height, d.scale))
             };
             if let Some(((x, y), total_width, height, scale)) = snapshot {
-                let has_dwm_corners = apply_dwm_modern_styling(hwnd, is_windows_dark_mode());
+                let dark = CANDIDATE_DARK_MODE.load(Ordering::SeqCst);
+                let has_dwm_corners = apply_dwm_modern_styling(hwnd, dark);
                 SetWindowPos(
                     hwnd,
                     HWND_TOPMOST,
@@ -932,36 +939,6 @@ unsafe extern "system" fn candidate_wnd_proc(
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
-}
-
-unsafe fn is_windows_dark_mode() -> bool {
-    use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyW, RegQueryValueExW, HKEY_CURRENT_USER, REG_DWORD,
-    };
-    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
-        .encode_utf16()
-        .collect();
-    let val_name: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
-    let mut hkey = std::ptr::null_mut();
-
-    if RegOpenKeyW(HKEY_CURRENT_USER, subkey.as_ptr(), &mut hkey) == 0 {
-        let mut data: u32 = 0;
-        let mut size: u32 = std::mem::size_of::<u32>() as u32;
-        let mut val_type: u32 = 0;
-        let res = RegQueryValueExW(
-            hkey,
-            val_name.as_ptr(),
-            std::ptr::null(),
-            &mut val_type,
-            &mut data as *mut u32 as *mut u8,
-            &mut size,
-        );
-        RegCloseKey(hkey);
-        if res == 0 && val_type == REG_DWORD {
-            return data == 0; // 0 = dark mode, 1 = light mode
-        }
-    }
-    true // default to dark mode
 }
 
 unsafe fn apply_dwm_modern_styling(hwnd: HWND, dark: bool) -> bool {
@@ -1030,7 +1007,7 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
         return;
     }
 
-    let dark = is_windows_dark_mode();
+    let dark = CANDIDATE_DARK_MODE.load(Ordering::SeqCst);
 
     // Create double-buffer off-screen memory DC to prevent flicker
     let mem_dc = CreateCompatibleDC(hdc);

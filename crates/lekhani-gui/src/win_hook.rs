@@ -64,6 +64,9 @@ impl HookState {
 
         let session =
             lekhani_settings::init_session_from_config(&config_mgr, &layout_mgr, &initial_layout);
+        let dark = config_mgr.config.ui.dark_mode;
+        crate::win_candidate::set_dark_mode(dark);
+        crate::win_osd::set_dark_mode(dark);
 
         Self {
             session,
@@ -265,6 +268,9 @@ pub fn reload_config() {
         if let Some(ref mut state) = *guard {
             state.config_mgr.load();
             state.config_mgr.config.apply_to_session(&mut state.session);
+            let dark = state.config_mgr.config.ui.dark_mode;
+            crate::win_candidate::set_dark_mode(dark);
+            crate::win_osd::set_dark_mode(dark);
             tracing::info!(
                 "HookState reloaded configuration: toggle_key = {}",
                 state.config_mgr.config.general.toggle_key
@@ -398,6 +404,7 @@ unsafe extern "system" fn win_event_foreground_proc(
     _dwms_event_time: u32,
 ) {
     crate::win_candidate::clear_mouse_click();
+    crate::win_topbar::dismiss_dropdown();
     if let Ok(mut guard) = HOOK_STATE.lock() {
         if let Some(ref mut state) = *guard {
             if state.uncommitted_units > 0 || state.session.is_prediction_mode() {
@@ -425,6 +432,7 @@ unsafe extern "system" fn low_level_mouse_proc(
     if msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN {
         let mouse_struct = *(l_param as *const MSLLHOOKSTRUCT);
         let pt = mouse_struct.pt;
+        crate::win_topbar::dismiss_dropdown_if_outside(pt.x, pt.y);
 
         // Check if user clicked inside the candidate window
         let mut clicked_cand_idx = None;
@@ -496,6 +504,11 @@ unsafe extern "system" fn low_level_keyboard_proc(
     }
 
     let vk = kbd.vkCode as u16;
+
+    if vk == VK_ESCAPE && crate::win_topbar::is_dropdown_visible() {
+        crate::win_topbar::dismiss_dropdown();
+        return 1;
+    }
 
     let is_alt_gr = (GetKeyState(VK_RMENU as i32) & 0x8000u16 as i16) != 0;
     let l_ctrl_down = (GetKeyState(VK_LCONTROL as i32) & 0x8000u16 as i16) != 0;
@@ -818,6 +831,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
     // Handle Enter
     if vk == VK_RETURN {
         crate::win_candidate::clear_mouse_click();
+        crate::win_topbar::dismiss_dropdown();
         if state.uncommitted_units > 0 {
             state.session.commit(state.session.get_selected_index());
             state.on_commit();
@@ -848,6 +862,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
     // Handle Escape
     if vk == VK_ESCAPE {
         crate::win_candidate::clear_mouse_click();
+        crate::win_topbar::dismiss_dropdown();
         if state.uncommitted_units > 0 || state.session.is_prediction_mode() {
             if state.uncommitted_units > 0 {
                 inject_backspaces(state.uncommitted_units);
@@ -871,6 +886,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
     // Cursor-movement keys invalidate any previous mouse click anchor
     if matches!(vk, 0x21..=0x28) {
         crate::win_candidate::clear_mouse_click();
+        crate::win_topbar::dismiss_dropdown();
     }
 
     // Translate Virtual Key to character

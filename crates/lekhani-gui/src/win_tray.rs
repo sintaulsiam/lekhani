@@ -20,11 +20,12 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics,
-    LoadIconW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-    SetForegroundWindow, TrackPopupMenu, HICON, ICONINFO, IDI_APPLICATION, MF_CHECKED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SM_CXSMICON, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-    WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW,
+    DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
+    GetSystemMetrics, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SetForegroundWindow, ShowWindow, TrackPopupMenu, HICON, ICONINFO,
+    IDI_APPLICATION, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SM_CXSMICON,
+    SW_RESTORE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK,
+    WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW,
 };
 
 const WM_TRAYICON: u32 = WM_APP + 1;
@@ -466,6 +467,17 @@ pub fn open_settings() {
 }
 
 pub fn open_settings_tab(tab: Option<&str>) {
+    if tab.is_none() {
+        let title: Vec<u16> = "Lekhani Settings\0".encode_utf16().collect();
+        unsafe {
+            let existing = FindWindowW(std::ptr::null(), title.as_ptr());
+            if existing != 0 as _ {
+                ShowWindow(existing, SW_RESTORE);
+                SetForegroundWindow(existing);
+                return;
+            }
+        }
+    }
     let mut cmd = if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let settings_exe = dir.join("lekhani-settings.exe");

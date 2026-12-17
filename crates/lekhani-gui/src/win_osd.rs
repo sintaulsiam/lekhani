@@ -3,13 +3,15 @@
 
 #![cfg(windows)]
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
-    GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MonitorFromWindow, RoundRect, SelectObject,
-    SetBkMode, SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HDC, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, PAINTSTRUCT, TRANSPARENT,
+    BeginPaint, CreateFontW, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, DrawTextW,
+    EndPaint, FillRect, GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MonitorFromWindow,
+    RoundRect, SelectObject, SetBkMode, SetTextColor, SetWindowRgn, DT_CENTER, DT_SINGLELINE,
+    DT_VCENTER, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, PAINTSTRUCT,
+    TRANSPARENT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW,
@@ -33,6 +35,12 @@ struct OsdData {
 
 static OSD_DATA: Mutex<Option<OsdData>> = Mutex::new(None);
 static OSD_HWND: Mutex<Option<usize>> = Mutex::new(None);
+static OSD_DARK_MODE: AtomicBool = AtomicBool::new(true);
+static OSD_HAS_DWM_CORNERS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_dark_mode(dark: bool) {
+    OSD_DARK_MODE.store(dark, Ordering::SeqCst);
+}
 
 pub struct OsdWindow {
     pub hwnd: HWND,
@@ -59,7 +67,8 @@ unsafe fn get_osd_dpi(hwnd: HWND) -> u32 {
     96
 }
 
-unsafe fn apply_dwm_osd_styling(hwnd: HWND) {
+unsafe fn apply_dwm_osd_styling(hwnd: HWND, dark: bool, is_bengali: bool) -> bool {
+    let mut has_dwm_corners = false;
     use windows_sys::Win32::Foundation::FreeLibrary;
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
     let lib = LoadLibraryA(c"dwmapi.dll".as_ptr() as *const u8);
@@ -71,7 +80,7 @@ unsafe fn apply_dwm_osd_styling(hwnd: HWND) {
             let set_attr: DwmSetAttrFn = std::mem::transmute(dwm_set_attr);
 
             // DWMWA_USE_IMMERSIVE_DARK_MODE (20)
-            let dark_val: u32 = 1;
+            let dark_val: u32 = if dark { 1 } else { 0 };
             set_attr(
                 hwnd,
                 20,
@@ -81,15 +90,34 @@ unsafe fn apply_dwm_osd_styling(hwnd: HWND) {
 
             // DWMWA_WINDOW_CORNER_PREFERENCE (33): DWMWCP_ROUND (2)
             let corner_pref: u32 = 2;
-            set_attr(
+            let res = set_attr(
                 hwnd,
                 33,
                 &corner_pref as *const _ as *const std::ffi::c_void,
                 std::mem::size_of::<u32>() as u32,
             );
+            if res == 0 {
+                has_dwm_corners = true;
+            }
+
+            // DWMWA_BORDER_COLOR (34): Emerald accent when Bengali is active, slate otherwise
+            let border_color: u32 = if is_bengali {
+                0x0081B910 // #10B981
+            } else if dark {
+                0x0046372C
+            } else {
+                0x00E1D5CB
+            };
+            set_attr(
+                hwnd,
+                34,
+                &border_color as *const _ as *const std::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
         }
         FreeLibrary(lib);
     }
+    has_dwm_corners
 }
 
 impl OsdWindow {
@@ -134,7 +162,9 @@ impl OsdWindow {
                 return;
             }
 
-            apply_dwm_osd_styling(hwnd);
+            let has_dwm_corners =
+                apply_dwm_osd_styling(hwnd, OSD_DARK_MODE.load(Ordering::SeqCst), false);
+            OSD_HAS_DWM_CORNERS.store(has_dwm_corners, Ordering::SeqCst);
             *OSD_HWND.lock().unwrap_or_else(|e| e.into_inner()) = Some(hwnd as usize);
             let _ = tx.send(Some(hwnd as usize));
 
@@ -218,7 +248,14 @@ unsafe fn perform_osd_show(hwnd: HWND) {
     let pos_x = work_left + (work_w - width) / 2;
     let pos_y = work_bottom - (work_h / 5) - height;
 
-    apply_dwm_osd_styling(hwnd);
+    let dark = OSD_DARK_MODE.load(Ordering::SeqCst);
+    let is_bengali = OSD_DATA
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|d| d.is_bengali);
+    let has_dwm_corners = apply_dwm_osd_styling(hwnd, dark, is_bengali);
+    OSD_HAS_DWM_CORNERS.store(has_dwm_corners, Ordering::SeqCst);
 
     SetWindowPos(
         hwnd,
@@ -229,6 +266,16 @@ unsafe fn perform_osd_show(hwnd: HWND) {
         height,
         SWP_NOACTIVATE | SWP_SHOWWINDOW,
     );
+
+    if has_dwm_corners {
+        SetWindowRgn(hwnd, 0 as _, 1);
+    } else {
+        let corner_r = (10.0 * scale).round() as i32;
+        let rgn = CreateRoundRectRgn(0, 0, width + 1, height + 1, corner_r, corner_r);
+        if rgn != 0 as _ {
+            SetWindowRgn(hwnd, rgn, 1);
+        }
+    }
 
     InvalidateRect(hwnd, std::ptr::null(), 1);
 
@@ -298,49 +345,53 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
     let mut client_rect: RECT = std::mem::zeroed();
     windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut client_rect);
 
-    // Background fill: #181825 (Deep dark glass)
-    let bg_brush = CreateSolidBrush(0x00251818);
+    let dark = OSD_DARK_MODE.load(Ordering::SeqCst);
+    let bg_color = if dark { 0x001D1411 } else { 0x00FCFAF8 };
+    let bg_brush = CreateSolidBrush(bg_color);
     FillRect(hdc, &client_rect, bg_brush);
     DeleteObject(bg_brush as _);
 
-    // Accent border pill
-    let border_color = if data.is_bengali {
-        0x0081B910 // Emerald green (#10B981)
-    } else {
-        0x00A6ADC8 // Slate grey
-    };
+    // Accent border fallback only when Windows 10 lacks DWM rounded frame corners
+    if !OSD_HAS_DWM_CORNERS.load(Ordering::SeqCst) {
+        let border_color = if data.is_bengali {
+            0x0081B910 // Emerald green (#10B981)
+        } else if dark {
+            0x0046372C
+        } else {
+            0x00E1D5CB
+        };
 
-    let border_radius = (14.0 * scale).round() as i32;
-    let inner_radius = (12.0 * scale).round() as i32;
+        let border_radius = (10.0 * scale).round() as i32;
+        let inner_radius = (8.0 * scale).round() as i32;
 
-    let border_brush = CreateSolidBrush(border_color);
-    let old_brush = SelectObject(hdc, border_brush as _);
-    RoundRect(
-        hdc,
-        client_rect.left,
-        client_rect.top,
-        client_rect.right,
-        client_rect.bottom,
-        border_radius,
-        border_radius,
-    );
-    SelectObject(hdc, old_brush);
-    DeleteObject(border_brush as _);
+        let border_brush = CreateSolidBrush(border_color);
+        let old_brush = SelectObject(hdc, border_brush as _);
+        RoundRect(
+            hdc,
+            client_rect.left,
+            client_rect.top,
+            client_rect.right,
+            client_rect.bottom,
+            border_radius,
+            border_radius,
+        );
+        SelectObject(hdc, old_brush);
+        DeleteObject(border_brush as _);
 
-    // Inner background
-    let inner_brush = CreateSolidBrush(0x00251818);
-    let old_inner = SelectObject(hdc, inner_brush as _);
-    RoundRect(
-        hdc,
-        client_rect.left + 2,
-        client_rect.top + 2,
-        client_rect.right - 2,
-        client_rect.bottom - 2,
-        inner_radius,
-        inner_radius,
-    );
-    SelectObject(hdc, old_inner);
-    DeleteObject(inner_brush as _);
+        let inner_brush = CreateSolidBrush(bg_color);
+        let old_inner = SelectObject(hdc, inner_brush as _);
+        RoundRect(
+            hdc,
+            client_rect.left + 1,
+            client_rect.top + 1,
+            client_rect.right - 1,
+            client_rect.bottom - 1,
+            inner_radius,
+            inner_radius,
+        );
+        SelectObject(hdc, old_inner);
+        DeleteObject(inner_brush as _);
+    }
 
     SetBkMode(hdc, TRANSPARENT as _);
 
@@ -363,16 +414,16 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
         1,
         0,
         0,
-        5, // CLEARTYPE_QUALITY
+        4, // ANTIALIASED_QUALITY
         0,
         font_name.as_ptr(),
     );
     let old_font = SelectObject(hdc, title_font as _);
 
     if data.is_bengali {
-        SetTextColor(hdc, 0x00A1E3A6); // Mint green
+        SetTextColor(hdc, if dark { 0x00A1E3A6 } else { 0x00699605 });
     } else {
-        SetTextColor(hdc, 0x00F4D6CD); // Clean white/lavender
+        SetTextColor(hdc, if dark { 0x00F4D6CD } else { 0x002A170F });
     }
 
     let mut title_utf16: Vec<u16> = data.title.encode_utf16().collect();
@@ -408,12 +459,12 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
         1,
         0,
         0,
-        5, // CLEARTYPE_QUALITY
+        4, // ANTIALIASED_QUALITY
         0,
         sub_name.as_ptr(),
     );
     SelectObject(hdc, sub_font as _);
-    SetTextColor(hdc, 0x00A6ADC8); // Muted subtext
+    SetTextColor(hdc, if dark { 0x00B8A394 } else { 0x00695547 });
 
     let mut sub_utf16: Vec<u16> = data.subtitle.encode_utf16().collect();
     let mut sub_rect = RECT {
