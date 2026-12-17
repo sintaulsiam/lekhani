@@ -53,7 +53,7 @@ Source: "{#SourceDir}\lekhani-settings.exe"; DestDir: "{app}"; Flags: ignorevers
 Source: "{#SourceDir}\{#MyAppCliName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\lekhani_tsf.dll"; DestDir: "{app}"; Flags: ignoreversion regserver
 Source: "..\..\data\layouts\*.json"; DestDir: "{app}\data\layouts"; Flags: ignoreversion
-Source: "..\..\data\dictionaries\*"; DestDir: "{app}\data\dictionaries"; Excludes: "dictionary.bin,phonetic_overrides.json,english_lm.bin"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\data\dictionaries\*"; DestDir: "{app}\data\dictionaries"; Excludes: "dictionary.json,phonetic_overrides.json,english_lm.bin"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\data\icons\lekhani.ico"; DestDir: "{app}\data\icons"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; DestName: "README.txt"; Flags: ignoreversion
 

@@ -362,7 +362,7 @@ fn main() -> anyhow::Result<()> {
             let mut session = InputSession::new();
             let system_data = ConfigManager::get_system_data_dir();
             let user_ac = config_mgr.get_user_autocorrect_path();
-            session.load_database(&system_data);
+            lekhani_settings::load_session_database(&mut session, &system_data);
             session.load_user_autocorrect(&user_ac);
 
             let mut cfg = config_mgr.config.clone();

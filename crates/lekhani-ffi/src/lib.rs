@@ -55,7 +55,7 @@ fn get_global_resources() -> &'static RwLock<GlobalSharedResources> {
         let user_ac = config_mgr.get_user_autocorrect_path();
         let user_learned = config_mgr.get_user_learned_path();
         let stats_path = config_mgr.get_user_stats_path();
-        session_template.load_database(&system_data);
+        lekhani_settings::load_session_database(&mut session_template, &system_data);
         session_template.load_user_autocorrect(&user_ac);
         session_template.load_user_learned(&user_learned);
         session_template.load_stats(&stats_path);

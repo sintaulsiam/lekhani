@@ -149,7 +149,7 @@ impl LekhaniIBusEngine {
         let user_ac = config_mgr.get_user_autocorrect_path();
         let user_learned = config_mgr.get_user_learned_path();
         let stats_path = config_mgr.get_user_stats_path();
-        session.load_database(&system_data);
+        lekhani_settings::load_session_database(&mut session, &system_data);
         session.load_user_autocorrect(&user_ac);
         session.load_user_learned(&user_learned);
         session.load_stats(&stats_path);

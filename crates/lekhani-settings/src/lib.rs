@@ -880,6 +880,25 @@ impl ConfigManager {
     }
 }
 
+/// Loads the system dictionary database into `session`, preferring compiled `dictionary.bin`
+/// for fast binary loading and falling back to `dictionary.json` if absent.
+pub fn load_session_database<P: AsRef<std::path::Path>>(
+    session: &mut lekhani_core::InputSession,
+    system_data: P,
+) {
+    let dir = system_data.as_ref();
+    if dir.join("dictionary.bin").exists()
+        && session
+            .phonetic
+            .suggestion_engine
+            .load_from_dir_with_dict(dir, "dictionary.bin")
+            .is_ok()
+    {
+        return;
+    }
+    session.load_database(dir);
+}
+
 /// Shared IME session bootstrap helper for desktop backends (Windows TSF, Windows Hook, etc.).
 /// Loads dictionary, user autocorrect, user learned weights, applies config, and sets the active layout.
 pub fn init_session_from_config(
@@ -889,7 +908,7 @@ pub fn init_session_from_config(
 ) -> lekhani_core::InputSession {
     let mut session = lekhani_core::InputSession::new();
     let system_data = ConfigManager::get_system_data_dir();
-    session.load_database(&system_data);
+    load_session_database(&mut session, &system_data);
     session.load_user_autocorrect(config_mgr.get_user_autocorrect_path());
     session.load_user_learned(config_mgr.get_user_learned_path());
     config_mgr.config.apply_to_session(&mut session);
