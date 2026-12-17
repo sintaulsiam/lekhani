@@ -15,6 +15,8 @@ use lekhani_settings::{
     reload_linux_ime, set_linux_tray_autostart, toggle_linux_tray, LinuxImeBackend,
     LinuxWaylandCsd,
 };
+#[cfg(target_os = "windows")]
+use lekhani_settings::WindowsIndicatorMode;
 use lekhani_settings::{
     detect_platform_diagnostics, AiProfile, AppConfig, ConfigManager, LayoutManager,
     PlatformDiagnostics,
@@ -94,9 +96,7 @@ enum Message {
     #[cfg(target_os = "windows")]
     ToggleWindowsPreferTsf(bool),
     #[cfg(target_os = "windows")]
-    ToggleWindowsTrayIcon(bool),
-    #[cfg(target_os = "windows")]
-    ToggleWindowsFloatingTopbar(bool),
+    SetWindowsIndicatorMode(WindowsIndicatorMode),
     RefreshPlatformDiagnostics,
     ToggleFixedAutoVowel(bool),
     ToggleFixedAutoChandra(bool),
@@ -509,13 +509,8 @@ impl LekhaniSettingsApp {
                 self.platform_diag = detect_platform_diagnostics(&self.config_mgr.config);
             }
             #[cfg(target_os = "windows")]
-            Message::ToggleWindowsTrayIcon(v) => {
-                self.config_mgr.config.platform.windows.show_tray_icon = v;
-                self.save_and_sync();
-            }
-            #[cfg(target_os = "windows")]
-            Message::ToggleWindowsFloatingTopbar(v) => {
-                self.config_mgr.config.platform.windows.show_floating_topbar = v;
+            Message::SetWindowsIndicatorMode(mode) => {
+                self.config_mgr.config.platform.windows.indicator_mode = mode;
                 self.save_and_sync();
             }
             Message::RefreshPlatformDiagnostics => {

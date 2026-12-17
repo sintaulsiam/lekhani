@@ -14,16 +14,24 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics,
-    GetWindowRect, PostMessageW, RegisterClassW, SendMessageW, SetWindowPos, ShowWindow,
-    TranslateMessage, CS_HREDRAW, CS_VREDRAW, HTCAPTION, HWND_TOPMOST, MSG, SM_CXSCREEN,
-    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WM_ERASEBKGND,
-    WM_LBUTTONDOWN, WM_NCLBUTTONDOWN, WM_PAINT, WM_USER, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
+    GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowRect, PostMessageW, PostQuitMessage,
+    RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, TrackPopupMenu,
+    TranslateMessage, CS_HREDRAW, CS_VREDRAW, HTCAPTION, HWND_TOPMOST, MF_SEPARATOR, MF_STRING,
+    MSG, SM_CXSCREEN, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
+    TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_NCLBUTTONDOWN,
+    WM_PAINT, WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 const WM_TOPBAR_UPDATE: u32 = WM_USER + 201;
 const WM_TOPBAR_VISIBILITY: u32 = WM_USER + 202;
+
+const ID_TOPBAR_TOGGLE_MODE: usize = 2001;
+const ID_TOPBAR_SWITCH_TRAY: usize = 2002;
+const ID_TOPBAR_HIDE: usize = 2003;
+const ID_TOPBAR_SETTINGS: usize = 2004;
+const ID_TOPBAR_EXIT: usize = 2005;
 
 #[derive(Clone)]
 struct TopbarState {
@@ -151,6 +159,61 @@ unsafe extern "system" fn topbar_wnd_proc(
                 GetCursorPos(&mut pt);
                 ReleaseCapture();
                 SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as WPARAM, 0);
+            }
+            0
+        }
+        WM_RBUTTONUP => {
+            let is_bn = TOPBAR_STATE
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|s| s.is_bengali))
+                .unwrap_or(false);
+            let toggle_label: Vec<u16> = if is_bn {
+                "Switch to English (F12)\0".encode_utf16().collect()
+            } else {
+                "Switch to Bengali (F12)\0".encode_utf16().collect()
+            };
+            let switch_tray_label: Vec<u16> = "Switch to System Tray\0".encode_utf16().collect();
+            let hide_label: Vec<u16> = "Hide Indicator\0".encode_utf16().collect();
+            let settings_label: Vec<u16> = "Settings...\0".encode_utf16().collect();
+            let exit_label: Vec<u16> = "Exit Lekhani\0".encode_utf16().collect();
+
+            let hmenu = CreatePopupMenu();
+            AppendMenuW(hmenu, MF_STRING, ID_TOPBAR_TOGGLE_MODE, toggle_label.as_ptr());
+            AppendMenuW(hmenu, MF_STRING, ID_TOPBAR_SWITCH_TRAY, switch_tray_label.as_ptr());
+            AppendMenuW(hmenu, MF_STRING, ID_TOPBAR_HIDE, hide_label.as_ptr());
+            AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
+            AppendMenuW(hmenu, MF_STRING, ID_TOPBAR_SETTINGS, settings_label.as_ptr());
+            AppendMenuW(hmenu, MF_STRING, ID_TOPBAR_EXIT, exit_label.as_ptr());
+
+            let mut pt = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut pt);
+            SetForegroundWindow(hwnd);
+            let cmd = TrackPopupMenu(
+                hmenu,
+                TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD,
+                pt.x,
+                pt.y,
+                0,
+                hwnd,
+                std::ptr::null(),
+            ) as usize;
+            DestroyMenu(hmenu);
+
+            match cmd {
+                ID_TOPBAR_TOGGLE_MODE => crate::win_hook::toggle_bengali_mode(),
+                ID_TOPBAR_SWITCH_TRAY => crate::switch_windows_indicator_mode(
+                    lekhani_settings::WindowsIndicatorMode::Tray,
+                ),
+                ID_TOPBAR_HIDE => crate::switch_windows_indicator_mode(
+                    lekhani_settings::WindowsIndicatorMode::Hidden,
+                ),
+                ID_TOPBAR_SETTINGS => crate::win_tray::open_settings(),
+                ID_TOPBAR_EXIT => {
+                    PostQuitMessage(0);
+                    std::process::exit(0);
+                }
+                _ => {}
             }
             0
         }

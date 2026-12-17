@@ -2,6 +2,8 @@ use iced::widget::{button, column, row, text, text_input};
 use iced::{Alignment, Element, Length};
 #[cfg(target_os = "linux")]
 use lekhani_settings::{is_linux_tray_running, LinuxImeBackend, LinuxWaylandCsd};
+#[cfg(target_os = "windows")]
+use lekhani_settings::WindowsIndicatorMode;
 
 use crate::widgets::{card, section_label, toggle_inline};
 use crate::{theme, LekhaniSettingsApp, Message};
@@ -218,6 +220,7 @@ impl LekhaniSettingsApp {
 
         #[cfg(target_os = "windows")]
         {
+            let mode = cfg.platform.windows.indicator_mode;
             column![
                 section_label(dark, "Windows Integration"),
                 card(
@@ -251,18 +254,25 @@ impl LekhaniSettingsApp {
                             cfg.platform.windows.prefer_tsf,
                             Message::ToggleWindowsPreferTsf
                         ),
-                        toggle_inline(
-                            dark,
-                            "Show System Tray Icon",
-                            cfg.platform.windows.show_tray_icon,
-                            Message::ToggleWindowsTrayIcon
-                        ),
-                        toggle_inline(
-                            dark,
-                            "Show Floating Topbar",
-                            cfg.platform.windows.show_floating_topbar,
-                            Message::ToggleWindowsFloatingTopbar
-                        ),
+                        row![
+                            text("Status Indicator").size(13).width(Length::Fill),
+                            row![
+                                button(text("Floating Topbar").size(12))
+                                    .padding([5, 10])
+                                    .style(theme::pill_button_style(dark, mode == WindowsIndicatorMode::Topbar))
+                                    .on_press(Message::SetWindowsIndicatorMode(WindowsIndicatorMode::Topbar)),
+                                button(text("System Tray").size(12))
+                                    .padding([5, 10])
+                                    .style(theme::pill_button_style(dark, mode == WindowsIndicatorMode::Tray))
+                                    .on_press(Message::SetWindowsIndicatorMode(WindowsIndicatorMode::Tray)),
+                                button(text("Hidden").size(12))
+                                    .padding([5, 10])
+                                    .style(theme::pill_button_style(dark, mode == WindowsIndicatorMode::Hidden))
+                                    .on_press(Message::SetWindowsIndicatorMode(WindowsIndicatorMode::Hidden)),
+                            ]
+                            .spacing(6),
+                        ]
+                        .align_y(Alignment::Center),
                     ]
                     .spacing(10)
                 ),

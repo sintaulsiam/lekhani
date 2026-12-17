@@ -71,16 +71,23 @@ impl Default for LinuxConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowsIndicatorMode {
+    #[default]
+    Topbar,
+    Tray,
+    Hidden,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowsConfig {
     #[serde(default = "default_true")]
     pub start_with_windows: bool,
     #[serde(default = "default_true")]
     pub prefer_tsf: bool,
-    #[serde(default = "default_true")]
-    pub show_tray_icon: bool,
-    #[serde(default = "default_true")]
-    pub show_floating_topbar: bool,
+    #[serde(default)]
+    pub indicator_mode: WindowsIndicatorMode,
 }
 
 impl Default for WindowsConfig {
@@ -88,8 +95,7 @@ impl Default for WindowsConfig {
         Self {
             start_with_windows: true,
             prefer_tsf: true,
-            show_tray_icon: true,
-            show_floating_topbar: true,
+            indicator_mode: WindowsIndicatorMode::Topbar,
         }
     }
 }

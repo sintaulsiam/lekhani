@@ -28,7 +28,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 const WM_TRAYICON: u32 = WM_APP + 1;
-const ID_TRAY_RESTORE: usize = 1000;
+const WM_TRAY_VISIBILITY: u32 = WM_APP + 2;
+const ID_TRAY_SWITCH_TOPBAR: usize = 1000;
 const ID_TRAY_TOGGLE: usize = 1001;
 const ID_TRAY_SETTINGS: usize = 1002;
 const ID_TRAY_EXIT: usize = 1003;
@@ -40,7 +41,8 @@ const ID_LAYOUT_NATIONAL: usize = 1102;
 const ID_LAYOUT_PROBHAT: usize = 1103;
 
 static IS_BENGALI: AtomicBool = AtomicBool::new(false);
-static IS_TOPBAR_VISIBLE: AtomicBool = AtomicBool::new(true);
+static TRAY_VISIBLE: AtomicBool = AtomicBool::new(false);
+static TRAY_HWND: Mutex<Option<usize>> = Mutex::new(None);
 static ACTIVE_LAYOUT: Mutex<String> = Mutex::new(String::new());
 static WM_TASKBARCREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -61,7 +63,7 @@ impl WindowsTray {
             update_tray_tooltip(self.hwnd, active, layout_name);
         }
     }
-    pub fn new(initial_layout: String) -> Option<Self> {
+    pub fn new(initial_layout: String, initial_visible: bool) -> Option<Self> {
         let class_name: Vec<u16> = "LekhaniTrayClass\0".encode_utf16().collect();
 
         unsafe {
@@ -169,33 +171,33 @@ impl WindowsTray {
                 }
             }
 
-            // Shell_NotifyIconW(NIM_ADD) must NOT include NIF_INFO on Windows 7/10/11!
-            let mut ok = Shell_NotifyIconW(NIM_ADD, &nid);
-            if ok == 0 {
-                tracing::warn!("First NIM_ADD failed, retrying with default application icon...");
-                nid.hIcon = hicon_default;
-                ok = Shell_NotifyIconW(NIM_ADD, &nid);
-            }
+            *TRAY_HWND.lock().unwrap_or_else(|e| e.into_inner()) = Some(hwnd as usize);
+            TRAY_VISIBLE.store(initial_visible, Ordering::SeqCst);
 
-            if ok == 0 {
-                tracing::error!(
-                    "Shell_NotifyIconW(NIM_ADD) failed: {}",
-                    windows_sys::Win32::Foundation::GetLastError()
-                );
-            } else {
-                tracing::info!("Windows System Tray Icon registered successfully");
-                // Optional welcome balloon notification via NIM_MODIFY
-                let mut nid_info = nid;
-                nid_info.uFlags |= 0x00000010; // NIF_INFO
-                let _ = Shell_NotifyIconW(NIM_MODIFY, &nid_info);
+            if initial_visible {
+                // Shell_NotifyIconW(NIM_ADD) must NOT include NIF_INFO on Windows 7/10/11!
+                let mut ok = Shell_NotifyIconW(NIM_ADD, &nid);
+                if ok == 0 {
+                    tracing::warn!("First NIM_ADD failed, retrying with default application icon...");
+                    nid.hIcon = hicon_default;
+                    ok = Shell_NotifyIconW(NIM_ADD, &nid);
+                }
+
+                if ok == 0 {
+                    tracing::error!(
+                        "Shell_NotifyIconW(NIM_ADD) failed: {}",
+                        windows_sys::Win32::Foundation::GetLastError()
+                    );
+                } else {
+                    tracing::info!("Windows System Tray Icon registered successfully");
+                    let mut nid_info = nid;
+                    nid_info.uFlags |= 0x00000010; // NIF_INFO
+                    let _ = Shell_NotifyIconW(NIM_MODIFY, &nid_info);
+                }
             }
 
             Some(Self { hwnd })
         }
-    }
-
-    pub fn set_topbar_visible(&self, visible: bool) {
-        IS_TOPBAR_VISIBLE.store(visible, Ordering::SeqCst);
     }
 
     pub fn set_bengali_active(&self, active: bool, layout_name: &str) {
@@ -245,7 +247,9 @@ impl WindowsTray {
                 }
             }
 
-            Shell_NotifyIconW(NIM_MODIFY, &nid);
+            if TRAY_VISIBLE.load(Ordering::SeqCst) {
+                Shell_NotifyIconW(NIM_MODIFY, &nid);
+            }
         }
     }
 }
@@ -394,19 +398,22 @@ unsafe fn create_badge_icon(
     hicon
 }
 
-pub fn restore_topbar() {
-    IS_TOPBAR_VISIBLE.store(true, Ordering::SeqCst);
-}
-
-pub fn hide_topbar() {
-    IS_TOPBAR_VISIBLE.store(false, Ordering::SeqCst);
-}
-
-pub fn toggle_topbar_visibility() {
-    if IS_TOPBAR_VISIBLE.load(Ordering::SeqCst) {
-        hide_topbar();
-    } else {
-        restore_topbar();
+pub fn set_tray_visible(visible: bool) {
+    let prev = TRAY_VISIBLE.swap(visible, Ordering::SeqCst);
+    if prev == visible {
+        return;
+    }
+    if let Ok(guard) = TRAY_HWND.lock() {
+        if let Some(hwnd_val) = *guard {
+            unsafe {
+                PostMessageW(
+                    hwnd_val as HWND,
+                    WM_TRAY_VISIBILITY,
+                    if visible { 1 } else { 0 },
+                    0,
+                );
+            }
+        }
     }
 }
 
@@ -452,7 +459,9 @@ unsafe fn update_tray_tooltip(hwnd: HWND, active: bool, layout_name: &str) {
             nid.szTip[i] = c;
         }
     }
-    Shell_NotifyIconW(NIM_MODIFY, &nid);
+    if TRAY_VISIBLE.load(Ordering::SeqCst) {
+        Shell_NotifyIconW(NIM_MODIFY, &nid);
+    }
 }
 
 unsafe fn switch_layout_from_tray(hwnd: HWND, new_layout: &str) {
@@ -473,11 +482,7 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     GetCursorPos(&mut pt);
 
     let hmenu = CreatePopupMenu();
-    let restore_label: Vec<u16> = if IS_TOPBAR_VISIBLE.load(Ordering::SeqCst) {
-        "Hide TopBar\0".encode_utf16().collect()
-    } else {
-        "Show TopBar\0".encode_utf16().collect()
-    };
+    let switch_topbar_label: Vec<u16> = "Switch to Floating Topbar\0".encode_utf16().collect();
     let toggle_label: Vec<u16> = if IS_BENGALI.load(Ordering::SeqCst) {
         "Switch to English (F12)\0".encode_utf16().collect()
     } else {
@@ -486,7 +491,7 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     let settings_label: Vec<u16> = "Settings...\0".encode_utf16().collect();
     let exit_label: Vec<u16> = "Exit Lekhani\0".encode_utf16().collect();
 
-    AppendMenuW(hmenu, MF_STRING, ID_TRAY_RESTORE, restore_label.as_ptr());
+    AppendMenuW(hmenu, MF_STRING, ID_TRAY_SWITCH_TOPBAR, switch_topbar_label.as_ptr());
     AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(hmenu, MF_STRING, ID_TRAY_TOGGLE, toggle_label.as_ptr());
 
@@ -580,6 +585,9 @@ unsafe extern "system" fn tray_wnd_proc(
 ) -> LRESULT {
     let taskbar_msg = WM_TASKBARCREATED.load(Ordering::Relaxed);
     if taskbar_msg != 0 && msg == taskbar_msg {
+        if !TRAY_VISIBLE.load(Ordering::SeqCst) {
+            return 0;
+        }
         // Re-register tray icon if explorer restarted
         let is_bn = IS_BENGALI.load(Ordering::SeqCst);
         let cur_layout = ACTIVE_LAYOUT
@@ -625,30 +633,66 @@ unsafe extern "system" fn tray_wnd_proc(
     }
 
     match msg {
+        WM_TRAY_VISIBILITY => {
+            let show = wparam != 0;
+            let is_bn = IS_BENGALI.load(Ordering::SeqCst);
+            let cur_layout = ACTIVE_LAYOUT
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            let icon = if is_bn {
+                ICON_BN.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or(0) as HICON
+            } else {
+                ICON_EN.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or(0) as HICON
+            };
+            let mut nid = NOTIFYICONDATAW {
+                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: hwnd,
+                uID: 1,
+                uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+                uCallbackMessage: WM_TRAYICON,
+                hIcon: icon,
+                szTip: [0; 128],
+                dwState: 0,
+                dwStateMask: 0,
+                szInfo: [0; 256],
+                Anonymous: std::mem::zeroed(),
+                szInfoTitle: [0; 64],
+                dwInfoFlags: 0,
+                guidItem: std::mem::zeroed(),
+                hBalloonIcon: 0 as _,
+            };
+            let mode_str = if is_bn { "বাংলা (Active)" } else { "English" };
+            let tip = format!("Lekhani [{} - {}]\0", mode_str, cur_layout);
+            for (i, c) in tip.encode_utf16().enumerate() {
+                if i < 127 {
+                    nid.szTip[i] = c;
+                }
+            }
+            if show {
+                Shell_NotifyIconW(NIM_ADD, &nid);
+            } else {
+                Shell_NotifyIconW(NIM_DELETE, &nid);
+            }
+            0
+        }
         WM_TRAYICON => {
             let event = (lparam as u32) & 0xFFFF;
-            if event == WM_RBUTTONUP || event == 0x007B
-            /* WM_CONTEXTMENU */
+            if event == WM_RBUTTONUP || event == 0x007B || event == WM_LBUTTONUP
             {
                 show_tray_menu(hwnd);
-            } else if event == WM_LBUTTONUP {
-                // Left click gives options if topbar is visible, or restores topbar if hidden
-                if !IS_TOPBAR_VISIBLE.load(Ordering::SeqCst) {
-                    restore_topbar();
-                } else {
-                    show_tray_menu(hwnd);
-                }
             } else if event == WM_LBUTTONDBLCLK {
-                // Double-clicking tray icon always restores TopBar
-                restore_topbar();
+                open_settings();
             }
             0
         }
         WM_COMMAND => {
             let id = wparam;
             match id {
-                ID_TRAY_RESTORE => {
-                    toggle_topbar_visibility();
+                ID_TRAY_SWITCH_TOPBAR => {
+                    crate::switch_windows_indicator_mode(
+                        lekhani_settings::WindowsIndicatorMode::Topbar,
+                    );
                 }
                 ID_TRAY_TOGGLE => {
                     crate::win_hook::toggle_bengali_mode();
@@ -687,14 +731,12 @@ unsafe extern "system" fn tray_wnd_proc(
     }
 }
 
-pub fn spawn_windows_tray(active_layout: String) -> Option<Arc<WindowsTray>> {
-    IS_TOPBAR_VISIBLE.store(true, Ordering::SeqCst);
-
+pub fn spawn_windows_tray(active_layout: String, initial_visible: bool) -> Option<Arc<WindowsTray>> {
     let (tx, rx) = std::sync::mpsc::channel();
     let initial_layout = active_layout.clone();
 
     std::thread::spawn(move || {
-        let tray_opt = WindowsTray::new(initial_layout);
+        let tray_opt = WindowsTray::new(initial_layout, initial_visible);
         if let Some(tray) = tray_opt {
             let tray_arc = Arc::new(tray);
             let _ = tx.send(Some(Arc::clone(&tray_arc)));

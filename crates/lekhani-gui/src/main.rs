@@ -142,17 +142,31 @@ fn run_linux_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std::e
 }
 
 #[cfg(windows)]
+pub fn switch_windows_indicator_mode(mode: lekhani_settings::WindowsIndicatorMode) {
+    let mut cfg_mgr = ConfigManager::new();
+    cfg_mgr.config.platform.windows.indicator_mode = mode;
+    cfg_mgr.save();
+
+    win_tray::set_tray_visible(mode == lekhani_settings::WindowsIndicatorMode::Tray);
+    win_topbar::set_topbar_visible(mode == lekhani_settings::WindowsIndicatorMode::Topbar);
+}
+
+#[cfg(windows)]
 fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std::error::Error>> {
+    use lekhani_settings::WindowsIndicatorMode;
+
     let current_layout = config_mgr.config.general.active_layout.clone();
     let desired_autostart = config_mgr.config.platform.windows.start_with_windows;
     if win_autostart::is_autostart_enabled() != desired_autostart {
         let _ = win_autostart::set_autostart(desired_autostart);
     }
 
-    let win_tray_handle = win_tray::spawn_windows_tray(current_layout.clone());
+    let mode = config_mgr.config.platform.windows.indicator_mode;
+    let win_tray_handle =
+        win_tray::spawn_windows_tray(current_layout.clone(), mode == WindowsIndicatorMode::Tray);
     win_topbar::spawn_windows_topbar(
         current_layout.clone(),
-        config_mgr.config.platform.windows.show_floating_topbar,
+        mode == WindowsIndicatorMode::Topbar,
     );
     win_hook::spawn_windows_hook(current_layout.clone(), win_tray_handle.clone());
 
@@ -169,7 +183,9 @@ fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std:
         if config_mgr.check_and_reload() {
             win_hook::reload_config();
             win_hook::update_active_layout(&config_mgr.config.general.active_layout);
-            win_topbar::set_topbar_visible(config_mgr.config.platform.windows.show_floating_topbar);
+            let mode = config_mgr.config.platform.windows.indicator_mode;
+            win_tray::set_tray_visible(mode == WindowsIndicatorMode::Tray);
+            win_topbar::set_topbar_visible(mode == WindowsIndicatorMode::Topbar);
             win_topbar::update_topbar_layout(&config_mgr.config.general.active_layout);
         }
     }
