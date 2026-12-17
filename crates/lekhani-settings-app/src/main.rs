@@ -10,9 +10,13 @@ use iced::{window, Alignment, Element, Length, Task, Theme};
 use lekhani_core::conjuncts::{ConjunctCatalog, ConjunctInfo};
 use lekhani_core::converter::bijoy::{bijoy_to_unicode, unicode_to_bijoy};
 use lekhani_core::session::InputSession;
+#[cfg(target_os = "linux")]
 use lekhani_settings::{
-    detect_platform_diagnostics, reload_linux_ime, set_linux_tray_autostart, toggle_linux_tray,
-    AiProfile, AppConfig, ConfigManager, LayoutManager, LinuxImeBackend, LinuxWaylandCsd,
+    reload_linux_ime, set_linux_tray_autostart, toggle_linux_tray, LinuxImeBackend,
+    LinuxWaylandCsd,
+};
+use lekhani_settings::{
+    detect_platform_diagnostics, AiProfile, AppConfig, ConfigManager, LayoutManager,
     PlatformDiagnostics,
 };
 

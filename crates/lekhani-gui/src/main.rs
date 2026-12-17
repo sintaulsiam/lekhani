@@ -12,9 +12,13 @@ mod win_hook;
 #[cfg(windows)]
 mod win_osd;
 #[cfg(windows)]
+mod win_topbar;
+#[cfg(windows)]
 mod win_tray;
 
-use lekhani_settings::{ConfigManager, LayoutManager};
+use lekhani_settings::ConfigManager;
+#[cfg(unix)]
+use lekhani_settings::LayoutManager;
 use std::time::Duration;
 
 #[cfg(unix)]
@@ -146,12 +150,17 @@ fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std:
     }
 
     let win_tray_handle = win_tray::spawn_windows_tray(current_layout.clone());
+    win_topbar::spawn_windows_topbar(
+        current_layout.clone(),
+        config_mgr.config.platform.windows.show_floating_topbar,
+    );
     win_hook::spawn_windows_hook(current_layout.clone(), win_tray_handle.clone());
 
     if let Some(ref tray) = win_tray_handle {
         let tray_for_cb = tray.clone();
         win_hook::set_mode_change_callback(std::sync::Arc::new(move |active, layout_name| {
             tray_for_cb.update_status(active, &layout_name);
+            win_topbar::update_topbar_status(active, &layout_name);
         }));
     }
 
@@ -160,6 +169,11 @@ fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std:
         if config_mgr.check_and_reload() {
             win_hook::reload_config();
             win_hook::update_active_layout(&config_mgr.config.general.active_layout);
+            win_topbar::set_topbar_visible(config_mgr.config.platform.windows.show_floating_topbar);
+            win_topbar::update_topbar_status(
+                false,
+                &config_mgr.config.general.active_layout,
+            );
         }
     }
 }

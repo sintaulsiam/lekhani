@@ -42,6 +42,7 @@ cargo build --manifest-path "$ROOT_DIR/Cargo.toml" \
     --target "$TARGET" \
     -p lekhani-cli \
     -p lekhani-gui \
+    -p lekhani-settings-app \
     -p lekhani-ffi \
     -p lekhani-tsf
 
@@ -57,6 +58,9 @@ rm -rf "$PORTABLE_DIR"
 mkdir -p "$PORTABLE_DIR/data"
 
 cp "$ROOT_DIR/target/$TARGET/release/lekhani-gui.exe" "$PORTABLE_DIR/"
+if [ -f "$ROOT_DIR/target/$TARGET/release/lekhani-settings.exe" ]; then
+    cp "$ROOT_DIR/target/$TARGET/release/lekhani-settings.exe" "$PORTABLE_DIR/"
+fi
 cp "$ROOT_DIR/target/$TARGET/release/lekhani.exe" "$PORTABLE_DIR/"
 if [ -f "$ROOT_DIR/target/$TARGET/release/lekhani_tsf.dll" ]; then
     cp "$ROOT_DIR/target/$TARGET/release/lekhani_tsf.dll" "$PORTABLE_DIR/"

@@ -56,6 +56,11 @@ unsafe impl Send for WindowsTray {}
 unsafe impl Sync for WindowsTray {}
 
 impl WindowsTray {
+    pub fn update_status(&self, active: bool, layout_name: &str) {
+        unsafe {
+            update_tray_tooltip(self.hwnd, active, layout_name);
+        }
+    }
     pub fn new(initial_layout: String) -> Option<Self> {
         let class_name: Vec<u16> = "LekhaniTrayClass\0".encode_utf16().collect();
 
