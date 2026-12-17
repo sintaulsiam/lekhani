@@ -3,7 +3,7 @@
 
 #![cfg(windows)]
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
@@ -29,8 +29,28 @@ use lekhani_core::{ActiveLayoutType, KeycodeMapper, MODIFIER_ALT_GR, MODIFIER_SH
 use lekhani_settings::{ConfigManager, LayoutManager};
 
 static BENGALI_ACTIVE: AtomicBool = AtomicBool::new(false);
+static HOOK_RUNNING: AtomicBool = AtomicBool::new(false);
+static TSF_ACTIVE_HWND: AtomicUsize = AtomicUsize::new(0);
+static PREFER_TSF: AtomicBool = AtomicBool::new(true);
 // 0 = F12, 1 = Ctrl+Space, 2 = Shift+Space, 3 = Right Alt / AltGr
 static TOGGLE_KEY_MODE: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_tsf_active_hwnd(hwnd: usize) {
+    TSF_ACTIVE_HWND.store(hwnd, Ordering::Relaxed);
+}
+
+fn is_live_tsf_foreground() -> bool {
+    if !PREFER_TSF.load(Ordering::Relaxed) {
+        return false;
+    }
+    let tsf_hwnd = TSF_ACTIVE_HWND.load(Ordering::Relaxed);
+    if tsf_hwnd == 0 {
+        return false;
+    }
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() as usize == tsf_hwnd
+    }
+}
 
 fn encode_toggle_key(s: &str) -> u8 {
     if s.eq_ignore_ascii_case("Ctrl+Space") {
@@ -58,6 +78,7 @@ struct HookState {
     session: lekhani_core::InputSession,
     mapper: KeycodeMapper,
     uncommitted_units: usize,
+    uncommitted_graphemes: usize,
     tray: Option<Arc<WindowsTray>>,
     active_layout_name: String,
     layout_mgr: LayoutManager,
@@ -65,6 +86,28 @@ struct HookState {
     osd_win: Option<OsdWindow>,
     config_mgr: ConfigManager,
     commit_counter: usize,
+}
+
+fn is_grapheme_backspace_foreground() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg == 0 as _ {
+            return false;
+        }
+        let mut buf = [0u16; 64];
+        let len = GetClassNameW(fg, buf.as_mut_ptr(), buf.len() as i32);
+        if len <= 0 {
+            return false;
+        }
+        let cls = String::from_utf16_lossy(&buf[..len as usize]);
+        // winit-based GPU apps (iced, egui, etc.) delete whole Unicode grapheme clusters on Backspace.
+        cls == "Window Class"
+    }
+}
+
+fn count_graphemes(text: &str) -> usize {
+    unicode_segmentation::UnicodeSegmentation::graphemes(text, true).count()
 }
 
 impl HookState {
@@ -85,11 +128,16 @@ impl HookState {
             encode_toggle_key(&config_mgr.config.general.toggle_key),
             Ordering::Relaxed,
         );
+        PREFER_TSF.store(
+            config_mgr.config.platform.windows.prefer_tsf,
+            Ordering::Relaxed,
+        );
 
         Self {
             session,
             mapper: KeycodeMapper::new(),
             uncommitted_units: 0,
+            uncommitted_graphemes: 0,
             tray: None,
             active_layout_name: initial_layout,
             layout_mgr,
@@ -114,10 +162,31 @@ impl HookState {
         let _ = self.session.save_stats(&stats_path);
     }
 
+    fn clear_uncommitted(&mut self) {
+        self.uncommitted_units = 0;
+        self.uncommitted_graphemes = 0;
+    }
+
+    fn backspace_uncommitted(&mut self) {
+        let count = if is_grapheme_backspace_foreground() {
+            self.uncommitted_graphemes
+        } else {
+            self.uncommitted_units
+        };
+        inject_backspaces(count);
+        self.clear_uncommitted();
+    }
+
+    fn replace_preedit(&mut self, text: &str) {
+        self.backspace_uncommitted();
+        self.uncommitted_units = inject_unicode_str(text);
+        self.uncommitted_graphemes = count_graphemes(text);
+    }
+
     fn reset(&mut self) {
         self.flush_learned();
         self.session.clear_context();
-        self.uncommitted_units = 0;
+        self.clear_uncommitted();
         if let Some(ref win) = self.candidate_win {
             win.hide();
         }
@@ -161,9 +230,8 @@ impl HookState {
         if self.uncommitted_units > 0 {
             if let Some(committed) = self.session.commit(self.session.get_selected_index()) {
                 self.on_commit();
-                inject_backspaces(self.uncommitted_units);
-                inject_unicode_str(&committed);
-                self.uncommitted_units = 0;
+                self.replace_preedit(&committed);
+                self.clear_uncommitted();
             }
         }
         if let Some(next_name) = self.layout_mgr.get_next_layout(&self.active_layout_name) {
@@ -185,7 +253,23 @@ pub fn is_bengali_active() -> bool {
     BENGALI_ACTIVE.load(Ordering::SeqCst)
 }
 
+pub fn set_bengali_mode_external(active: bool, layout_name: &str) {
+    BENGALI_ACTIVE.store(active, Ordering::SeqCst);
+    if !HOOK_RUNNING.load(Ordering::SeqCst) {
+        if let Ok(guard) = MODE_CALLBACK.lock() {
+            if let Some(ref cb) = *guard {
+                cb(active, layout_name);
+            }
+        }
+    }
+}
+
 pub fn toggle_bengali_mode() {
+    if !HOOK_RUNNING.load(Ordering::SeqCst) || is_live_tsf_foreground() {
+        // In TSF-owned window, toggle active TSF context via F12 (Topbar uses WS_EX_NOACTIVATE).
+        inject_vk_tap(VK_F12, false);
+        return;
+    }
     let new_state = !BENGALI_ACTIVE.load(Ordering::SeqCst);
     set_bengali_mode(new_state);
 }
@@ -293,6 +377,10 @@ pub fn reload_config() {
                 encode_toggle_key(&state.config_mgr.config.general.toggle_key),
                 Ordering::Relaxed,
             );
+            PREFER_TSF.store(
+                state.config_mgr.config.platform.windows.prefer_tsf,
+                Ordering::Relaxed,
+            );
             tracing::info!(
                 "HookState reloaded configuration: toggle_key = {}",
                 state.config_mgr.config.general.toggle_key
@@ -302,6 +390,7 @@ pub fn reload_config() {
 }
 
 pub fn flush_and_shutdown() {
+    let was_running = HOOK_RUNNING.swap(false, Ordering::SeqCst);
     if let Ok(mut guard) = HOOK_STATE.lock() {
         if let Some(ref mut state) = *guard {
             state.flush_learned();
@@ -312,28 +401,74 @@ pub fn flush_and_shutdown() {
                 osd.hide();
             }
         }
+        *guard = None;
+    }
+    if was_running {
+        unsafe {
+            if let Some(h) = HOOK_HANDLE.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                UnhookWindowsHookEx(h as HHOOK);
+            }
+            if let Some(mh) = MOUSE_HOOK_HANDLE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                UnhookWindowsHookEx(mh as HHOOK);
+            }
+        }
+    }
+}
+
+fn inject_vk_tap(vk: u16, with_ctrl: bool) {
+    let mut inputs: Vec<INPUT> = Vec::with_capacity(4);
+    let push_key = |v: &mut Vec<INPUT>, key: u16, flags: u32| {
+        v.push(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: key,
+                    wScan: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: LEKHANI_EXTRA_INFO,
+                },
+            },
+        });
+    };
+    if with_ctrl {
+        push_key(&mut inputs, VK_CONTROL, 0);
+    }
+    push_key(&mut inputs, vk, 0);
+    push_key(&mut inputs, vk, KEYEVENTF_KEYUP);
+    if with_ctrl {
+        push_key(&mut inputs, VK_CONTROL, KEYEVENTF_KEYUP);
     }
     unsafe {
-        if let Some(h) = *HOOK_HANDLE.lock().unwrap_or_else(|e| e.into_inner()) {
-            UnhookWindowsHookEx(h as HHOOK);
-        }
-        if let Some(mh) = *MOUSE_HOOK_HANDLE.lock().unwrap_or_else(|e| e.into_inner()) {
-            UnhookWindowsHookEx(mh as HHOOK);
-        }
+        windows_sys::Win32::UI::Input::KeyboardAndMouse::SendInput(
+            inputs.len() as u32,
+            inputs.as_mut_ptr(),
+            std::mem::size_of::<INPUT>() as i32,
+        );
     }
 }
 
 /// Commit candidate by explicit index (e.g. from mouse click or shortcut)
 pub fn commit_candidate_by_index(idx: usize) {
+    if is_live_tsf_foreground() {
+        if idx < 5 {
+            // Forward click selection to active TSF TIP via Ctrl+(1..5)
+            inject_vk_tap(0x31 + idx as u16, true);
+        }
+        return;
+    }
     if let Ok(mut guard) = HOOK_STATE.lock() {
         if let Some(ref mut state) = *guard {
             let candidates = state.session.get_candidates();
             if idx < candidates.len() {
                 if let Some(committed) = state.session.commit(idx) {
                     state.on_commit();
-                    inject_backspaces(state.uncommitted_units);
-                    inject_unicode_str(&committed);
-                    state.uncommitted_units = 0;
+                    state.replace_preedit(&committed);
+                    state.clear_uncommitted();
                     if state
                         .config_mgr
                         .config
@@ -356,8 +491,11 @@ pub fn commit_candidate_by_index(idx: usize) {
 }
 
 pub fn spawn_windows_hook(initial_layout: String, tray: Option<Arc<WindowsTray>>) {
-    let cand_win = CandidateWindow::new();
-    let osd_win = OsdWindow::new();
+    if HOOK_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let cand_win = CandidateWindow::ensure_global();
+    let osd_win = OsdWindow::ensure_global();
     {
         let mut state = HookState::new(initial_layout.clone());
         state.tray = tray;
@@ -432,7 +570,7 @@ unsafe extern "system" fn win_event_foreground_proc(
             if state.uncommitted_units > 0 || state.session.is_prediction_mode() {
                 state.session.commit(state.session.get_selected_index());
                 state.on_commit();
-                state.uncommitted_units = 0;
+                state.clear_uncommitted();
                 if let Some(ref win) = state.candidate_win {
                     win.hide();
                 }
@@ -492,7 +630,7 @@ unsafe extern "system" fn low_level_mouse_proc(
                 if state.uncommitted_units > 0 || state.session.is_prediction_mode() {
                     state.session.commit(state.session.get_selected_index());
                     state.on_commit();
-                    state.uncommitted_units = 0;
+                    state.clear_uncommitted();
                     if let Some(ref win) = state.candidate_win {
                         win.hide();
                     }
@@ -530,6 +668,11 @@ unsafe extern "system" fn low_level_keyboard_proc(
     if vk == VK_ESCAPE && crate::win_topbar::is_dropdown_visible() {
         crate::win_topbar::dismiss_dropdown();
         return 1;
+    }
+
+    // Only yield keystrokes when a live, newly-built Lekhani TSF TIP owns the current foreground window.
+    if is_live_tsf_foreground() {
+        return CallNextHookEx(0 as _, n_code, w_param, l_param);
     }
 
     let is_alt_gr = (GetKeyState(VK_RMENU as i32) & 0x8000u16 as i16) != 0;
@@ -635,7 +778,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
             if vk == VK_LEFT || vk == VK_RIGHT {
                 state.session.commit(state.session.get_selected_index());
                 state.on_commit();
-                state.uncommitted_units = 0;
+                state.clear_uncommitted();
                 if let Some(ref win) = state.candidate_win {
                     win.hide();
                 }
@@ -659,8 +802,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
                 }
                 let candidate = state.session.get_preedit_text();
                 if !candidate.is_empty() {
-                    inject_backspaces(state.uncommitted_units);
-                    state.uncommitted_units = inject_unicode_str(&candidate);
+                    state.replace_preedit(&candidate);
                 }
                 let aux = state.session.get_auxiliary_text();
                 state.update_candidate_window(
@@ -679,8 +821,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
                 }
                 let candidate = state.session.get_preedit_text();
                 if !candidate.is_empty() {
-                    inject_backspaces(state.uncommitted_units);
-                    state.uncommitted_units = inject_unicode_str(&candidate);
+                    state.replace_preedit(&candidate);
                 }
                 let aux = state.session.get_auxiliary_text();
                 state.update_candidate_window(
@@ -760,10 +901,9 @@ unsafe extern "system" fn low_level_keyboard_proc(
     if vk == VK_BACK {
         if state.uncommitted_units > 0 {
             state.session.process_backspace();
-            inject_backspaces(state.uncommitted_units);
             let candidate = state.session.get_preedit_text();
             if !candidate.is_empty() {
-                state.uncommitted_units = inject_unicode_str(&candidate);
+                state.replace_preedit(&candidate);
                 if state.session.active_layout_type == ActiveLayoutType::Phonetic {
                     let aux = state.session.get_auxiliary_text();
                     state.update_candidate_window(
@@ -773,7 +913,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
                     );
                 }
             } else {
-                state.uncommitted_units = 0;
+                state.backspace_uncommitted();
                 if let Some(ref win) = state.candidate_win {
                     win.hide();
                 }
@@ -793,7 +933,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
         if state.uncommitted_units > 0 {
             state.session.commit(state.session.get_selected_index());
             state.on_commit();
-            state.uncommitted_units = 0;
+            state.clear_uncommitted();
             inject_unicode_str(" ");
             if state
                 .config_mgr
@@ -851,7 +991,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
         if state.uncommitted_units > 0 {
             state.session.commit(state.session.get_selected_index());
             state.on_commit();
-            state.uncommitted_units = 0;
+            state.clear_uncommitted();
             if let Some(ref win) = state.candidate_win {
                 win.hide();
             }
@@ -881,10 +1021,10 @@ unsafe extern "system" fn low_level_keyboard_proc(
         crate::win_topbar::dismiss_dropdown();
         if state.uncommitted_units > 0 || state.session.is_prediction_mode() {
             if state.uncommitted_units > 0 {
-                inject_backspaces(state.uncommitted_units);
+                state.backspace_uncommitted();
             }
             state.session.clear_context();
-            state.uncommitted_units = 0;
+            state.clear_uncommitted();
             if let Some(ref win) = state.candidate_win {
                 win.hide();
             }
@@ -926,8 +1066,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
         if consumed {
             let candidate = state.session.get_preedit_text();
             if !candidate.is_empty() {
-                inject_backspaces(state.uncommitted_units);
-                state.uncommitted_units = inject_unicode_str(&candidate);
+                state.replace_preedit(&candidate);
                 if state.session.active_layout_type == ActiveLayoutType::Phonetic {
                     let aux = state.session.get_auxiliary_text();
                     state.update_candidate_window(
@@ -943,7 +1082,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
         } else if state.uncommitted_units > 0 {
             state.session.commit(state.session.get_selected_index());
             state.on_commit();
-            state.uncommitted_units = 0;
+            state.clear_uncommitted();
             if let Some(ref win) = state.candidate_win {
                 win.hide();
             }
@@ -951,7 +1090,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
     } else if state.uncommitted_units > 0 {
         state.session.commit(state.session.get_selected_index());
         state.on_commit();
-        state.uncommitted_units = 0;
+        state.clear_uncommitted();
         if let Some(ref win) = state.candidate_win {
             win.hide();
         }

@@ -5,7 +5,8 @@
 
 use std::ffi::c_void;
 use windows_sys::core::{GUID, HRESULT};
-use windows_sys::Win32::Foundation::{BOOL, LPARAM, WPARAM};
+use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::HKL;
 
 pub const S_OK: HRESULT = 0;
 pub const S_FALSE: HRESULT = 1;
@@ -19,21 +20,33 @@ pub const CLASS_E_NOAGGREGATION: HRESULT = 0x80040110_u32 as i32;
 pub const IID_IUNKNOWN: GUID = GUID::from_u128(0x00000000_0000_0000_c000_000000000046);
 pub const IID_ICLASSFACTORY: GUID = GUID::from_u128(0x00000001_0000_0000_c000_000000000046);
 
-// TSF Interface IIDs
+// TSF Interface IIDs (verified against Windows SDK / windows-0.62 metadata)
 pub const IID_ITFTEXTINPUTPROCESSOR: GUID = GUID::from_u128(0xaa80e7f7_2021_11d2_93e0_0060b067b86e);
 pub const IID_ITFTEXTINPUTPROCESSOREX: GUID =
     GUID::from_u128(0xa99b7b7e_0c8d_44db_8892_1084227f2c20);
 pub const IID_ITFKEYEVENTSINK: GUID = GUID::from_u128(0x3d61bf11_acff_428f_a87f_9007357d6457);
 pub const IID_ITFCOMPOSITIONSINK: GUID = GUID::from_u128(0xd7540241_f9a1_4364_befc_dbcd2c4395b7);
-pub const IID_ITFTHREADMGREVENTSINK: GUID = GUID::from_u128(0x08466369_00e2_43dd_b43d_5382920b22a7);
+pub const IID_ITFTHREADMGREVENTSINK: GUID = GUID::from_u128(0xaa80e80e_2021_11d2_93e0_0060b067b86e);
 pub const IID_ITFTHREADMGR: GUID = GUID::from_u128(0xaa80e7f0_2021_11d2_93e0_0060b067b86e);
 pub const IID_ITFKEYSTROKEMGR: GUID = GUID::from_u128(0xaaa274aa_2020_11d2_93e0_0060b067b86e);
 pub const IID_ITFCONTEXT: GUID = GUID::from_u128(0xaa80e7fd_2021_11d2_93e0_0060b067b86e);
+pub const IID_ITFCONTEXTVIEW: GUID = GUID::from_u128(0x2433bf8e_0f9b_435c_ba2c_180611978c30);
 pub const IID_ITFEDITSESSION: GUID = GUID::from_u128(0xaa80e803_2021_11d2_93e0_0060b067b86e);
 pub const IID_ITFRANGE: GUID = GUID::from_u128(0xaa80e7ff_2021_11d2_93e0_0060b067b86e);
 pub const IID_ITFCOMPOSITION: GUID = GUID::from_u128(0x20168d11_5a76_4a5b_a61b_2577314b55e3);
 pub const IID_ITFCONTEXTCOMPOSITION: GUID = GUID::from_u128(0xd40c8aae_ac92_4fc7_9a11_0ee0e23aa39b);
 pub const IID_ITFINSERTATSELECTION: GUID = GUID::from_u128(0x55ce4538_a6f4_41b1_a753_367322c6db55);
+pub const IID_ITFINPUTPROCESSORPROFILES: GUID =
+    GUID::from_u128(0x1f02b6c5_7842_4ee6_8a0b_9a24183a95ca);
+pub const IID_ITFCATEGORYMGR: GUID = GUID::from_u128(0xc3acefb5_f69d_4905_938f_fcadcf4be830);
+
+// TSF Capability Category GUIDs
+pub const GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT: GUID =
+    GUID::from_u128(0x13a016df_560b_46cd_947a_4c3af1e0e35d);
+pub const GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT: GUID =
+    GUID::from_u128(0x25504fb4_7bab_4bc1_9c69_cf81890f0ef5);
+pub const GUID_TFCAT_TIPCAP_UIELEMENTENABLED: GUID =
+    GUID::from_u128(0x49d2f9cf_1f5e_11d7_a6d3_00065b84435c);
 
 pub type TfClientId = u32;
 pub type TfEditCookie = u32;
@@ -95,6 +108,26 @@ pub struct ITfCompositionSinkVtbl {
 }
 
 #[repr(C)]
+pub struct ITfKeystrokeMgrVtbl {
+    pub parent: IUnknownVtbl,
+    pub AdviseKeyEventSink:
+        unsafe extern "system" fn(*mut c_void, TfClientId, *mut c_void, BOOL) -> HRESULT,
+    pub UnadviseKeyEventSink: unsafe extern "system" fn(*mut c_void, TfClientId) -> HRESULT,
+    pub GetForeground: usize,
+    pub TestKeyDown: usize,
+    pub TestKeyUp: usize,
+    pub KeyDown: usize,
+    pub KeyUp: usize,
+    pub GetPreservedKey: usize,
+    pub IsPreservedKey: usize,
+    pub PreserveKey: usize,
+    pub UnpreserveKey: usize,
+    pub SetPreservedKeyDescription: usize,
+    pub GetPreservedKeyDescription: usize,
+    pub SimulatePreservedKey: usize,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct TF_SELECTIONSTYLE {
     pub ase: i32,
@@ -129,6 +162,20 @@ pub struct ITfContextVtbl {
     ) -> HRESULT,
     pub SetSelection:
         unsafe extern "system" fn(*mut c_void, TfEditCookie, u32, *const TF_SELECTION) -> HRESULT,
+    pub GetStart: unsafe extern "system" fn(*mut c_void, TfEditCookie, *mut *mut c_void) -> HRESULT,
+    pub GetEnd: unsafe extern "system" fn(*mut c_void, TfEditCookie, *mut *mut c_void) -> HRESULT,
+    pub GetActiveView: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT,
+}
+
+#[repr(C)]
+pub struct ITfContextViewVtbl {
+    pub parent: IUnknownVtbl,
+    pub GetRangeFromPoint:
+        unsafe extern "system" fn(*mut c_void, u32, *const POINT, u32, *mut *mut c_void) -> HRESULT,
+    pub GetTextExt:
+        unsafe extern "system" fn(*mut c_void, u32, *mut c_void, *mut RECT, *mut BOOL) -> HRESULT,
+    pub GetScreenExt: unsafe extern "system" fn(*mut c_void, *mut RECT) -> HRESULT,
+    pub GetWnd: unsafe extern "system" fn(*mut c_void, *mut HWND) -> HRESULT,
 }
 
 #[repr(C)]
@@ -209,6 +256,54 @@ pub struct ITfInsertAtSelectionVtbl {
         i32,
         *mut *mut c_void,
     ) -> HRESULT,
+}
+
+#[repr(C)]
+pub struct ITfInputProcessorProfilesVtbl {
+    pub parent: IUnknownVtbl,
+    pub Register: unsafe extern "system" fn(*mut c_void, *const GUID) -> HRESULT,
+    pub Unregister: unsafe extern "system" fn(*mut c_void, *const GUID) -> HRESULT,
+    pub AddLanguageProfile: unsafe extern "system" fn(
+        *mut c_void,
+        *const GUID,
+        u16,
+        *const GUID,
+        *const u16,
+        u32,
+        *const u16,
+        u32,
+        u32,
+    ) -> HRESULT,
+    pub RemoveLanguageProfile:
+        unsafe extern "system" fn(*mut c_void, *const GUID, u16, *const GUID) -> HRESULT,
+    pub EnumInputProcessorInfo: usize,
+    pub GetDefaultLanguageProfile: usize,
+    pub SetDefaultLanguageProfile: usize,
+    pub ActivateLanguageProfile:
+        unsafe extern "system" fn(*mut c_void, *const GUID, u16, *const GUID) -> HRESULT,
+    pub GetActiveLanguageProfile: usize,
+    pub GetLanguageProfileDescription: usize,
+    pub GetCurrentLanguage: usize,
+    pub ChangeCurrentLanguage: usize,
+    pub GetLanguageList: usize,
+    pub EnumLanguageProfiles: usize,
+    pub EnableLanguageProfile:
+        unsafe extern "system" fn(*mut c_void, *const GUID, u16, *const GUID, BOOL) -> HRESULT,
+    pub IsEnabledLanguageProfile:
+        unsafe extern "system" fn(*mut c_void, *const GUID, u16, *const GUID, *mut BOOL) -> HRESULT,
+    pub EnableLanguageProfileByDefault:
+        unsafe extern "system" fn(*mut c_void, *const GUID, u16, *const GUID, BOOL) -> HRESULT,
+    pub SubstituteKeyboardLayout:
+        unsafe extern "system" fn(*mut c_void, *const GUID, u16, *const GUID, HKL) -> HRESULT,
+}
+
+#[repr(C)]
+pub struct ITfCategoryMgrVtbl {
+    pub parent: IUnknownVtbl,
+    pub RegisterCategory:
+        unsafe extern "system" fn(*mut c_void, *const GUID, *const GUID, *const GUID) -> HRESULT,
+    pub UnregisterCategory:
+        unsafe extern "system" fn(*mut c_void, *const GUID, *const GUID, *const GUID) -> HRESULT,
 }
 
 pub const TF_ES_ASYNCDONTCARE: u32 = 0x0;

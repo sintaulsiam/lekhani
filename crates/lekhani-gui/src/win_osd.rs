@@ -121,7 +121,21 @@ unsafe fn apply_dwm_osd_styling(hwnd: HWND, dark: bool, is_bengali: bool) -> boo
 }
 
 impl OsdWindow {
+    pub fn ensure_global() -> Option<Self> {
+        if let Some(hwnd) = *OSD_HWND.lock().unwrap_or_else(|e| e.into_inner()) {
+            if hwnd != 0 {
+                return Some(Self { hwnd: hwnd as HWND });
+            }
+        }
+        Self::new()
+    }
+
     pub fn new() -> Option<Self> {
+        if let Some(hwnd) = *OSD_HWND.lock().unwrap_or_else(|e| e.into_inner()) {
+            if hwnd != 0 {
+                return Some(Self { hwnd: hwnd as HWND });
+            }
+        }
         let (tx, rx) = std::sync::mpsc::channel::<Option<usize>>();
         std::thread::spawn(move || unsafe {
             use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;

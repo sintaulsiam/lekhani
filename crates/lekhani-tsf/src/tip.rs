@@ -1,22 +1,91 @@
 //! Lekhani Text Input Processor (TIP) Core COM Implementation
+//! Supports ITfTextInputProcessorEx, ITfKeyEventSink, ITfCompositionSink,
+//! OnceLock-shared language models, ITfContextView::GetTextExt caret positioning,
+//! and out-of-process Candidate/Topbar/OSD IPC with `lekhani-gui.exe`.
 
 #![cfg(windows)]
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 use windows_sys::core::{GUID, HRESULT};
-use windows_sys::Win32::Foundation::{BOOL, LPARAM, WPARAM};
+use windows_sys::Win32::Foundation::{BOOL, LPARAM, RECT, WPARAM};
+use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_BACK, VK_DOWN, VK_ESCAPE, VK_F12, VK_LEFT, VK_OEM_1, VK_OEM_2, VK_OEM_3,
+    GetKeyState, GetKeyboardState, ToUnicode, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_ESCAPE,
+    VK_F12, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_OEM_1, VK_OEM_2, VK_OEM_3,
     VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS,
-    VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, GetForegroundWindow, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SMTO_BLOCK,
+    WM_COPYDATA,
 };
 
 use crate::com::*;
 use crate::guid::guid_eq;
-use lekhani_core::{InputSession, KeycodeMapper};
-use lekhani_settings::{ConfigManager, LayoutManager};
+use lekhani_core::{
+    ActiveLayoutType, InputSession, KeycodeMapper, MODIFIER_ALT_GR, MODIFIER_SHIFT,
+};
+use lekhani_settings::{ConfigManager, LayoutManager, TsfIpcMessage};
+
+struct SharedTipResources {
+    config_mgr: ConfigManager,
+    layout_mgr: LayoutManager,
+    session_template: InputSession,
+}
+
+static SHARED_RESOURCES: OnceLock<RwLock<SharedTipResources>> = OnceLock::new();
+
+fn get_shared_resources() -> &'static RwLock<SharedTipResources> {
+    SHARED_RESOURCES.get_or_init(|| {
+        let config_mgr = ConfigManager::new();
+        let mut layout_mgr = LayoutManager::new();
+        layout_mgr.discover_layouts(
+            ConfigManager::get_system_layout_dir(),
+            config_mgr.get_user_layout_dir(),
+        );
+        let active_name = config_mgr.config.general.active_layout.clone();
+        let session_template =
+            lekhani_settings::init_session_from_config(&config_mgr, &layout_mgr, &active_name);
+        RwLock::new(SharedTipResources {
+            config_mgr,
+            layout_mgr,
+            session_template,
+        })
+    })
+}
+
+fn send_tsf_ipc(msg: &TsfIpcMessage) {
+    let Ok(payload) = serde_json::to_vec(msg) else {
+        return;
+    };
+    let title: Vec<u16> = lekhani_settings::WINDOWS_TSF_IPC_WINDOW
+        .encode_utf16()
+        .collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if hwnd == 0 as _ {
+            return;
+        }
+        let cds = COPYDATASTRUCT {
+            dwData: lekhani_settings::WINDOWS_TSF_IPC_MAGIC,
+            cbData: payload.len() as u32,
+            lpData: payload.as_ptr() as *mut c_void,
+        };
+        let mut result: usize = 0;
+        SendMessageTimeoutW(
+            hwnd,
+            WM_COPYDATA,
+            0,
+            &cds as *const _ as LPARAM,
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            30,
+            &mut result,
+        );
+    }
+}
 
 #[repr(C)]
 pub struct LekhaniTextInputProcessor {
@@ -35,7 +104,27 @@ pub struct TipInner {
     pub bengali_active: bool,
     pub active_composition: *mut c_void,
     pub config_mgr: ConfigManager,
+    pub layout_mgr: LayoutManager,
+    pub active_layout_name: String,
     pub commit_counter: usize,
+    pub last_config_check: Instant,
+}
+
+impl Drop for TipInner {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.active_composition.is_null() {
+                let c_vtbl = *(self.active_composition as *const *const IUnknownVtbl);
+                ((*c_vtbl).Release)(self.active_composition);
+                self.active_composition = std::ptr::null_mut();
+            }
+            if !self.thread_mgr.is_null() {
+                let tm_vtbl = *(self.thread_mgr as *const *const IUnknownVtbl);
+                ((*tm_vtbl).Release)(self.thread_mgr);
+                self.thread_mgr = std::ptr::null_mut();
+            }
+        }
+    }
 }
 
 impl TipInner {
@@ -52,19 +141,73 @@ impl TipInner {
             self.flush_learned();
         }
     }
+
+    fn set_layout(&mut self, layout_name: &str) {
+        if let Some(info) = self.layout_mgr.get_layout(layout_name) {
+            if let Some(json) = self.layout_mgr.load_layout_json(layout_name) {
+                let layout_type = if info.layout_type == "fixed" {
+                    ActiveLayoutType::Fixed
+                } else {
+                    ActiveLayoutType::Phonetic
+                };
+                self.session.set_layout(layout_type, &json);
+                self.active_layout_name = layout_name.to_string();
+                self.config_mgr.config.general.active_layout = layout_name.to_string();
+                self.config_mgr.config.apply_to_session(&mut self.session);
+            }
+        }
+    }
+
+    fn sync_config_if_needed(&mut self, force: bool) {
+        if !force && self.last_config_check.elapsed() < Duration::from_millis(250) {
+            return;
+        }
+        self.last_config_check = Instant::now();
+        if self.config_mgr.check_and_reload() {
+            self.config_mgr.config.apply_to_session(&mut self.session);
+            let desired = self.config_mgr.config.general.active_layout.clone();
+            if desired != self.active_layout_name {
+                self.set_layout(&desired);
+            }
+        }
+    }
+
+    fn build_candidate_ipc(&self, anchor_rect: Option<[i32; 4]>) -> Option<TsfIpcMessage> {
+        if self.session.active_layout_type != ActiveLayoutType::Phonetic {
+            return None;
+        }
+        let cands = self.session.get_candidates();
+        if cands.is_empty() {
+            return None;
+        }
+        let aux = if self.session.is_prediction_mode() {
+            String::new()
+        } else {
+            self.session.get_auxiliary_text()
+        };
+        Some(TsfIpcMessage::ShowCandidates {
+            aux,
+            candidates: cands.iter().take(5).cloned().collect(),
+            selected: self.session.get_selected_index(),
+            horizontal: self.config_mgr.config.ui.horizontal_candidates,
+            anchor_rect,
+        })
+    }
 }
 
 impl LekhaniTextInputProcessor {
     pub fn new() -> *mut Self {
-        let config_mgr = ConfigManager::new();
-        let mut layout_mgr = LayoutManager::new();
-        layout_mgr.discover_layouts(
-            ConfigManager::get_system_layout_dir(),
-            config_mgr.get_user_layout_dir(),
-        );
-        let active_name = &config_mgr.config.general.active_layout;
-        let session =
-            lekhani_settings::init_session_from_config(&config_mgr, &layout_mgr, active_name);
+        let (config_mgr, layout_mgr, session) = {
+            let lock = get_shared_resources()
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
+            (
+                lock.config_mgr.clone(),
+                lock.layout_mgr.clone(),
+                lock.session_template.clone(),
+            )
+        };
+        let active_layout_name = config_mgr.config.general.active_layout.clone();
 
         let inner = TipInner {
             thread_mgr: std::ptr::null_mut(),
@@ -74,7 +217,10 @@ impl LekhaniTextInputProcessor {
             bengali_active: true,
             active_composition: std::ptr::null_mut(),
             config_mgr,
+            layout_mgr,
+            active_layout_name,
             commit_counter: 0,
+            last_config_check: Instant::now(),
         };
 
         let obj = Box::new(Self {
@@ -234,34 +380,176 @@ unsafe extern "system" fn tip_activate_ex(
     tid: TfClientId,
     _dw_flags: u32,
 ) -> HRESULT {
+    if ptim.is_null() {
+        return E_INVALIDARG;
+    }
     let p_this = this as *mut LekhaniTextInputProcessor;
-    if let Ok(mut inner) = (*p_this).inner.lock() {
+    let key_sink = &mut (*p_this).lp_key_sink_vtbl as *mut _ as *mut c_void;
+
+    // Retain ThreadMgr and advise ITfKeyEventSink so Windows routes keystrokes here.
+    let tm_unk = *(ptim as *const *const IUnknownVtbl);
+    ((*tm_unk).AddRef)(ptim);
+
+    let mut key_mgr: *mut c_void = std::ptr::null_mut();
+    if ((*tm_unk).QueryInterface)(ptim, &IID_ITFKEYSTROKEMGR, &mut key_mgr) == S_OK
+        && !key_mgr.is_null()
+    {
+        let km_vtbl = *(key_mgr as *const *const ITfKeystrokeMgrVtbl);
+        let _ = ((*km_vtbl).AdviseKeyEventSink)(key_mgr, tid, key_sink, 1);
+        ((*km_vtbl).parent.Release)(key_mgr);
+    }
+
+    let mode_msg = {
+        let mut inner = (*p_this).inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !inner.thread_mgr.is_null() {
+            let prev_vtbl = *(inner.thread_mgr as *const *const IUnknownVtbl);
+            ((*prev_vtbl).Release)(inner.thread_mgr);
+        }
         inner.thread_mgr = ptim;
         inner.client_id = tid;
-    }
+        inner.sync_config_if_needed(true);
+        TsfIpcMessage::ModeChanged {
+            is_bengali: inner.bengali_active,
+            layout_name: inner.active_layout_name.clone(),
+            show_osd: false,
+        }
+    };
+    let fg_now = GetForegroundWindow() as usize;
+    send_tsf_ipc(&TsfIpcMessage::TipFocus {
+        fg_hwnd: fg_now,
+        active: fg_now != 0,
+    });
+    send_tsf_ipc(&mode_msg);
+
     tracing::info!("Lekhani TSF TIP Activated with ClientId: {}", tid);
     S_OK
 }
 
 unsafe extern "system" fn tip_deactivate(this: *mut c_void) -> HRESULT {
     let p_this = this as *mut LekhaniTextInputProcessor;
-    if let Ok(mut inner) = (*p_this).inner.lock() {
+    let (ptim, tid) = {
+        let mut inner = (*p_this).inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.flush_learned();
+        if !inner.active_composition.is_null() {
+            let c_vtbl = *(inner.active_composition as *const *const IUnknownVtbl);
+            ((*c_vtbl).Release)(inner.active_composition);
+            inner.active_composition = std::ptr::null_mut();
+        }
+        inner.session.clear_context();
+        let tm = inner.thread_mgr;
+        let id = inner.client_id;
         inner.thread_mgr = std::ptr::null_mut();
         inner.client_id = 0;
-        inner.session.clear_context();
+        (tm, id)
+    };
+
+    if !ptim.is_null() {
+        let tm_unk = *(ptim as *const *const IUnknownVtbl);
+        if tid != 0 {
+            let mut key_mgr: *mut c_void = std::ptr::null_mut();
+            if ((*tm_unk).QueryInterface)(ptim, &IID_ITFKEYSTROKEMGR, &mut key_mgr) == S_OK
+                && !key_mgr.is_null()
+            {
+                let km_vtbl = *(key_mgr as *const *const ITfKeystrokeMgrVtbl);
+                let _ = ((*km_vtbl).UnadviseKeyEventSink)(key_mgr, tid);
+                ((*km_vtbl).parent.Release)(key_mgr);
+            }
+        }
+        ((*tm_unk).Release)(ptim);
     }
+
+    send_tsf_ipc(&TsfIpcMessage::TipFocus {
+        fg_hwnd: 0,
+        active: false,
+    });
+    send_tsf_ipc(&TsfIpcMessage::HideCandidates);
     tracing::info!("Lekhani TSF TIP Deactivated");
     S_OK
 }
 
 // ── ITfKeyEventSink Implementations ──────────────────────────────────────────
 
-unsafe extern "system" fn key_sink_on_set_focus(
-    _this: *mut c_void,
-    _f_foreground: BOOL,
-) -> HRESULT {
+unsafe extern "system" fn key_sink_on_set_focus(this: *mut c_void, f_foreground: BOOL) -> HRESULT {
+    let offset = std::mem::offset_of!(LekhaniTextInputProcessor, lp_key_sink_vtbl);
+    let base = (this as *mut u8).sub(offset) as *mut LekhaniTextInputProcessor;
+
+    let msgs = {
+        let mut inner = (*base).inner.lock().unwrap_or_else(|e| e.into_inner());
+        if f_foreground == 0 {
+            inner.session.clear_context();
+            [
+                TsfIpcMessage::TipFocus {
+                    fg_hwnd: 0,
+                    active: false,
+                },
+                TsfIpcMessage::HideCandidates,
+            ]
+        } else {
+            inner.sync_config_if_needed(true);
+            let fg_now = GetForegroundWindow() as usize;
+            [
+                TsfIpcMessage::TipFocus {
+                    fg_hwnd: fg_now,
+                    active: fg_now != 0,
+                },
+                TsfIpcMessage::ModeChanged {
+                    is_bengali: inner.bengali_active,
+                    layout_name: inner.active_layout_name.clone(),
+                    show_osd: false,
+                },
+            ]
+        }
+    };
+
+    for m in &msgs {
+        send_tsf_ipc(m);
+    }
     S_OK
+}
+
+struct KeyMods {
+    is_alt_gr: bool,
+    real_ctrl: bool,
+    real_alt: bool,
+    shift: bool,
+    win: bool,
+    caps: bool,
+}
+
+unsafe fn read_key_mods() -> KeyMods {
+    let is_alt_gr = (GetKeyState(VK_RMENU as i32) & 0x8000u16 as i16) != 0;
+    let l_ctrl = (GetKeyState(VK_LCONTROL as i32) & 0x8000u16 as i16) != 0;
+    let r_ctrl = (GetKeyState(VK_RCONTROL as i32) & 0x8000u16 as i16) != 0;
+    let l_alt = (GetKeyState(VK_LMENU as i32) & 0x8000u16 as i16) != 0;
+    let shift = (GetKeyState(VK_SHIFT as i32) & 0x8000u16 as i16) != 0;
+    let win = ((GetKeyState(VK_LWIN as i32) | GetKeyState(VK_RWIN as i32)) & 0x8000u16 as i16) != 0;
+    let caps = (GetKeyState(VK_CAPITAL as i32) & 1) != 0;
+    KeyMods {
+        is_alt_gr,
+        real_ctrl: r_ctrl || (l_ctrl && !is_alt_gr),
+        real_alt: l_alt,
+        shift,
+        win,
+        caps,
+    }
+}
+
+fn is_toggle_key(vk: u16, mods: &KeyMods, toggle_cfg: &str) -> bool {
+    if toggle_cfg.eq_ignore_ascii_case("Ctrl+Space") {
+        (vk == VK_SPACE && mods.real_ctrl && !mods.real_alt && !mods.win)
+            || (vk == VK_F12 && !mods.real_ctrl && !mods.shift && !mods.real_alt && !mods.win)
+    } else if toggle_cfg.eq_ignore_ascii_case("Shift+Space") {
+        (vk == VK_SPACE && mods.shift && !mods.real_ctrl && !mods.real_alt && !mods.win)
+            || (vk == VK_F12 && !mods.real_ctrl && !mods.shift && !mods.real_alt && !mods.win)
+    } else if toggle_cfg.eq_ignore_ascii_case("Right Alt")
+        || toggle_cfg.eq_ignore_ascii_case("AltGr")
+    {
+        (vk == VK_RMENU && !mods.real_ctrl && !mods.win)
+            || (vk == VK_F12 && !mods.real_ctrl && !mods.shift && !mods.real_alt && !mods.win)
+    } else {
+        (vk == VK_F12 && !mods.real_ctrl && !mods.shift && !mods.real_alt && !mods.win)
+            || (vk == VK_SPACE && mods.real_ctrl && !mods.real_alt && !mods.win)
+    }
 }
 
 unsafe extern "system" fn key_sink_on_test_key_down(
@@ -277,45 +565,77 @@ unsafe extern "system" fn key_sink_on_test_key_down(
 
     let offset = std::mem::offset_of!(LekhaniTextInputProcessor, lp_key_sink_vtbl);
     let base = (this as *mut u8).sub(offset) as *mut LekhaniTextInputProcessor;
-
     let vk = w_param as u16;
-    let is_toggle = vk == VK_F12;
+    let mods = read_key_mods();
 
-    if let Ok(inner) = (*base).inner.lock() {
-        if is_toggle {
+    let mut inner = (*base).inner.lock().unwrap_or_else(|e| e.into_inner());
+    inner.sync_config_if_needed(false);
+
+    if vk == VK_F12 && (mods.real_ctrl || mods.shift) && !mods.real_alt && !mods.win {
+        *pf_eaten = 1;
+        return S_OK;
+    }
+
+    if is_toggle_key(vk, &mods, &inner.config_mgr.config.general.toggle_key) {
+        *pf_eaten = 1;
+        return S_OK;
+    }
+
+    if !inner.bengali_active {
+        *pf_eaten = 0;
+        return S_OK;
+    }
+
+    if mods.real_ctrl && !mods.real_alt && !mods.shift && !mods.win && (0x31..=0x35).contains(&vk) {
+        let target_idx = (vk - 0x31) as usize;
+        if target_idx < inner.session.get_candidates().len().min(5) {
             *pf_eaten = 1;
             return S_OK;
         }
+    }
 
-        if inner.bengali_active {
-            // Desktop rule: Left and Right arrow keys MUST move the cursor in the host app,
-            // never cycle candidates or block caret movement.
-            if vk == VK_LEFT || vk == VK_RIGHT {
-                *pf_eaten = 0;
-                return S_OK;
-            }
+    if mods.real_ctrl || mods.real_alt || mods.win {
+        *pf_eaten = 0;
+        return S_OK;
+    }
 
-            if inner.session.is_active() {
-                let shift_down = (GetKeyState(VK_SHIFT as i32) & 0x8000u16 as i16) != 0;
-                if !shift_down && (0x31..=0x35).contains(&vk) {
-                    *pf_eaten = 1;
-                    return S_OK;
-                }
-                match vk {
-                    VK_BACK | VK_RETURN | VK_SPACE | VK_ESCAPE | VK_TAB | VK_DOWN | VK_UP => {
-                        *pf_eaten = 1;
-                        return S_OK;
-                    }
-                    _ => {}
-                }
-            }
+    if vk == VK_LEFT || vk == VK_RIGHT {
+        *pf_eaten = 0;
+        return S_OK;
+    }
 
-            let shift_down = (GetKeyState(VK_SHIFT as i32) & 0x8000u16 as i16) != 0;
-            if map_vk(vk, shift_down).is_some() {
+    let composing = !inner.active_composition.is_null() || inner.session.is_active();
+    if composing {
+        if !mods.shift && (0x31..=0x35).contains(&vk) {
+            *pf_eaten = 1;
+            return S_OK;
+        }
+        match vk {
+            VK_BACK | VK_RETURN | VK_SPACE | VK_ESCAPE | VK_TAB | VK_DOWN | VK_UP => {
                 *pf_eaten = 1;
                 return S_OK;
             }
+            _ => {}
         }
+    }
+
+    if inner.session.is_prediction_mode() {
+        match vk {
+            VK_TAB | VK_DOWN | VK_UP => {
+                *pf_eaten = 1;
+                return S_OK;
+            }
+            VK_SPACE | VK_RETURN if inner.session.is_prediction_navigated() => {
+                *pf_eaten = 1;
+                return S_OK;
+            }
+            _ => {}
+        }
+    }
+
+    if vk_to_char(vk, mods.shift, mods.caps).is_some() {
+        *pf_eaten = 1;
+        return S_OK;
     }
 
     *pf_eaten = 0;
@@ -337,6 +657,7 @@ struct LekhaniEditSession {
     comp_ptr: *mut *mut c_void,
     text_utf16: Vec<u16>,
     kind: EditSessionKind,
+    anchor_out: *mut Option<[i32; 4]>,
 }
 
 static EDIT_SESSION_VTBL: ITfEditSessionVtbl = ITfEditSessionVtbl {
@@ -397,6 +718,36 @@ unsafe fn collapse_and_select_end(ctx: *mut c_void, ec: TfEditCookie, range: *mu
     let _ = ((*ctx_vtbl).SetSelection)(ctx, ec, 1, &sel);
 }
 
+unsafe fn query_range_ext(
+    ctx: *mut c_void,
+    ec: TfEditCookie,
+    range: *mut c_void,
+) -> Option<[i32; 4]> {
+    if ctx.is_null() || range.is_null() {
+        return None;
+    }
+    let ctx_vtbl = *(ctx as *const *const ITfContextVtbl);
+    let mut view: *mut c_void = std::ptr::null_mut();
+    if ((*ctx_vtbl).GetActiveView)(ctx, &mut view) != S_OK || view.is_null() {
+        return None;
+    }
+    let view_vtbl = *(view as *const *const ITfContextViewVtbl);
+    let mut rc = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let mut clipped: BOOL = 0;
+    let hr = ((*view_vtbl).GetTextExt)(view, ec, range, &mut rc, &mut clipped);
+    ((*view_vtbl).parent.Release)(view);
+    if hr == S_OK && rc.bottom > rc.top && rc.right >= rc.left && (rc.left != 0 || rc.top != 0) {
+        Some([rc.left, rc.top, rc.right.max(rc.left + 2), rc.bottom])
+    } else {
+        None
+    }
+}
+
 unsafe fn insert_at_selection(ctx: *mut c_void, ec: TfEditCookie, utf16: &[u16]) {
     if utf16.is_empty() {
         return;
@@ -438,7 +789,6 @@ unsafe extern "system" fn edit_session_do(this: *mut c_void, ec: TfEditCookie) -
     match es.kind {
         EditSessionKind::SetPreedit => {
             if active_comp.is_null() {
-                // Start a new composition at current selection
                 let ctx_vtbl = *(es.context as *const *const ITfContextVtbl);
                 let mut sel = TF_SELECTION {
                     range: std::ptr::null_mut(),
@@ -490,6 +840,9 @@ unsafe extern "system" fn edit_session_do(this: *mut c_void, ec: TfEditCookie) -
                                     es.text_utf16.as_ptr(),
                                     es.text_utf16.len() as i32,
                                 );
+                                if !es.anchor_out.is_null() {
+                                    *es.anchor_out = query_range_ext(es.context, ec, comp_range);
+                                }
                                 collapse_and_select_end(es.context, ec, comp_range);
                                 ((*r_vtbl).parent.Release)(comp_range);
                             }
@@ -513,6 +866,9 @@ unsafe extern "system" fn edit_session_do(this: *mut c_void, ec: TfEditCookie) -
                         es.text_utf16.as_ptr(),
                         es.text_utf16.len() as i32,
                     );
+                    if !es.anchor_out.is_null() {
+                        *es.anchor_out = query_range_ext(es.context, ec, comp_range);
+                    }
                     collapse_and_select_end(es.context, ec, comp_range);
                     ((*r_vtbl).parent.Release)(comp_range);
                 }
@@ -534,6 +890,9 @@ unsafe extern "system" fn edit_session_do(this: *mut c_void, ec: TfEditCookie) -
                         es.text_utf16.len() as i32,
                     );
                     collapse_and_select_end(es.context, ec, comp_range);
+                    if !es.anchor_out.is_null() {
+                        *es.anchor_out = query_range_ext(es.context, ec, comp_range);
+                    }
                     ((*r_vtbl).parent.Release)(comp_range);
                 }
                 let _ = ((*c_vtbl).EndComposition)(active_comp, ec);
@@ -556,10 +915,11 @@ unsafe fn run_edit_session(
     comp_ptr: *mut *mut c_void,
     text: &str,
     kind: EditSessionKind,
-) {
+) -> Option<[i32; 4]> {
     if pic.is_null() || client_id == 0 {
-        return;
+        return None;
     }
+    let mut anchor: Option<[i32; 4]> = None;
     let utf16: Vec<u16> = text.encode_utf16().collect();
     let es = Box::into_raw(Box::new(LekhaniEditSession {
         vtbl: &EDIT_SESSION_VTBL,
@@ -569,6 +929,7 @@ unsafe fn run_edit_session(
         comp_ptr,
         text_utf16: utf16,
         kind,
+        anchor_out: &mut anchor as *mut Option<[i32; 4]>,
     }));
     let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
     let mut hr_session: HRESULT = S_OK;
@@ -580,6 +941,7 @@ unsafe fn run_edit_session(
         &mut hr_session,
     );
     edit_session_release(es as *mut c_void);
+    anchor
 }
 
 unsafe fn tsf_set_preedit(
@@ -588,7 +950,7 @@ unsafe fn tsf_set_preedit(
     comp_sink: *mut c_void,
     comp_ptr: *mut *mut c_void,
     text: &str,
-) {
+) -> Option<[i32; 4]> {
     run_edit_session(
         pic,
         client_id,
@@ -596,7 +958,7 @@ unsafe fn tsf_set_preedit(
         comp_ptr,
         text,
         EditSessionKind::SetPreedit,
-    );
+    )
 }
 
 unsafe fn tsf_commit_text(
@@ -604,7 +966,7 @@ unsafe fn tsf_commit_text(
     client_id: TfClientId,
     comp_ptr: *mut *mut c_void,
     text: &str,
-) {
+) -> Option<[i32; 4]> {
     run_edit_session(
         pic,
         client_id,
@@ -612,7 +974,7 @@ unsafe fn tsf_commit_text(
         comp_ptr,
         text,
         EditSessionKind::CommitAndEnd,
-    );
+    )
 }
 
 unsafe extern "system" fn key_sink_on_key_down(
@@ -628,184 +990,339 @@ unsafe extern "system" fn key_sink_on_key_down(
 
     let offset = std::mem::offset_of!(LekhaniTextInputProcessor, lp_key_sink_vtbl);
     let base = (this as *mut u8).sub(offset) as *mut LekhaniTextInputProcessor;
-
-    let vk = w_param as u16;
-
-    if vk == VK_F12 {
-        if let Ok(mut inner) = (*base).inner.lock() {
-            inner.bengali_active = !inner.bengali_active;
-            inner.session.clear_context();
-        }
-        *pf_eaten = 1;
-        return S_OK;
-    }
-
     let comp_sink = &mut (*base).lp_comp_sink_vtbl as *mut _ as *mut c_void;
 
-    if let Ok(mut inner) = (*base).inner.lock() {
-        if inner.bengali_active {
-            let shift_down = (GetKeyState(VK_SHIFT as i32) & 0x8000u16 as i16) != 0;
+    let vk = w_param as u16;
+    let mods = read_key_mods();
+    let mut ipc_events: Vec<TsfIpcMessage> = Vec::new();
+    let mut eaten = false;
 
-            // Arrow keys: if active/prediction, commit current candidate or reset context,
-            // but return pf_eaten = 0 so Windows passes the arrow key to the text caret.
-            if vk == VK_LEFT || vk == VK_RIGHT {
-                if inner.session.is_active() {
+    {
+        let mut inner = (*base).inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.sync_config_if_needed(false);
+
+        if vk == VK_F12 && (mods.real_ctrl || mods.shift) && !mods.real_alt && !mods.win {
+            if !inner.active_composition.is_null() {
+                let sel = inner.session.get_selected_index();
+                if let Some(committed) = inner.session.commit(sel) {
+                    inner.on_commit();
+                    let cid = inner.client_id;
+                    let cp = &mut inner.active_composition as *mut *mut c_void;
+                    tsf_commit_text(pic, cid, cp, &committed);
+                }
+            }
+            if let Some(next_name) = inner.layout_mgr.get_next_layout(&inner.active_layout_name) {
+                inner.set_layout(&next_name);
+                inner.config_mgr.save();
+            }
+            inner.bengali_active = true;
+            inner.session.clear_context();
+            let show_osd = inner.config_mgr.config.general.show_osd;
+            ipc_events.push(TsfIpcMessage::HideCandidates);
+            ipc_events.push(TsfIpcMessage::ModeChanged {
+                is_bengali: true,
+                layout_name: inner.active_layout_name.clone(),
+                show_osd,
+            });
+            eaten = true;
+        } else if is_toggle_key(vk, &mods, &inner.config_mgr.config.general.toggle_key) {
+            if !inner.active_composition.is_null() {
+                let sel = inner.session.get_selected_index();
+                if let Some(committed) = inner.session.commit(sel) {
+                    inner.on_commit();
+                    let cid = inner.client_id;
+                    let cp = &mut inner.active_composition as *mut *mut c_void;
+                    tsf_commit_text(pic, cid, cp, &committed);
+                }
+            }
+            inner.bengali_active = !inner.bengali_active;
+            inner.session.clear_context();
+            let show_osd = inner.config_mgr.config.general.show_osd;
+            ipc_events.push(TsfIpcMessage::HideCandidates);
+            ipc_events.push(TsfIpcMessage::ModeChanged {
+                is_bengali: inner.bengali_active,
+                layout_name: inner.active_layout_name.clone(),
+                show_osd,
+            });
+            eaten = true;
+        } else if inner.bengali_active {
+            // Ctrl+1..5 quick candidate selection
+            if mods.real_ctrl
+                && !mods.real_alt
+                && !mods.shift
+                && !mods.win
+                && (0x31..=0x35).contains(&vk)
+            {
+                let idx = (vk - 0x31) as usize;
+                if idx < inner.session.get_candidates().len().min(5) {
+                    if let Some(committed) = inner.session.commit(idx) {
+                        inner.on_commit();
+                        let cid = inner.client_id;
+                        let cp = &mut inner.active_composition as *mut *mut c_void;
+                        let anchor = tsf_commit_text(pic, cid, cp, &committed);
+                        if inner
+                            .config_mgr
+                            .config
+                            .phonetic
+                            .enable_predictive_next_words
+                            && inner.session.populate_predictions()
+                        {
+                            if let Some(msg) = inner.build_candidate_ipc(anchor) {
+                                ipc_events.push(msg);
+                            }
+                        } else {
+                            ipc_events.push(TsfIpcMessage::HideCandidates);
+                        }
+                        eaten = true;
+                    }
+                }
+            } else if mods.real_ctrl || mods.real_alt || mods.win {
+                if !inner.active_composition.is_null() {
+                    let sel = inner.session.get_selected_index();
+                    let committed = inner.session.commit(sel).unwrap_or_default();
+                    let cid = inner.client_id;
+                    let cp = &mut inner.active_composition as *mut *mut c_void;
+                    tsf_commit_text(pic, cid, cp, &committed);
+                }
+                inner.session.clear_context();
+                ipc_events.push(TsfIpcMessage::HideCandidates);
+                eaten = false;
+            } else if vk == VK_LEFT || vk == VK_RIGHT {
+                if !inner.active_composition.is_null() {
                     let sel = inner.session.get_selected_index();
                     if let Some(committed) = inner.session.commit(sel) {
-                        let client_id = inner.client_id;
-                        let comp_ptr = &mut inner.active_composition as *mut *mut c_void;
-                        tsf_commit_text(pic, client_id, comp_ptr, &committed);
+                        inner.on_commit();
+                        let cid = inner.client_id;
+                        let cp = &mut inner.active_composition as *mut *mut c_void;
+                        tsf_commit_text(pic, cid, cp, &committed);
                     }
-                } else {
-                    inner.session.clear_context();
                 }
-                *pf_eaten = 0;
-                return S_OK;
-            }
-
-            // IME navigation & control keys when active
-            if inner.session.is_active() {
-                if !shift_down && (0x31..=0x35).contains(&vk) {
+                inner.session.clear_context();
+                ipc_events.push(TsfIpcMessage::HideCandidates);
+                eaten = false;
+            } else if !inner.active_composition.is_null() || inner.session.is_active() {
+                if !mods.shift && (0x31..=0x35).contains(&vk) {
                     let idx = (vk - 0x31) as usize;
                     if let Some(committed) = inner.session.commit(idx) {
                         inner.on_commit();
-                        let client_id = inner.client_id;
-                        let comp_ptr = &mut inner.active_composition as *mut *mut c_void;
-                        tsf_commit_text(pic, client_id, comp_ptr, &committed);
-                        *pf_eaten = 1;
-                        return S_OK;
+                        let cid = inner.client_id;
+                        let cp = &mut inner.active_composition as *mut *mut c_void;
+                        let anchor = tsf_commit_text(pic, cid, cp, &committed);
+                        if inner
+                            .config_mgr
+                            .config
+                            .phonetic
+                            .enable_predictive_next_words
+                            && inner.session.populate_predictions()
+                        {
+                            if let Some(msg) = inner.build_candidate_ipc(anchor) {
+                                ipc_events.push(msg);
+                            }
+                        } else {
+                            ipc_events.push(TsfIpcMessage::HideCandidates);
+                        }
+                        eaten = true;
                     }
-                }
-                match vk {
-                    VK_BACK => {
-                        let consumed = inner.session.process_backspace();
-                        if consumed {
-                            let client_id = inner.client_id;
-                            let comp_ptr = &mut inner.active_composition as *mut *mut c_void;
-                            if inner.session.is_active() {
-                                let sel = inner.session.get_selected_index();
-                                let preedit = inner
-                                    .session
-                                    .get_candidates()
-                                    .get(sel)
-                                    .cloned()
-                                    .unwrap_or_default();
-                                tsf_set_preedit(pic, client_id, comp_sink, comp_ptr, &preedit);
-                            } else {
-                                tsf_commit_text(pic, client_id, comp_ptr, "");
+                } else {
+                    match vk {
+                        VK_BACK => {
+                            let consumed = inner.session.process_backspace();
+                            if consumed {
+                                let cid = inner.client_id;
+                                let cp = &mut inner.active_composition as *mut *mut c_void;
+                                let preedit = inner.session.get_preedit_text();
+                                if !preedit.is_empty() {
+                                    let anchor = tsf_set_preedit(pic, cid, comp_sink, cp, &preedit);
+                                    if let Some(msg) = inner.build_candidate_ipc(anchor) {
+                                        ipc_events.push(msg);
+                                    } else {
+                                        ipc_events.push(TsfIpcMessage::HideCandidates);
+                                    }
+                                } else {
+                                    tsf_commit_text(pic, cid, cp, "");
+                                    ipc_events.push(TsfIpcMessage::HideCandidates);
+                                }
+                                eaten = true;
                             }
                         }
-                        *pf_eaten = if consumed { 1 } else { 0 };
-                        return S_OK;
-                    }
-                    VK_RETURN => {
-                        let sel = inner.session.get_selected_index();
-                        if let Some(committed) = inner.session.commit(sel) {
-                            inner.on_commit();
-                            let client_id = inner.client_id;
-                            let comp_ptr = &mut inner.active_composition as *mut *mut c_void;
-                            tsf_commit_text(pic, client_id, comp_ptr, &committed);
+                        VK_RETURN => {
+                            let sel = inner.session.get_selected_index();
+                            if let Some(committed) = inner.session.commit(sel) {
+                                inner.on_commit();
+                                let cid = inner.client_id;
+                                let cp = &mut inner.active_composition as *mut *mut c_void;
+                                tsf_commit_text(pic, cid, cp, &committed);
+                            }
+                            ipc_events.push(TsfIpcMessage::HideCandidates);
+                            eaten = true;
                         }
-                        *pf_eaten = 1;
-                        return S_OK;
-                    }
-                    VK_SPACE => {
-                        let sel = inner.session.get_selected_index();
-                        if let Some(mut committed) = inner.session.commit(sel) {
-                            inner.on_commit();
-                            committed.push(' ');
-                            let client_id = inner.client_id;
-                            let comp_ptr = &mut inner.active_composition as *mut *mut c_void;
-                            tsf_commit_text(pic, client_id, comp_ptr, &committed);
-                            *pf_eaten = 1;
-                            return S_OK;
+                        VK_SPACE => {
+                            let sel = inner.session.get_selected_index();
+                            if let Some(mut committed) = inner.session.commit(sel) {
+                                inner.on_commit();
+                                committed.push(' ');
+                                let cid = inner.client_id;
+                                let cp = &mut inner.active_composition as *mut *mut c_void;
+                                let anchor = tsf_commit_text(pic, cid, cp, &committed);
+                                if inner
+                                    .config_mgr
+                                    .config
+                                    .phonetic
+                                    .enable_predictive_next_words
+                                    && inner.session.populate_predictions()
+                                {
+                                    if let Some(msg) = inner.build_candidate_ipc(anchor) {
+                                        ipc_events.push(msg);
+                                    }
+                                } else {
+                                    ipc_events.push(TsfIpcMessage::HideCandidates);
+                                }
+                                eaten = true;
+                            }
                         }
+                        VK_ESCAPE => {
+                            inner.session.clear_context();
+                            let cid = inner.client_id;
+                            let cp = &mut inner.active_composition as *mut *mut c_void;
+                            tsf_commit_text(pic, cid, cp, "");
+                            ipc_events.push(TsfIpcMessage::HideCandidates);
+                            eaten = true;
+                        }
+                        VK_TAB | VK_DOWN | VK_UP => {
+                            let visible = inner.session.get_candidates().len().min(5);
+                            if visible > 0 {
+                                if vk == VK_UP || (vk == VK_TAB && mods.shift) {
+                                    inner.session.select_prev();
+                                    while inner.session.get_selected_index() >= visible {
+                                        inner.session.select_prev();
+                                    }
+                                } else {
+                                    inner.session.select_next();
+                                    if inner.session.get_selected_index() >= visible {
+                                        while inner.session.get_selected_index() != 0 {
+                                            inner.session.select_next();
+                                        }
+                                    }
+                                }
+                                let preedit = inner.session.get_preedit_text();
+                                let cid = inner.client_id;
+                                let cp = &mut inner.active_composition as *mut *mut c_void;
+                                let anchor = tsf_set_preedit(pic, cid, comp_sink, cp, &preedit);
+                                if let Some(msg) = inner.build_candidate_ipc(anchor) {
+                                    ipc_events.push(msg);
+                                }
+                                eaten = true;
+                            }
+                        }
+                        _ => {}
                     }
-                    VK_ESCAPE => {
-                        inner.session.reset();
-                        let client_id = inner.client_id;
-                        let comp_ptr = &mut inner.active_composition as *mut *mut c_void;
-                        tsf_commit_text(pic, client_id, comp_ptr, "");
-                        *pf_eaten = 1;
-                        return S_OK;
-                    }
-                    VK_TAB => {
-                        if shift_down {
+                }
+            } else if inner.session.is_prediction_mode() {
+                let visible = inner.session.get_candidates().len().min(5);
+                match vk {
+                    VK_TAB | VK_DOWN | VK_UP if visible > 0 => {
+                        if vk == VK_UP || (vk == VK_TAB && mods.shift) {
                             inner.session.select_prev();
+                            while inner.session.get_selected_index() >= visible {
+                                inner.session.select_prev();
+                            }
                         } else {
                             inner.session.select_next();
+                            if inner.session.get_selected_index() >= visible {
+                                while inner.session.get_selected_index() != 0 {
+                                    inner.session.select_next();
+                                }
+                            }
                         }
-                        let sel = inner.session.get_selected_index();
-                        let preedit = inner
-                            .session
-                            .get_candidates()
-                            .get(sel)
-                            .cloned()
-                            .unwrap_or_default();
-                        let client_id = inner.client_id;
-                        let comp_ptr = &mut inner.active_composition as *mut *mut c_void;
-                        tsf_set_preedit(pic, client_id, comp_sink, comp_ptr, &preedit);
-                        *pf_eaten = 1;
-                        return S_OK;
+                        if let Some(msg) = inner.build_candidate_ipc(None) {
+                            ipc_events.push(msg);
+                        }
+                        eaten = true;
                     }
-                    VK_DOWN => {
-                        inner.session.select_next();
-                        let sel = inner.session.get_selected_index();
-                        let preedit = inner
-                            .session
-                            .get_candidates()
-                            .get(sel)
-                            .cloned()
-                            .unwrap_or_default();
-                        let client_id = inner.client_id;
-                        let comp_ptr = &mut inner.active_composition as *mut *mut c_void;
-                        tsf_set_preedit(pic, client_id, comp_sink, comp_ptr, &preedit);
-                        *pf_eaten = 1;
-                        return S_OK;
+                    VK_SPACE if inner.session.is_prediction_navigated() => {
+                        let idx = inner.session.get_selected_index();
+                        if let Some(mut committed) = inner.session.commit(idx) {
+                            inner.on_commit();
+                            committed.push(' ');
+                            let cid = inner.client_id;
+                            let cp = &mut inner.active_composition as *mut *mut c_void;
+                            let anchor = tsf_commit_text(pic, cid, cp, &committed);
+                            if inner
+                                .config_mgr
+                                .config
+                                .phonetic
+                                .enable_predictive_next_words
+                                && inner.session.populate_predictions()
+                            {
+                                if let Some(msg) = inner.build_candidate_ipc(anchor) {
+                                    ipc_events.push(msg);
+                                }
+                            } else {
+                                ipc_events.push(TsfIpcMessage::HideCandidates);
+                            }
+                            eaten = true;
+                        }
                     }
-                    VK_UP => {
-                        inner.session.select_prev();
-                        let sel = inner.session.get_selected_index();
-                        let preedit = inner
-                            .session
-                            .get_candidates()
-                            .get(sel)
-                            .cloned()
-                            .unwrap_or_default();
-                        let client_id = inner.client_id;
-                        let comp_ptr = &mut inner.active_composition as *mut *mut c_void;
-                        tsf_set_preedit(pic, client_id, comp_sink, comp_ptr, &preedit);
-                        *pf_eaten = 1;
-                        return S_OK;
+                    VK_RETURN if inner.session.is_prediction_navigated() => {
+                        let idx = inner.session.get_selected_index();
+                        if let Some(committed) = inner.session.commit(idx) {
+                            inner.on_commit();
+                            let cid = inner.client_id;
+                            let cp = &mut inner.active_composition as *mut *mut c_void;
+                            tsf_commit_text(pic, cid, cp, &committed);
+                            ipc_events.push(TsfIpcMessage::HideCandidates);
+                            eaten = true;
+                        }
                     }
-                    _ => {}
+                    _ => {
+                        inner.session.reset();
+                        ipc_events.push(TsfIpcMessage::HideCandidates);
+                    }
                 }
             }
 
-            if let Some(ch) = map_vk(vk, shift_down) {
-                let keycode = inner.mapper.map_keyval(ch as u32);
-                let consumed = inner
-                    .session
-                    .process_key(keycode, if shift_down { 1 } else { 0 });
-                if consumed {
-                    let sel = inner.session.get_selected_index();
-                    let preedit = inner
-                        .session
-                        .get_candidates()
-                        .get(sel)
-                        .cloned()
-                        .unwrap_or_default();
-                    let client_id = inner.client_id;
-                    let comp_ptr = &mut inner.active_composition as *mut *mut c_void;
-                    tsf_set_preedit(pic, client_id, comp_sink, comp_ptr, &preedit);
-                    *pf_eaten = 1;
-                    return S_OK;
+            if !eaten {
+                if let Some(ch) = vk_to_char(vk, mods.shift, mods.caps) {
+                    let keycode = inner.mapper.map_keyval(ch as u32);
+                    let mut mod_mask = 0;
+                    if mods.shift {
+                        mod_mask |= MODIFIER_SHIFT;
+                    }
+                    if mods.is_alt_gr {
+                        mod_mask |= MODIFIER_ALT_GR;
+                    }
+                    let consumed = inner.session.process_key(keycode, mod_mask);
+                    if consumed {
+                        let preedit = inner.session.get_preedit_text();
+                        if !preedit.is_empty() {
+                            let cid = inner.client_id;
+                            let cp = &mut inner.active_composition as *mut *mut c_void;
+                            let anchor = tsf_set_preedit(pic, cid, comp_sink, cp, &preedit);
+                            if let Some(msg) = inner.build_candidate_ipc(anchor) {
+                                ipc_events.push(msg);
+                            } else {
+                                ipc_events.push(TsfIpcMessage::HideCandidates);
+                            }
+                            eaten = true;
+                        }
+                    } else if !inner.active_composition.is_null() {
+                        let sel = inner.session.get_selected_index();
+                        let committed = inner.session.commit(sel).unwrap_or_default();
+                        let cid = inner.client_id;
+                        let cp = &mut inner.active_composition as *mut *mut c_void;
+                        tsf_commit_text(pic, cid, cp, &committed);
+                        ipc_events.push(TsfIpcMessage::HideCandidates);
+                    }
                 }
             }
         }
     }
 
-    *pf_eaten = 0;
+    for msg in &ipc_events {
+        send_tsf_ipc(msg);
+    }
+
+    *pf_eaten = if eaten { 1 } else { 0 };
     S_OK
 }
 
@@ -856,7 +1373,8 @@ unsafe extern "system" fn comp_sink_on_composition_terminated(
 ) -> HRESULT {
     let offset = std::mem::offset_of!(LekhaniTextInputProcessor, lp_comp_sink_vtbl);
     let base = (this as *mut u8).sub(offset) as *mut LekhaniTextInputProcessor;
-    if let Ok(mut inner) = (*base).inner.lock() {
+    {
+        let mut inner = (*base).inner.lock().unwrap_or_else(|e| e.into_inner());
         if !inner.active_composition.is_null() {
             let c_vtbl = *(inner.active_composition as *const *const IUnknownVtbl);
             ((*c_vtbl).Release)(inner.active_composition);
@@ -864,14 +1382,43 @@ unsafe extern "system" fn comp_sink_on_composition_terminated(
         }
         inner.session.clear_context();
     }
+    send_tsf_ipc(&TsfIpcMessage::HideCandidates);
     S_OK
 }
 
-fn map_vk(vk: u16, shift: bool) -> Option<char> {
+fn vk_to_char(vk: u16, shift: bool, caps: bool) -> Option<char> {
+    unsafe {
+        let mut key_state = [0u8; 256];
+        if GetKeyboardState(key_state.as_mut_ptr()) != 0 {
+            key_state[VK_SHIFT as usize] = if shift { 0x80 } else { 0 };
+            key_state[VK_CAPITAL as usize] = if caps { 0x01 } else { 0 };
+            key_state[VK_CONTROL as usize] = 0;
+            key_state[VK_LCONTROL as usize] = 0;
+            key_state[VK_RCONTROL as usize] = 0;
+            key_state[VK_MENU as usize] = 0;
+            key_state[VK_LMENU as usize] = 0;
+            key_state[VK_RMENU as usize] = 0;
+
+            let mut buf = [0u16; 4];
+            let res = ToUnicode(vk as u32, 0, key_state.as_ptr(), buf.as_mut_ptr(), 4, 0);
+            if res > 0 {
+                if let Some(Ok(c)) = char::decode_utf16(buf[..res as usize].iter().cloned()).next()
+                {
+                    if !c.is_control() {
+                        return Some(c);
+                    }
+                }
+            }
+        }
+    }
+    map_vk(vk, shift, caps)
+}
+
+fn map_vk(vk: u16, shift: bool, caps: bool) -> Option<char> {
     match vk {
         0x41..=0x5A => {
             let base = (vk - 0x41) as u8;
-            if shift {
+            if shift ^ caps {
                 Some((b'A' + base) as char)
             } else {
                 Some((b'a' + base) as char)
@@ -885,7 +1432,6 @@ fn map_vk(vk: u16, shift: bool) -> Option<char> {
                 Some((b'0' + (vk - 0x30) as u8) as char)
             }
         }
-        VK_SPACE => Some(' '),
         VK_OEM_1 => Some(if shift { ':' } else { ';' }),
         VK_OEM_PLUS => Some(if shift { '+' } else { '=' }),
         VK_OEM_COMMA => Some(if shift { '<' } else { ',' }),

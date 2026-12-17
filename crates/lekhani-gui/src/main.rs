@@ -157,6 +157,29 @@ pub fn switch_windows_indicator_mode(mode: lekhani_settings::WindowsIndicatorMod
 }
 
 #[cfg(windows)]
+static WINDOWS_TRAY_GLOBAL: std::sync::Mutex<Option<std::sync::Arc<win_tray::WindowsTray>>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(windows)]
+pub fn notify_mode_from_tsf(active: bool, layout_name: &str, show_osd: bool) {
+    win_hook::set_bengali_mode_external(active, layout_name);
+    if let Some(ref tray) = *WINDOWS_TRAY_GLOBAL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+    {
+        tray.set_bengali_active(active, layout_name);
+    }
+    win_topbar::update_topbar_status(active, layout_name);
+    if show_osd {
+        if active {
+            win_osd::show_global_osd("বাংলা", &format!("Lekhani TSF • {layout_name}"), true);
+        } else {
+            win_osd::show_global_osd("English", "Standard Typing Mode", false);
+        }
+    }
+}
+
+#[cfg(windows)]
 fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std::error::Error>> {
     use lekhani_settings::WindowsIndicatorMode;
     use std::sync::atomic::Ordering;
@@ -186,11 +209,19 @@ fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std:
         let _ = win_autostart::set_autostart(desired_autostart);
     }
 
+    let dark = config_mgr.config.ui.dark_mode;
+    win_candidate::set_dark_mode(dark);
+    win_osd::set_dark_mode(dark);
+    let _cand_win = win_candidate::CandidateWindow::ensure_global();
+    let _osd_win = win_osd::OsdWindow::ensure_global();
+
     let mode = config_mgr.config.platform.windows.indicator_mode;
     let win_tray_handle =
         win_tray::spawn_windows_tray(current_layout.clone(), mode == WindowsIndicatorMode::Tray);
+    *WINDOWS_TRAY_GLOBAL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = win_tray_handle.clone();
     win_topbar::spawn_windows_topbar(current_layout.clone(), mode == WindowsIndicatorMode::Topbar);
-    win_hook::spawn_windows_hook(current_layout.clone(), win_tray_handle.clone());
 
     let tray_for_cb = win_tray_handle.clone();
     win_hook::set_mode_change_callback(std::sync::Arc::new(move |active, layout_name| {
@@ -199,6 +230,10 @@ fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std:
         }
         win_topbar::update_topbar_status(active, layout_name);
     }));
+
+    // Always install the compatibility/fallback hook so Ctrl+Space, F12, and non-TSF / ENG windows
+    // work immediately; when live TSF owns the active foreground window, the hook yields keys to TSF.
+    win_hook::spawn_windows_hook(current_layout.clone(), win_tray_handle.clone());
 
     while !WINDOWS_EXIT_REQUESTED.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(250));
@@ -210,6 +245,10 @@ fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std:
             if win_autostart::is_autostart_enabled() != desired_auto {
                 let _ = win_autostart::set_autostart(desired_auto);
             }
+            let dark = config_mgr.config.ui.dark_mode;
+            win_candidate::set_dark_mode(dark);
+            win_osd::set_dark_mode(dark);
+
             win_hook::reload_config();
             win_hook::update_active_layout(&config_mgr.config.general.active_layout);
             let mode = config_mgr.config.platform.windows.indicator_mode;

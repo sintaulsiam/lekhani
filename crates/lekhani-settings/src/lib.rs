@@ -159,14 +159,16 @@ pub fn detect_platform_diagnostics(config: &AppConfig) -> PlatformDiagnostics {
     }
     #[cfg(target_os = "windows")]
     {
+        let tsf_reg = is_windows_tsf_registered();
+        let active_ime = match (config.platform.windows.prefer_tsf, tsf_reg) {
+            (true, true) => "TSF (Active)".to_string(),
+            (true, false) => "Compatibility Hook (TSF Not Registered)".to_string(),
+            (false, _) => "Compatibility Hook".to_string(),
+        };
         PlatformDiagnostics {
             os_name: "Windows",
             display_server: "Win32 / DWM".to_string(),
-            active_ime: if config.platform.windows.prefer_tsf {
-                "TSF (Text Services Framework)".to_string()
-            } else {
-                "Compatibility Hook".to_string()
-            },
+            active_ime,
             autostart_enabled: config.platform.windows.start_with_windows,
         }
     }
@@ -1039,6 +1041,114 @@ pub fn init_session_from_config(
 
 pub const WINDOWS_SETTINGS_MUTEX: &str = "Local\\LekhaniSettingsSingleton\0";
 pub const WINDOWS_SETTINGS_WAKE_EVENT: &str = "Local\\LekhaniSettingsWakeEvent\0";
+pub const WINDOWS_TSF_IPC_WINDOW: &str = "LekhaniCandidateIpc\0";
+pub const WINDOWS_TSF_IPC_MAGIC: usize = 0x4C4B_5453; // 'LKTS'
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+pub enum TsfIpcMessage {
+    ShowCandidates {
+        aux: String,
+        candidates: Vec<String>,
+        selected: usize,
+        horizontal: bool,
+        anchor_rect: Option<[i32; 4]>,
+    },
+    HideCandidates,
+    ModeChanged {
+        is_bengali: bool,
+        layout_name: String,
+        show_osd: bool,
+    },
+    CandidateSelected {
+        index: usize,
+    },
+    TipFocus {
+        fg_hwnd: usize,
+        active: bool,
+    },
+}
+
+#[cfg(target_os = "windows")]
+fn read_reg_sz(root: windows_sys::Win32::System::Registry::HKEY, subkey: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, KEY_READ, REG_EXPAND_SZ, REG_SZ,
+    };
+    let subkey_w: Vec<u16> = format!("{subkey}\0").encode_utf16().collect();
+    let mut hkey = std::ptr::null_mut();
+    unsafe {
+        if RegOpenKeyExW(root, subkey_w.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
+            return None;
+        }
+        let mut buf = [0u16; 512];
+        let mut bytes: u32 = (buf.len() * 2) as u32;
+        let mut ty: u32 = 0;
+        let res = RegQueryValueExW(
+            hkey,
+            std::ptr::null(),
+            std::ptr::null(),
+            &mut ty,
+            buf.as_mut_ptr() as *mut u8,
+            &mut bytes,
+        );
+        RegCloseKey(hkey);
+        if res != 0 || (ty != REG_SZ && ty != REG_EXPAND_SZ) {
+            return None;
+        }
+        let count = (bytes as usize / 2).min(buf.len());
+        let s = String::from_utf16_lossy(&buf[..count]);
+        Some(s.trim_end_matches('\0').to_string())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn reg_key_exists(root: windows_sys::Win32::System::Registry::HKEY, subkey: &str) -> bool {
+    use windows_sys::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, KEY_READ};
+    let subkey_w: Vec<u16> = format!("{subkey}\0").encode_utf16().collect();
+    let mut hkey = std::ptr::null_mut();
+    unsafe {
+        if RegOpenKeyExW(root, subkey_w.as_ptr(), 0, KEY_READ, &mut hkey) == 0 {
+            RegCloseKey(hkey);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Returns `true` when `lekhani_tsf.dll` COM server and Windows CTF Bengali profile are registered.
+pub fn is_windows_tsf_registered() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::System::Registry::{
+            HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+        };
+        let dll_path = read_reg_sz(
+            HKEY_CLASSES_ROOT,
+            "CLSID\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\InprocServer32",
+        )
+        .or_else(|| {
+            read_reg_sz(
+                HKEY_CURRENT_USER,
+                "Software\\Classes\\CLSID\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\InprocServer32",
+            )
+        });
+        let Some(path) = dll_path else {
+            return false;
+        };
+        if !std::path::Path::new(&path).exists() {
+            return false;
+        }
+        let profile_subkey =
+            "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile\\0x00000845\\{9B24D980-A4D2-475C-9A81-A6B4628DF801}";
+        reg_key_exists(HKEY_LOCAL_MACHINE, profile_subkey)
+            || reg_key_exists(HKEY_CURRENT_USER, profile_subkey)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
 
 fn settings_tab_request_path() -> PathBuf {
     if let Some(p) = ProjectDirs::from("io.github", "lekhani", "lekhani") {

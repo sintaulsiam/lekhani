@@ -2260,6 +2260,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "unicode-segmentation",
  "windows 0.62.2",
  "windows-sys 0.59.0",
  "winres",
@@ -2317,6 +2318,7 @@ dependencies = [
  "thiserror 1.0.69",
  "toml 0.8.23",
  "tracing",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2337,6 +2339,8 @@ version = "1.2.0"
 dependencies = [
  "lekhani-core",
  "lekhani-settings",
+ "serde",
+ "serde_json",
  "tracing",
  "windows-sys 0.59.0",
 ]

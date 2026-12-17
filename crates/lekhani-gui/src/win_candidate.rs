@@ -17,13 +17,14 @@ use windows_sys::Win32::Graphics::Gdi::{
     SetWindowRgn, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, MONITORINFO,
     MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
+use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow,
     GetGUIThreadInfo, GetMessageW, GetSystemMetrics, GetWindowRect, PostMessageW, RegisterClassW,
     SetWindowPos, ShowWindow, TranslateMessage, CS_DROPSHADOW, CS_HREDRAW, CS_VREDRAW,
     GUITHREADINFO, HWND_TOPMOST, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-    SW_HIDE, WM_ERASEBKGND, WM_LBUTTONUP, WM_PAINT, WM_USER, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SW_HIDE, WM_COPYDATA, WM_ERASEBKGND, WM_LBUTTONUP, WM_PAINT, WM_USER, WNDCLASSW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const WM_CANDIDATE_SHOW: u32 = WM_USER + 111;
@@ -37,6 +38,7 @@ struct PendingCandidateUpdate {
     selected_index: usize,
     horizontal: bool,
     fg_hwnd: usize,
+    anchor_override: Option<[i32; 4]>,
 }
 
 #[derive(Clone, Copy)]
@@ -419,7 +421,21 @@ unsafe impl Send for CandidateWindow {}
 unsafe impl Sync for CandidateWindow {}
 
 impl CandidateWindow {
+    pub fn ensure_global() -> Option<Self> {
+        if let Some(hwnd) = *CANDIDATE_HWND.lock().unwrap_or_else(|e| e.into_inner()) {
+            if hwnd != 0 {
+                return Some(Self { hwnd: hwnd as HWND });
+            }
+        }
+        Self::new()
+    }
+
     pub fn new() -> Option<Self> {
+        if let Some(hwnd) = *CANDIDATE_HWND.lock().unwrap_or_else(|e| e.into_inner()) {
+            if hwnd != 0 {
+                return Some(Self { hwnd: hwnd as HWND });
+            }
+        }
         let _ = get_caret_probe_sender();
         let (tx, rx) = std::sync::mpsc::channel::<Option<usize>>();
         std::thread::spawn(move || unsafe {
@@ -427,6 +443,9 @@ impl CandidateWindow {
             let hmod = GetModuleHandleW(std::ptr::null());
 
             let class_name: Vec<u16> = "LekhaniCandidateWin\0".encode_utf16().collect();
+            let ipc_title: Vec<u16> = lekhani_settings::WINDOWS_TSF_IPC_WINDOW
+                .encode_utf16()
+                .collect();
             let wnd_class = WNDCLASSW {
                 style: CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW,
                 lpfnWndProc: Some(candidate_wnd_proc),
@@ -444,7 +463,7 @@ impl CandidateWindow {
             let hwnd = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 class_name.as_ptr(),
-                std::ptr::null(),
+                ipc_title.as_ptr(),
                 WS_POPUP,
                 0,
                 0,
@@ -522,6 +541,36 @@ impl CandidateWindow {
                 selected_index,
                 horizontal,
                 fg_hwnd,
+                anchor_override: None,
+            });
+        }
+        unsafe {
+            PostMessageW(self.hwnd, WM_CANDIDATE_SHOW, 0, 0);
+        }
+    }
+
+    pub fn update_from_tsf(
+        &self,
+        aux_text: String,
+        candidates: Vec<String>,
+        selected_index: usize,
+        horizontal: bool,
+        anchor_override: Option<[i32; 4]>,
+    ) {
+        if candidates.is_empty() {
+            self.hide();
+            return;
+        }
+        let fg_hwnd = unsafe { GetForegroundWindow() } as usize;
+        {
+            let mut pending = PENDING_UPDATE.lock().unwrap_or_else(|e| e.into_inner());
+            *pending = Some(PendingCandidateUpdate {
+                aux_text,
+                candidates: candidates.into_iter().take(5).collect(),
+                selected_index,
+                horizontal,
+                fg_hwnd,
+                anchor_override,
             });
         }
         unsafe {
@@ -898,7 +947,31 @@ unsafe fn perform_candidate_show(hwnd: HWND) {
         (max_w + pad, (count as i32 * row_h) + header_h + margin)
     };
 
-    let (x, y) = compute_popup_position(fg_hwnd, hwnd, total_width, height, scale, true);
+    let (x, y) = if let Some([left, top, right, bottom]) = pending.anchor_override {
+        let anchor = RECT {
+            left,
+            top,
+            right: right.max(left + 2),
+            bottom,
+        };
+        let mut monitor_info: MONITORINFO = std::mem::zeroed();
+        monitor_info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        let h_monitor = MonitorFromPoint(POINT { x: left, y: bottom }, MONITOR_DEFAULTTONEAREST);
+        let work_rect = if h_monitor != 0 as _ && GetMonitorInfoW(h_monitor, &mut monitor_info) != 0
+        {
+            monitor_info.rcWork
+        } else {
+            RECT {
+                left: 0,
+                top: 0,
+                right: GetSystemMetrics(SM_CXSCREEN),
+                bottom: GetSystemMetrics(SM_CYSCREEN),
+            }
+        };
+        place_popup_non_overlapping(anchor, total_width, height, work_rect, scale)
+    } else {
+        compute_popup_position(fg_hwnd, hwnd, total_width, height, scale, true)
+    };
 
     {
         let mut data = CANDIDATE_DATA.lock().unwrap_or_else(|e| e.into_inner());
@@ -1064,6 +1137,61 @@ unsafe extern "system" fn candidate_wnd_proc(
         }
         WM_CANDIDATE_HIDE => {
             ShowWindow(hwnd, SW_HIDE);
+            0
+        }
+        WM_COPYDATA => {
+            if lparam != 0 {
+                let cds = &*(lparam as *const COPYDATASTRUCT);
+                if cds.dwData == lekhani_settings::WINDOWS_TSF_IPC_MAGIC
+                    && !cds.lpData.is_null()
+                    && cds.cbData > 0
+                {
+                    let bytes =
+                        std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize);
+                    if let Ok(msg) =
+                        serde_json::from_slice::<lekhani_settings::TsfIpcMessage>(bytes)
+                    {
+                        match msg {
+                            lekhani_settings::TsfIpcMessage::ShowCandidates {
+                                aux,
+                                candidates,
+                                selected,
+                                horizontal,
+                                anchor_rect,
+                            } => {
+                                let cw = CandidateWindow { hwnd };
+                                cw.update_from_tsf(
+                                    aux,
+                                    candidates,
+                                    selected,
+                                    horizontal,
+                                    anchor_rect,
+                                );
+                            }
+                            lekhani_settings::TsfIpcMessage::HideCandidates => {
+                                let cw = CandidateWindow { hwnd };
+                                cw.hide();
+                            }
+                            lekhani_settings::TsfIpcMessage::ModeChanged {
+                                is_bengali,
+                                layout_name,
+                                show_osd,
+                            } => {
+                                crate::notify_mode_from_tsf(is_bengali, &layout_name, show_osd);
+                            }
+                            lekhani_settings::TsfIpcMessage::CandidateSelected { .. } => {}
+                            lekhani_settings::TsfIpcMessage::TipFocus { fg_hwnd, active } => {
+                                crate::win_hook::set_tsf_active_hwnd(if active {
+                                    fg_hwnd
+                                } else {
+                                    0
+                                });
+                            }
+                        }
+                        return 1;
+                    }
+                }
+            }
             0
         }
         WM_PAINT => {
