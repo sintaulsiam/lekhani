@@ -35,12 +35,191 @@ impl LayoutOverride {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum LinuxImeBackend {
+    #[default]
+    Auto,
+    Fcitx5,
+    IBus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum LinuxWaylandCsd {
+    #[default]
+    Auto,
+    System,
+    ClientSide,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinuxConfig {
+    #[serde(default)]
+    pub ime_backend: LinuxImeBackend,
+    #[serde(default = "default_true")]
+    pub autostart: bool,
+    #[serde(default)]
+    pub wayland_csd: LinuxWaylandCsd,
+}
+
+impl Default for LinuxConfig {
+    fn default() -> Self {
+        Self {
+            ime_backend: LinuxImeBackend::Auto,
+            autostart: true,
+            wayland_csd: LinuxWaylandCsd::Auto,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowsConfig {
+    #[serde(default = "default_true")]
+    pub start_with_windows: bool,
+    #[serde(default = "default_true")]
+    pub prefer_tsf: bool,
+    #[serde(default = "default_true")]
+    pub show_tray_icon: bool,
+    #[serde(default = "default_true")]
+    pub show_floating_topbar: bool,
+}
+
+impl Default for WindowsConfig {
+    fn default() -> Self {
+        Self {
+            start_with_windows: true,
+            prefer_tsf: true,
+            show_tray_icon: true,
+            show_floating_topbar: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PlatformConfig {
+    #[serde(default)]
+    pub linux: LinuxConfig,
+    #[serde(default)]
+    pub windows: WindowsConfig,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PlatformDiagnostics {
+    pub os_name: &'static str,
+    pub display_server: String,
+    pub active_ime: String,
+    pub autostart_enabled: bool,
+}
+
+pub fn detect_platform_diagnostics(config: &AppConfig) -> PlatformDiagnostics {
+    #[cfg(target_os = "linux")]
+    {
+        let display_server = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+            if desktop.is_empty() {
+                "Wayland".to_string()
+            } else {
+                format!("Wayland ({desktop})")
+            }
+        } else if std::env::var_os("DISPLAY").is_some() {
+            "X11".to_string()
+        } else {
+            "Unknown".to_string()
+        };
+
+        let fcitx_running = std::process::Command::new("fcitx5-remote")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        let ibus_running = std::process::Command::new("ibus")
+            .arg("address")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+
+        let active_ime = match (fcitx_running, ibus_running) {
+            (true, _) => "Fcitx5 (Running)".to_string(),
+            (false, true) => "IBus (Running)".to_string(),
+            (false, false) => "Not running".to_string(),
+        };
+
+        PlatformDiagnostics {
+            os_name: "Linux",
+            display_server,
+            active_ime,
+            autostart_enabled: config.platform.linux.autostart,
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        PlatformDiagnostics {
+            os_name: "Windows",
+            display_server: "Win32 / DWM".to_string(),
+            active_ime: if config.platform.windows.prefer_tsf {
+                "TSF (Text Services Framework)".to_string()
+            } else {
+                "Compatibility Hook".to_string()
+            },
+            autostart_enabled: config.platform.windows.start_with_windows,
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = config;
+        PlatformDiagnostics {
+            os_name: std::env::consts::OS,
+            display_server: "Native".to_string(),
+            active_ime: "Default".to_string(),
+            autostart_enabled: false,
+        }
+    }
+}
+
+pub fn reload_linux_ime(backend: LinuxImeBackend) -> Result<&'static str, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let use_fcitx = match backend {
+            LinuxImeBackend::Fcitx5 => true,
+            LinuxImeBackend::IBus => false,
+            LinuxImeBackend::Auto => std::process::Command::new("fcitx5-remote")
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false),
+        };
+        if use_fcitx {
+            let status = std::process::Command::new("fcitx5-remote")
+                .arg("-r")
+                .status()
+                .map_err(|e| format!("fcitx5-remote failed: {e}"))?;
+            if status.success() {
+                return Ok("Reloaded Fcitx5");
+            }
+            return Err("fcitx5-remote -r returned non-zero".to_string());
+        } else {
+            let status = std::process::Command::new("ibus")
+                .arg("restart")
+                .status()
+                .map_err(|e| format!("ibus restart failed: {e}"))?;
+            if status.success() {
+                return Ok("Restarted IBus");
+            }
+            return Err("ibus restart returned non-zero".to_string());
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = backend;
+        Err("Only supported on Linux".to_string())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppConfig {
     pub general: GeneralConfig,
     pub phonetic: PhoneticConfig,
     pub fixed: FixedConfig,
     pub ui: UiConfig,
+    #[serde(default)]
+    pub platform: PlatformConfig,
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub layout_overrides: std::collections::HashMap<String, LayoutOverride>,
 }

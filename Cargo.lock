@@ -3509,13 +3509,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "lekhani-ai"
+version = "1.2.4"
+source = "git+https://github.com/sintaulsiam/lekhani-engine?branch=main#eae0033a372247eabe8b00d209a4d6cffd0acd74"
+dependencies = [
+ "anyhow",
+ "hashbrown 0.14.5",
+ "memmap2",
+ "rayon",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lekhani-cli"
 version = "1.2.0"
 dependencies = [
  "anyhow",
  "clap",
  "hashbrown 0.14.5",
- "lekhani-ai",
+ "lekhani-ai 1.2.4 (git+https://github.com/sintaulsiam/lekhani-engine?branch=main)",
  "lekhani-core",
  "lekhani-parser",
  "lekhani-settings",
@@ -3533,7 +3546,7 @@ dependencies = [
  "chrono",
  "edit-distance",
  "hashbrown 0.14.5",
- "lekhani-ai",
+ "lekhani-ai 1.2.4",
  "lekhani-neural",
  "lekhani-parser",
  "rayon",

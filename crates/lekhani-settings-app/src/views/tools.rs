@@ -1,0 +1,131 @@
+use iced::widget::{button, column, row, text, text_input};
+use iced::{Alignment, Element, Length};
+
+use crate::widgets::card;
+use crate::{theme, LekhaniSettingsApp, Message};
+
+impl LekhaniSettingsApp {
+    pub fn view_tools(&self) -> Element<'_, Message> {
+        let dark = self.dark();
+        let muted = theme::muted_text(dark);
+
+        let mut conj_col = column![].spacing(8);
+        for c in self.conjunct_results.iter().take(40) {
+            conj_col = conj_col.push(card(
+                dark,
+                row![
+                    text(&c.conjunct).size(22).width(44),
+                    column![
+                        text(format!("{}   •   {}", c.breakdown, c.phonetic)).size(13),
+                        text(&c.examples).size(12).color(muted),
+                    ]
+                    .spacing(2)
+                    .width(Length::Fill),
+                ]
+                .align_y(Alignment::Center),
+            ));
+        }
+
+        column![
+            text("Tools & Reference").size(22),
+            card(
+                dark,
+                column![
+                    text("Bijoy <-> Unicode Converter").size(16),
+                    text_input("Paste Unicode or Bijoy ANSI text...", &self.bijoy_input)
+                        .style(theme::input_style(dark))
+                        .on_input(Message::BijoyInputChanged)
+                        .padding(10),
+                    row![
+                        button(text("Unicode -> Bijoy").size(13))
+                            .padding([7, 14])
+                            .style(theme::pill_button_style(dark, true))
+                            .on_press(Message::ConvertUnicodeToBijoy),
+                        button(text("Bijoy -> Unicode").size(13))
+                            .padding([7, 14])
+                            .style(theme::pill_button_style(dark, false))
+                            .on_press(Message::ConvertBijoyToUnicode),
+                    ]
+                    .spacing(8),
+                    text_input("Converted output...", &self.bijoy_output)
+                        .style(theme::input_style(dark))
+                        .padding(10),
+                ]
+                .spacing(10)
+            ),
+            card(
+                dark,
+                column![
+                    text("Conjuncts (যুক্তবর্ণ) Reference").size(16),
+                    text_input(
+                        "Search conjuncts (e.g. kkh, ক্ষ, ন্দ, শিক্ষা)...",
+                        &self.conjunct_query
+                    )
+                    .style(theme::input_style(dark))
+                    .on_input(Message::ConjunctQueryChanged)
+                    .padding(10),
+                ]
+                .spacing(8)
+            ),
+            conj_col,
+        ]
+        .spacing(12)
+        .into()
+    }
+
+    pub fn view_dictionary(&self) -> Element<'_, Message> {
+        let dark = self.dark();
+        let query = self.dict_search.trim().to_lowercase();
+        let mut col = column![
+            text("Personal Dictionary & Shortcuts").size(22),
+            card(
+                dark,
+                column![
+                    row![
+                        text_input("Shortcut (e.g. bapar)", &self.dict_trigger)
+                            .style(theme::input_style(dark))
+                            .on_input(Message::DictTriggerChanged)
+                            .padding(8),
+                        text_input("Bengali (e.g. ব্যাপার)", &self.dict_replacement)
+                            .style(theme::input_style(dark))
+                            .on_input(Message::DictReplacementChanged)
+                            .padding(8),
+                        button(text("Add").size(13))
+                            .padding([8, 16])
+                            .style(theme::pill_button_style(dark, true))
+                            .on_press(Message::AddDictEntry),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                    text_input("Search shortcuts...", &self.dict_search)
+                        .style(theme::input_style(dark))
+                        .on_input(Message::DictSearchChanged)
+                        .padding(8),
+                ]
+                .spacing(8)
+            ),
+        ]
+        .spacing(10);
+
+        for (k, v) in self
+            .user_dict
+            .iter()
+            .filter(|(k, v)| query.is_empty() || k.to_lowercase().contains(&query) || v.contains(&query))
+            .take(50)
+        {
+            let key_owned = k.clone();
+            col = col.push(card(
+                dark,
+                row![
+                    text(format!("{k}   ->   {v}")).size(14).width(Length::Fill),
+                    button(text("Remove").size(12))
+                        .padding([5, 10])
+                        .style(theme::danger_button_style(dark))
+                        .on_press(Message::RemoveDictEntry(key_owned)),
+                ]
+                .align_y(Alignment::Center),
+            ));
+        }
+        col.into()
+    }
+}
