@@ -1,4 +1,4 @@
-use iced::widget::{button, container, rule, svg, text_input, toggler};
+use iced::widget::{button, container, svg, text_input, toggler};
 use iced::{Background, Border, Color, Theme};
 
 pub fn build_theme(dark: bool) -> Theme {
@@ -274,19 +274,6 @@ pub fn input_style(dark: bool) -> impl Fn(&Theme, text_input::Status) -> text_in
             },
             selection: Color::from_rgba8(0x10, 0xB9, 0x81, 0.25),
         }
-    }
-}
-
-pub fn rule_style(dark: bool) -> impl Fn(&Theme) -> rule::Style {
-    move |_| rule::Style {
-        color: if dark {
-            Color::from_rgba8(0xFF, 0xFF, 0xFF, 0.06)
-        } else {
-            Color::from_rgba8(0x0F, 0x17, 0x2A, 0.07)
-        },
-        width: 1,
-        radius: 0.0.into(),
-        fill_mode: rule::FillMode::Full,
     }
 }
 
