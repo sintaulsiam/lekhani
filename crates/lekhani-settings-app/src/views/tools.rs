@@ -106,10 +106,36 @@ impl LekhaniSettingsApp {
                     ]
                     .spacing(8)
                     .align_y(Alignment::Center),
-                    text_input("Search shortcuts...", &self.dict_search)
-                        .style(theme::input_style(dark))
-                        .on_input(Message::DictSearchChanged)
-                        .padding(8),
+                    row![
+                        text_input("Search shortcuts...", &self.dict_search)
+                            .style(theme::input_style(dark))
+                            .on_input(Message::DictSearchChanged)
+                            .padding(8),
+                        if !self.user_dict.is_empty() {
+                            if self.confirm_clear_dict {
+                                row![
+                                    button(text("Cancel").size(12))
+                                        .padding([6, 10])
+                                        .style(theme::pill_button_style(dark, false))
+                                        .on_press(Message::CancelDangerConfirm),
+                                    button(text("Confirm Clear").size(12))
+                                        .padding([6, 12])
+                                        .style(theme::danger_button_style(dark))
+                                        .on_press(Message::ClearDictionary),
+                                ]
+                                .spacing(6)
+                            } else {
+                                row![button(text("Clear All").size(12))
+                                    .padding([6, 12])
+                                    .style(theme::danger_button_style(dark))
+                                    .on_press(Message::RequestClearDictionary)]
+                            }
+                        } else {
+                            row![]
+                        },
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
                 ]
                 .spacing(8)
             ),

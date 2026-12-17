@@ -125,7 +125,12 @@ enum Message {
     RequestResetMemory,
     RestoreDefaults,
     RequestRestoreDefaults,
+    ResetPreferences,
+    RequestResetPreferences,
+    ClearDictionary,
+    RequestClearDictionary,
     CancelDangerConfirm,
+    OpenUrl(String),
     PrefSearchChanged(String),
     TestInputChanged(String),
     SetViewerLayout(String),
@@ -153,6 +158,8 @@ struct LekhaniSettingsApp {
     pub viewer_mode: i32,
     pub confirm_reset_memory: bool,
     pub confirm_restore_defaults: bool,
+    pub confirm_reset_prefs: bool,
+    pub confirm_clear_dict: bool,
     learned_words_count: usize,
     learned_bigrams_count: usize,
     platform_diag: PlatformDiagnostics,
@@ -220,6 +227,8 @@ impl LekhaniSettingsApp {
                 viewer_mode: 0,
                 confirm_reset_memory: false,
                 confirm_restore_defaults: false,
+                confirm_reset_prefs: false,
+                confirm_clear_dict: false,
                 platform_diag,
                 status_note: String::new(),
                 tab_anim: 1.0,
@@ -620,14 +629,40 @@ impl LekhaniSettingsApp {
             Message::RequestResetMemory => {
                 self.confirm_reset_memory = true;
                 self.confirm_restore_defaults = false;
+                self.confirm_reset_prefs = false;
+                self.confirm_clear_dict = false;
             }
             Message::RequestRestoreDefaults => {
                 self.confirm_restore_defaults = true;
                 self.confirm_reset_memory = false;
+                self.confirm_reset_prefs = false;
+                self.confirm_clear_dict = false;
+            }
+            Message::RequestResetPreferences => {
+                self.confirm_reset_prefs = true;
+                self.confirm_reset_memory = false;
+                self.confirm_restore_defaults = false;
+                self.confirm_clear_dict = false;
+            }
+            Message::RequestClearDictionary => {
+                self.confirm_clear_dict = true;
+                self.confirm_reset_memory = false;
+                self.confirm_restore_defaults = false;
+                self.confirm_reset_prefs = false;
             }
             Message::CancelDangerConfirm => {
                 self.confirm_reset_memory = false;
                 self.confirm_restore_defaults = false;
+                self.confirm_reset_prefs = false;
+                self.confirm_clear_dict = false;
+            }
+            Message::OpenUrl(url) => {
+                #[cfg(target_os = "linux")]
+                let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                #[cfg(target_os = "windows")]
+                let _ = std::process::Command::new("cmd")
+                    .args(["/C", "start", "", &url])
+                    .spawn();
             }
             Message::SetViewerLayout(name) => {
                 self.viewer_layout = name;
@@ -687,6 +722,27 @@ impl LekhaniSettingsApp {
                 self.config_mgr.config = AppConfig::default();
                 self.save_and_sync();
                 self.status_note = "Restored default settings".to_string();
+            }
+            Message::ResetPreferences => {
+                self.confirm_reset_prefs = false;
+                let active_layout = self.config_mgr.config.general.active_layout.clone();
+                self.config_mgr.config.general = Default::default();
+                self.config_mgr.config.general.active_layout = active_layout;
+                self.config_mgr.config.phonetic = Default::default();
+                self.config_mgr.config.ui = Default::default();
+                self.config_mgr.config.platform = Default::default();
+                self.save_and_sync();
+                self.platform_diag = detect_platform_diagnostics(&self.config_mgr.config);
+                self.status_note = "Reset preferences to defaults".to_string();
+            }
+            Message::ClearDictionary => {
+                self.confirm_clear_dict = false;
+                let db = &self.session.phonetic.suggestion_engine.database;
+                for (k, _) in self.user_dict.drain(..) {
+                    db.remove_user_autocorrect(&k);
+                }
+                let _ = db.save_user_autocorrect(self.config_mgr.get_user_autocorrect_path());
+                self.status_note = "Cleared personal dictionary".to_string();
             }
         }
         Task::none()

@@ -105,7 +105,42 @@ impl LekhaniSettingsApp {
         if show_platform {
             col = col.push(self.view_platform_settings());
         }
-        if q.is_empty() || any_matched {
+        if q.is_empty() || matches("reset preferences defaults") {
+            col = col.push(card(
+                dark,
+                row![
+                    column![
+                        text("Reset Preferences").size(13),
+                        text("Restore AI, behavior, appearance, and platform options to defaults.")
+                            .size(11)
+                            .color(muted),
+                    ]
+                    .spacing(2)
+                    .width(Length::Fill),
+                    if self.confirm_reset_prefs {
+                        row![
+                            button(text("Cancel").size(12))
+                                .padding([6, 10])
+                                .style(theme::pill_button_style(dark, false))
+                                .on_press(Message::CancelDangerConfirm),
+                            button(text("Confirm Reset").size(12))
+                                .padding([6, 12])
+                                .style(theme::danger_button_style(dark))
+                                .on_press(Message::ResetPreferences),
+                        ]
+                        .spacing(6)
+                    } else {
+                        row![button(text("Reset Preferences").size(12))
+                            .padding([6, 12])
+                            .style(theme::danger_button_style(dark))
+                            .on_press(Message::RequestResetPreferences)]
+                    },
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            ));
+        }
+        if q.is_empty() || any_matched || matches("reset preferences defaults") {
             col.into()
         } else {
             col.push(card(

@@ -84,12 +84,31 @@ impl LekhaniSettingsApp {
             card(
                 dark,
                 column![
-                    text("Lekhani Desktop").size(16),
-                    text(concat!("Version ", env!("CARGO_PKG_VERSION"), " • Bengali Keyboard"))
-                        .size(13)
+                    row![
+                        column![
+                            text("Lekhani Desktop").size(16),
+                            text(concat!("Version ", env!("CARGO_PKG_VERSION"), " • Bengali Keyboard"))
+                                .size(13)
+                                .color(muted),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        button(text("GitHub Repository").size(12))
+                            .padding([6, 12])
+                            .style(theme::pill_button_style(dark, false))
+                            .on_press(Message::OpenUrl(
+                                "https://github.com/sintaulsiam/lekhani".to_string()
+                            )),
+                    ]
+                    .align_y(Alignment::Center),
+                    text("Developer: Sintaul Mahdi Siam • Syntenieum")
+                        .size(12)
+                        .color(muted),
+                    text("License: GPL-3.0-or-later • Credits: Avro Keyboard (OmicronLab) & OpenBangla Keyboard")
+                        .size(12)
                         .color(muted),
                 ]
-                .spacing(4)
+                .spacing(6)
             ),
         ]
         .spacing(12)
