@@ -22,11 +22,12 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow,
-    GetGUIThreadInfo, GetMessageW, GetSystemMetrics, GetWindowRect, LoadCursorW, PostMessageW,
-    RegisterClassW, SetCursor, SetWindowPos, ShowWindow, TranslateMessage, CS_DROPSHADOW,
-    CS_HREDRAW, CS_VREDRAW, GUITHREADINFO, HWND_TOPMOST, IDC_ARROW, IDC_HAND, MSG, SM_CXSCREEN,
-    SM_CYSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WM_COPYDATA, WM_ERASEBKGND, WM_LBUTTONUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClassNameW, GetClientRect, GetCursorPos,
+    GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetSystemMetrics, GetWindowRect,
+    LoadCursorW, PostMessageW, RegisterClassW, SendMessageTimeoutW, SetCursor, SetWindowPos,
+    ShowWindow, TranslateMessage, CS_DROPSHADOW, CS_HREDRAW, CS_VREDRAW, GUITHREADINFO,
+    HWND_TOPMOST, IDC_ARROW, IDC_HAND, MSG, SMTO_ABORTIFHUNG, SM_CXSCREEN, SM_CYSCREEN,
+    SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WM_COPYDATA, WM_ERASEBKGND, WM_LBUTTONUP,
     WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_USER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_POPUP,
 };
@@ -433,31 +434,156 @@ unsafe fn get_uia_caret_rect(
         None
     };
 
-    let mut caret_rect = None;
-
-    // 1. Prefer TextPattern2::GetCaretRange (exact caret even with no selection)
-    if let Ok(pat2) = focused.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id) {
-        let mut is_active = windows::core::BOOL(0);
-        if let Ok(range) = pat2.GetCaretRange(&mut is_active) {
-            caret_rect = resolve_range_caret_rect(&range);
-        }
-    }
-
-    // 2. Fallback to TextPattern::GetSelection
-    if caret_rect.is_none() {
-        if let Ok(pat) = focused.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+    let try_element_caret = |elem: &windows::Win32::UI::Accessibility::IUIAutomationElement| {
+        if let Ok(pat2) = elem.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id)
         {
+            let mut is_active = windows::core::BOOL(0);
+            if let Ok(range) = pat2.GetCaretRange(&mut is_active) {
+                if let Some(rc) = resolve_range_caret_rect(&range) {
+                    return Some(rc);
+                }
+            }
+        }
+        if let Ok(pat) = elem.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) {
             if let Ok(sel) = pat.GetSelection() {
                 if sel.Length().unwrap_or(0) > 0 {
                     if let Ok(range) = sel.GetElement(0) {
-                        caret_rect = resolve_range_caret_rect(&range);
+                        if let Some(rc) = resolve_range_caret_rect(&range) {
+                            return Some(rc);
+                        }
                     }
                 }
+            }
+        }
+        None
+    };
+
+    let mut caret_rect = try_element_caret(&focused);
+    if caret_rect.is_none() {
+        // Some toolkits (e.g. Qt scroll viewports) focus an inner viewport while TextPattern
+        // is hosted on its immediate parent element.
+        if let Ok(walker) = uia.ControlViewWalker() {
+            if let Ok(parent) = walker.GetParentElement(&focused) {
+                caret_rect = try_element_caret(&parent);
             }
         }
     }
 
     (caret_rect, control_rect)
+}
+
+/// Fast non-COM caret resolution for Win32 `Edit` and `RichEdit` controls when `GetGUIThreadInfo`
+/// reports an empty `rcCaret`. Checks window class strictly because `EM_POSFROMCHAR` differs by ABI.
+unsafe fn get_edit_caret_rect(hwnd: HWND, scale: f32) -> Option<RECT> {
+    if hwnd == 0 as _ {
+        return None;
+    }
+    let mut cls_buf = [0u16; 64];
+    let cls_len = GetClassNameW(hwnd, cls_buf.as_mut_ptr(), cls_buf.len() as i32);
+    if cls_len <= 0 {
+        return None;
+    }
+    let cls = String::from_utf16_lossy(&cls_buf[..cls_len as usize]).to_ascii_lowercase();
+    let is_edit = cls == "edit";
+    let is_richedit = cls.contains("richedit");
+    if !is_edit && !is_richedit {
+        return None;
+    }
+
+    const EM_GETSEL: u32 = 0x00B0;
+    const EM_POSFROMCHAR: u32 = 0x00D6;
+
+    let mut sel_start: u32 = 0;
+    let mut sel_end: u32 = 0;
+    let mut msg_res: usize = 0;
+    if SendMessageTimeoutW(
+        hwnd,
+        EM_GETSEL,
+        &mut sel_start as *mut u32 as WPARAM,
+        &mut sel_end as *mut u32 as LPARAM,
+        SMTO_ABORTIFHUNG,
+        25,
+        &mut msg_res,
+    ) == 0
+    {
+        return None;
+    }
+
+    let mut client_rc: RECT = std::mem::zeroed();
+    if GetClientRect(hwnd, &mut client_rc) == 0 {
+        return None;
+    }
+
+    let caret_idx = sel_end;
+    let mut pt = POINT { x: 0, y: 0 };
+    let mut x_advance = 0;
+
+    if is_richedit {
+        let ok = SendMessageTimeoutW(
+            hwnd,
+            EM_POSFROMCHAR,
+            &mut pt as *mut POINT as WPARAM,
+            caret_idx as LPARAM,
+            SMTO_ABORTIFHUNG,
+            25,
+            &mut msg_res,
+        ) != 0;
+        if !ok {
+            return None;
+        }
+    } else {
+        let mut raw_res: usize = 0;
+        let ok = SendMessageTimeoutW(
+            hwnd,
+            EM_POSFROMCHAR,
+            caret_idx as WPARAM,
+            0,
+            SMTO_ABORTIFHUNG,
+            25,
+            &mut raw_res,
+        ) != 0;
+        let packed = raw_res as i32;
+        if ok && packed != -1 {
+            pt.x = (packed & 0xFFFF) as i16 as i32;
+            pt.y = ((packed >> 16) & 0xFFFF) as i16 as i32;
+        } else if caret_idx > 0
+            && SendMessageTimeoutW(
+                hwnd,
+                EM_POSFROMCHAR,
+                (caret_idx - 1) as WPARAM,
+                0,
+                SMTO_ABORTIFHUNG,
+                25,
+                &mut raw_res,
+            ) != 0
+            && (raw_res as i32) != -1
+        {
+            let prev = raw_res as i32;
+            pt.x = (prev & 0xFFFF) as i16 as i32;
+            pt.y = ((prev >> 16) & 0xFFFF) as i16 as i32;
+            x_advance = (8.0 * scale).round() as i32;
+        } else {
+            return None;
+        }
+    }
+
+    if pt.x < client_rc.left - 8
+        || pt.x > client_rc.right + 8
+        || pt.y < client_rc.top - 8
+        || pt.y > client_rc.bottom + 8
+    {
+        return None;
+    }
+
+    pt.x += x_advance;
+    ClientToScreen(hwnd, &mut pt);
+    let line_h = (20.0 * scale).round() as i32;
+    Some(RECT {
+        left: pt.x,
+        top: pt.y,
+        right: pt.x + 2,
+        bottom: pt.y + line_h,
+    })
 }
 
 /// Positions the candidate popup below or cleanly above `anchor` without ever covering `[anchor.top, anchor.bottom]`.
@@ -778,6 +904,12 @@ unsafe fn compute_popup_position(
                 };
                 if is_rect_plausible(screen_rc, fg_valid, fg_rect) {
                     anchor_rect = Some(screen_rc);
+                }
+            } else if gui_info.hwndFocus != 0 as _ {
+                if let Some(rc) = get_edit_caret_rect(gui_info.hwndFocus, scale) {
+                    if is_rect_plausible(rc, fg_valid, fg_rect) {
+                        anchor_rect = Some(rc);
+                    }
                 }
             }
         }

@@ -8,18 +8,18 @@ use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, GetKeyboardState, SendInput, ToUnicode, INPUT, INPUT_0, INPUT_KEYBOARD,
-    KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DOWN,
-    VK_ESCAPE, VK_F12, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_OEM_1, VK_OEM_2,
-    VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD,
-    VK_OEM_PLUS, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB,
-    VK_UP,
+    GetKeyState, GetKeyboardLayout, GetKeyboardState, SendInput, ToUnicodeEx, INPUT, INPUT_0,
+    INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK, VK_CAPITAL,
+    VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F12, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU,
+    VK_OEM_1, VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_COMMA,
+    VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN,
+    VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
-    EVENT_SYSTEM_FOREGROUND, HHOOK, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL,
-    WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN,
-    WM_SYSKEYDOWN,
+    CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
+    SetWindowsHookExW, UnhookWindowsHookEx, EVENT_SYSTEM_FOREGROUND, HHOOK, KBDLLHOOKSTRUCT, MSG,
+    MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
 };
 
 use crate::win_candidate::CandidateWindow;
@@ -101,8 +101,8 @@ fn is_grapheme_backspace_foreground() -> bool {
             return false;
         }
         let cls = String::from_utf16_lossy(&buf[..len as usize]);
-        // winit-based GPU apps (iced, egui, etc.) delete whole Unicode grapheme clusters on Backspace.
-        cls == "Window Class"
+        // winit-based GPU apps (iced, egui, etc.) and Flutter delete whole Unicode grapheme clusters on Backspace.
+        cls == "Window Class" || cls.to_ascii_uppercase().starts_with("FLUTTER")
     }
 }
 
@@ -167,19 +167,21 @@ impl HookState {
         self.uncommitted_graphemes = 0;
     }
 
-    fn backspace_uncommitted(&mut self) {
-        let count = if is_grapheme_backspace_foreground() {
+    fn backspace_count(&self) -> usize {
+        if is_grapheme_backspace_foreground() {
             self.uncommitted_graphemes
         } else {
             self.uncommitted_units
-        };
-        inject_backspaces(count);
+        }
+    }
+
+    fn backspace_uncommitted(&mut self) {
+        inject_backspaces(self.backspace_count());
         self.clear_uncommitted();
     }
 
     fn replace_preedit(&mut self, text: &str) {
-        self.backspace_uncommitted();
-        self.uncommitted_units = inject_unicode_str(text);
+        self.uncommitted_units = replace_preedit_atomic(self.backspace_count(), text);
         self.uncommitted_graphemes = count_graphemes(text);
     }
 
@@ -1139,13 +1141,32 @@ fn vk_to_char(vk: u16, shift: bool, caps: bool) -> Option<char> {
             key_state[VK_LMENU as usize] = 0;
             key_state[VK_RMENU as usize] = 0;
 
-            let mut buf = [0u16; 4];
-            let res = ToUnicode(vk as u32, 0, key_state.as_ptr(), buf.as_mut_ptr(), 4, 0);
-            if res > 0 {
-                if let Some(Ok(c)) = char::decode_utf16(buf[..res as usize].iter().cloned()).next()
-                {
-                    if !c.is_control() {
-                        return Some(c);
+            let fg = GetForegroundWindow();
+            let fg_tid = if fg != 0 as _ {
+                GetWindowThreadProcessId(fg, std::ptr::null_mut())
+            } else {
+                0
+            };
+            let hkl = GetKeyboardLayout(fg_tid);
+            let lang_id = (hkl as usize & 0x03FF) as u16;
+            if lang_id != 0x45 {
+                let mut buf = [0u16; 4];
+                let res = ToUnicodeEx(
+                    vk as u32,
+                    0,
+                    key_state.as_ptr(),
+                    buf.as_mut_ptr(),
+                    4,
+                    4,
+                    hkl,
+                );
+                if res > 0 {
+                    if let Some(Ok(c)) =
+                        char::decode_utf16(buf[..res as usize].iter().cloned()).next()
+                    {
+                        if !c.is_control() && c.is_ascii() {
+                            return Some(c);
+                        }
                     }
                 }
             }
@@ -1209,11 +1230,7 @@ fn is_modifier_key(vk: u16) -> bool {
     )
 }
 
-fn inject_backspaces(count: usize) {
-    if count == 0 {
-        return;
-    }
-    let mut inputs: Vec<INPUT> = Vec::with_capacity(count * 2);
+fn push_backspace_events(inputs: &mut Vec<INPUT>, count: usize) {
     for _ in 0..count {
         inputs.push(INPUT {
             r#type: INPUT_KEYBOARD,
@@ -1240,31 +1257,18 @@ fn inject_backspaces(count: usize) {
             },
         });
     }
-
-    unsafe {
-        SendInput(
-            inputs.len() as u32,
-            inputs.as_mut_ptr(),
-            std::mem::size_of::<INPUT>() as i32,
-        );
-    }
 }
 
-fn inject_unicode_str(text: &str) -> usize {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    let len = units.len();
-    if len == 0 {
-        return 0;
-    }
-
-    let mut inputs: Vec<INPUT> = Vec::with_capacity(len * 2);
-    for unit in &units {
+fn push_unicode_events(inputs: &mut Vec<INPUT>, text: &str) -> usize {
+    let mut len = 0;
+    for unit in text.encode_utf16() {
+        len += 1;
         inputs.push(INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
                     wVk: 0,
-                    wScan: *unit,
+                    wScan: unit,
                     dwFlags: KEYEVENTF_UNICODE,
                     time: 0,
                     dwExtraInfo: LEKHANI_EXTRA_INFO,
@@ -1276,7 +1280,7 @@ fn inject_unicode_str(text: &str) -> usize {
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
                     wVk: 0,
-                    wScan: *unit,
+                    wScan: unit,
                     dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
                     time: 0,
                     dwExtraInfo: LEKHANI_EXTRA_INFO,
@@ -1284,7 +1288,13 @@ fn inject_unicode_str(text: &str) -> usize {
             },
         });
     }
+    len
+}
 
+fn send_input_batch(inputs: &mut [INPUT]) {
+    if inputs.is_empty() {
+        return;
+    }
     unsafe {
         SendInput(
             inputs.len() as u32,
@@ -1292,6 +1302,28 @@ fn inject_unicode_str(text: &str) -> usize {
             std::mem::size_of::<INPUT>() as i32,
         );
     }
+}
 
+fn inject_backspaces(count: usize) {
+    if count == 0 {
+        return;
+    }
+    let mut inputs: Vec<INPUT> = Vec::with_capacity(count * 2);
+    push_backspace_events(&mut inputs, count);
+    send_input_batch(&mut inputs);
+}
+
+fn inject_unicode_str(text: &str) -> usize {
+    let mut inputs: Vec<INPUT> = Vec::with_capacity(text.len() * 2);
+    let len = push_unicode_events(&mut inputs, text);
+    send_input_batch(&mut inputs);
+    len
+}
+
+fn replace_preedit_atomic(backspaces: usize, text: &str) -> usize {
+    let mut inputs: Vec<INPUT> = Vec::with_capacity((backspaces + text.len()) * 2);
+    push_backspace_events(&mut inputs, backspaces);
+    let len = push_unicode_events(&mut inputs, text);
+    send_input_batch(&mut inputs);
     len
 }

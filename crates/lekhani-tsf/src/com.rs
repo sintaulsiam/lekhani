@@ -31,6 +31,8 @@ pub const IID_ITFTHREADMGR: GUID = GUID::from_u128(0xaa80e7f0_2021_11d2_93e0_006
 pub const IID_ITFKEYSTROKEMGR: GUID = GUID::from_u128(0xaaa274aa_2020_11d2_93e0_0060b067b86e);
 pub const IID_ITFCONTEXT: GUID = GUID::from_u128(0xaa80e7fd_2021_11d2_93e0_0060b067b86e);
 pub const IID_ITFCONTEXTVIEW: GUID = GUID::from_u128(0x2433bf8e_0f9b_435c_ba2c_180611978c30);
+pub const IID_ITFSOURCE: GUID = GUID::from_u128(0x4ea48a35_60ae_446f_8fd6_e6a8d82459f7);
+pub const IID_ITFTEXTLAYOUTSINK: GUID = GUID::from_u128(0x2af2d06a_dd5b_4927_a0b4_54f19c91fade);
 pub const IID_ITFEDITSESSION: GUID = GUID::from_u128(0xaa80e803_2021_11d2_93e0_0060b067b86e);
 pub const IID_ITFRANGE: GUID = GUID::from_u128(0xaa80e7ff_2021_11d2_93e0_0060b067b86e);
 pub const IID_ITFCOMPOSITION: GUID = GUID::from_u128(0x20168d11_5a76_4a5b_a61b_2577314b55e3);
@@ -105,6 +107,21 @@ pub struct ITfCompositionSinkVtbl {
     pub parent: IUnknownVtbl,
     pub OnCompositionTerminated:
         unsafe extern "system" fn(*mut c_void, TfEditCookie, *mut c_void) -> HRESULT,
+}
+
+#[repr(C)]
+pub struct ITfTextLayoutSinkVtbl {
+    pub parent: IUnknownVtbl,
+    pub OnLayoutChange:
+        unsafe extern "system" fn(*mut c_void, *mut c_void, i32, *mut c_void) -> HRESULT,
+}
+
+#[repr(C)]
+pub struct ITfSourceVtbl {
+    pub parent: IUnknownVtbl,
+    pub AdviseSink:
+        unsafe extern "system" fn(*mut c_void, *const GUID, *mut c_void, *mut u32) -> HRESULT,
+    pub UnadviseSink: unsafe extern "system" fn(*mut c_void, u32) -> HRESULT,
 }
 
 #[repr(C)]
@@ -308,8 +325,11 @@ pub struct ITfCategoryMgrVtbl {
 
 pub const TF_ES_ASYNCDONTCARE: u32 = 0x0;
 pub const TF_ES_SYNC: u32 = 0x1;
+pub const TF_ES_READ: u32 = 0x2;
 pub const TF_ES_READWRITE: u32 = 0x6;
 pub const TF_IAS_NOQUERY: u32 = 0x1;
 pub const TF_DEFAULT_SELECTION: u32 = u32::MAX;
 pub const TF_ANCHOR_END: i32 = 1;
 pub const TF_AE_END: i32 = 2;
+pub const TF_LC_CHANGE: i32 = 1;
+pub const TF_INVALID_COOKIE: u32 = u32::MAX;

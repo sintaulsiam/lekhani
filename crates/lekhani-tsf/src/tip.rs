@@ -13,14 +13,15 @@ use windows_sys::core::{GUID, HRESULT};
 use windows_sys::Win32::Foundation::{BOOL, LPARAM, RECT, WPARAM};
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, GetKeyboardState, ToUnicode, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_ESCAPE,
-    VK_F12, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_OEM_1, VK_OEM_2, VK_OEM_3,
-    VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS,
-    VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    GetKeyState, GetKeyboardLayout, GetKeyboardState, ToUnicodeEx, VK_BACK, VK_CAPITAL, VK_CONTROL,
+    VK_DOWN, VK_ESCAPE, VK_F12, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_OEM_1,
+    VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_COMMA, VK_OEM_MINUS,
+    VK_OEM_PERIOD, VK_OEM_PLUS, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SHIFT,
+    VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetForegroundWindow, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SMTO_BLOCK,
-    WM_COPYDATA,
+    FindWindowW, GetForegroundWindow, GetWindowThreadProcessId, SendMessageTimeoutW,
+    SMTO_ABORTIFHUNG, SMTO_BLOCK, WM_COPYDATA,
 };
 
 use crate::com::*;
@@ -92,6 +93,7 @@ pub struct LekhaniTextInputProcessor {
     pub lp_tip_ex_vtbl: *const ITfTextInputProcessorExVtbl,
     pub lp_key_sink_vtbl: *const ITfKeyEventSinkVtbl,
     pub lp_comp_sink_vtbl: *const ITfCompositionSinkVtbl,
+    pub lp_layout_sink_vtbl: *const ITfTextLayoutSinkVtbl,
     pub ref_count: AtomicU32,
     pub inner: Mutex<TipInner>,
 }
@@ -103,6 +105,9 @@ pub struct TipInner {
     pub mapper: KeycodeMapper,
     pub bengali_active: bool,
     pub active_composition: *mut c_void,
+    pub layout_context: *mut c_void,
+    pub layout_cookie: u32,
+    pub last_anchor: Option<[i32; 4]>,
     pub config_mgr: ConfigManager,
     pub layout_mgr: LayoutManager,
     pub active_layout_name: String,
@@ -113,6 +118,12 @@ pub struct TipInner {
 impl Drop for TipInner {
     fn drop(&mut self) {
         unsafe {
+            if !self.layout_context.is_null() {
+                let c_vtbl = *(self.layout_context as *const *const IUnknownVtbl);
+                ((*c_vtbl).Release)(self.layout_context);
+                self.layout_context = std::ptr::null_mut();
+                self.layout_cookie = TF_INVALID_COOKIE;
+            }
             if !self.active_composition.is_null() {
                 let c_vtbl = *(self.active_composition as *const *const IUnknownVtbl);
                 ((*c_vtbl).Release)(self.active_composition);
@@ -136,6 +147,7 @@ impl TipInner {
     }
 
     fn on_commit(&mut self) {
+        self.last_anchor = None;
         self.commit_counter += 1;
         if self.commit_counter.is_multiple_of(60) {
             self.flush_learned();
@@ -172,16 +184,19 @@ impl TipInner {
         }
     }
 
-    fn build_candidate_ipc(&self, anchor_rect: Option<[i32; 4]>) -> Option<TsfIpcMessage> {
+    fn build_candidate_ipc(&mut self, anchor_rect: Option<[i32; 4]>) -> Option<TsfIpcMessage> {
         if !self.config_mgr.config.ui.show_candidates
             || self.session.active_layout_type != ActiveLayoutType::Phonetic
         {
+            self.last_anchor = None;
             return None;
         }
         let cands = self.session.get_candidates();
         if cands.is_empty() {
+            self.last_anchor = None;
             return None;
         }
+        self.last_anchor = anchor_rect;
         let aux = if self.session.is_prediction_mode() {
             String::new()
         } else {
@@ -218,6 +233,9 @@ impl LekhaniTextInputProcessor {
             mapper: KeycodeMapper::new(),
             bengali_active: true,
             active_composition: std::ptr::null_mut(),
+            layout_context: std::ptr::null_mut(),
+            layout_cookie: TF_INVALID_COOKIE,
+            last_anchor: None,
             config_mgr,
             layout_mgr,
             active_layout_name,
@@ -229,6 +247,7 @@ impl LekhaniTextInputProcessor {
             lp_tip_ex_vtbl: &TIP_EX_VTBL,
             lp_key_sink_vtbl: &KEY_SINK_VTBL,
             lp_comp_sink_vtbl: &COMP_SINK_VTBL,
+            lp_layout_sink_vtbl: &LAYOUT_SINK_VTBL,
             ref_count: AtomicU32::new(1),
             inner: Mutex::new(inner),
         });
@@ -275,6 +294,15 @@ static COMP_SINK_VTBL: ITfCompositionSinkVtbl = ITfCompositionSinkVtbl {
     OnCompositionTerminated: comp_sink_on_composition_terminated,
 };
 
+static LAYOUT_SINK_VTBL: ITfTextLayoutSinkVtbl = ITfTextLayoutSinkVtbl {
+    parent: IUnknownVtbl {
+        QueryInterface: layout_sink_query_interface,
+        AddRef: layout_sink_add_ref,
+        Release: layout_sink_release,
+    },
+    OnLayoutChange: layout_sink_on_layout_change,
+};
+
 // ── IUnknown Implementations ─────────────────────────────────────────────────
 
 unsafe extern "system" fn tip_query_interface(
@@ -297,6 +325,8 @@ unsafe extern "system" fn tip_query_interface(
         *ppv = &mut (*p_this).lp_key_sink_vtbl as *mut _ as *mut c_void;
     } else if guid_eq(iid, &IID_ITFCOMPOSITIONSINK) {
         *ppv = &mut (*p_this).lp_comp_sink_vtbl as *mut _ as *mut c_void;
+    } else if guid_eq(iid, &IID_ITFTEXTLAYOUTSINK) {
+        *ppv = &mut (*p_this).lp_layout_sink_vtbl as *mut _ as *mut c_void;
     } else {
         *ppv = std::ptr::null_mut();
         return E_NOINTERFACE;
@@ -366,6 +396,95 @@ unsafe extern "system" fn comp_sink_release(this: *mut c_void) -> u32 {
     tip_release(base)
 }
 
+unsafe extern "system" fn layout_sink_query_interface(
+    this: *mut c_void,
+    riid: *const GUID,
+    ppv: *mut *mut c_void,
+) -> HRESULT {
+    let offset = std::mem::offset_of!(LekhaniTextInputProcessor, lp_layout_sink_vtbl);
+    let base = (this as *mut u8).sub(offset) as *mut c_void;
+    tip_query_interface(base, riid, ppv)
+}
+
+unsafe extern "system" fn layout_sink_add_ref(this: *mut c_void) -> u32 {
+    let offset = std::mem::offset_of!(LekhaniTextInputProcessor, lp_layout_sink_vtbl);
+    let base = (this as *mut u8).sub(offset) as *mut c_void;
+    tip_add_ref(base)
+}
+
+unsafe extern "system" fn layout_sink_release(this: *mut c_void) -> u32 {
+    let offset = std::mem::offset_of!(LekhaniTextInputProcessor, lp_layout_sink_vtbl);
+    let base = (this as *mut u8).sub(offset) as *mut c_void;
+    tip_release(base)
+}
+
+unsafe fn release_layout_sink_pair(ctx: *mut c_void, cookie: u32) {
+    if ctx.is_null() {
+        return;
+    }
+    let c_unk = *(ctx as *const *const IUnknownVtbl);
+    if cookie != TF_INVALID_COOKIE {
+        let mut src: *mut c_void = std::ptr::null_mut();
+        if ((*c_unk).QueryInterface)(ctx, &IID_ITFSOURCE, &mut src) == S_OK && !src.is_null() {
+            let src_vtbl = *(src as *const *const ITfSourceVtbl);
+            let _ = ((*src_vtbl).UnadviseSink)(src, cookie);
+            ((*src_vtbl).parent.Release)(src);
+        }
+    }
+    ((*c_unk).Release)(ctx);
+}
+
+unsafe fn unadvise_layout_sink(base: *mut LekhaniTextInputProcessor) {
+    let (old_ctx, old_cookie) = {
+        let mut inner = (*base).inner.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = inner.layout_context;
+        let cookie = inner.layout_cookie;
+        inner.layout_context = std::ptr::null_mut();
+        inner.layout_cookie = TF_INVALID_COOKIE;
+        (ctx, cookie)
+    };
+    release_layout_sink_pair(old_ctx, old_cookie);
+}
+
+unsafe fn ensure_layout_sink_advised(base: *mut LekhaniTextInputProcessor, pic: *mut c_void) {
+    if pic.is_null() {
+        return;
+    }
+    let prev = {
+        let mut inner = (*base).inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.layout_context == pic && inner.layout_cookie != TF_INVALID_COOKIE {
+            return;
+        }
+        let old = (inner.layout_context, inner.layout_cookie);
+        inner.layout_context = std::ptr::null_mut();
+        inner.layout_cookie = TF_INVALID_COOKIE;
+        old
+    };
+    release_layout_sink_pair(prev.0, prev.1);
+
+    let c_unk = *(pic as *const *const IUnknownVtbl);
+    let mut src: *mut c_void = std::ptr::null_mut();
+    if ((*c_unk).QueryInterface)(pic, &IID_ITFSOURCE, &mut src) == S_OK && !src.is_null() {
+        let src_vtbl = *(src as *const *const ITfSourceVtbl);
+        let layout_sink = &mut (*base).lp_layout_sink_vtbl as *mut _ as *mut c_void;
+        let mut cookie = TF_INVALID_COOKIE;
+        if ((*src_vtbl).AdviseSink)(src, &IID_ITFTEXTLAYOUTSINK, layout_sink, &mut cookie) == S_OK
+            && cookie != TF_INVALID_COOKIE
+        {
+            ((*c_unk).AddRef)(pic);
+            let mut inner = (*base).inner.lock().unwrap_or_else(|e| e.into_inner());
+            if inner.layout_context.is_null() {
+                inner.layout_context = pic;
+                inner.layout_cookie = cookie;
+            } else {
+                drop(inner);
+                release_layout_sink_pair(pic, cookie);
+            }
+        }
+        ((*src_vtbl).parent.Release)(src);
+    }
+}
+
 // ── ITfTextInputProcessor(Ex) Implementations ─────────────────────────────────
 
 unsafe extern "system" fn tip_activate(
@@ -429,6 +548,7 @@ unsafe extern "system" fn tip_activate_ex(
 
 unsafe extern "system" fn tip_deactivate(this: *mut c_void) -> HRESULT {
     let p_this = this as *mut LekhaniTextInputProcessor;
+    unadvise_layout_sink(p_this);
     let (ptim, tid) = {
         let mut inner = (*p_this).inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.flush_learned();
@@ -437,6 +557,7 @@ unsafe extern "system" fn tip_deactivate(this: *mut c_void) -> HRESULT {
             ((*c_vtbl).Release)(inner.active_composition);
             inner.active_composition = std::ptr::null_mut();
         }
+        inner.last_anchor = None;
         inner.session.clear_context();
         let tm = inner.thread_mgr;
         let id = inner.client_id;
@@ -479,6 +600,7 @@ unsafe extern "system" fn key_sink_on_set_focus(this: *mut c_void, f_foreground:
         let mut inner = (*base).inner.lock().unwrap_or_else(|e| e.into_inner());
         if f_foreground == 0 {
             inner.session.clear_context();
+            inner.last_anchor = None;
             [
                 TsfIpcMessage::TipFocus {
                     fg_hwnd: 0,
@@ -502,6 +624,10 @@ unsafe extern "system" fn key_sink_on_set_focus(this: *mut c_void, f_foreground:
             ]
         }
     };
+
+    if f_foreground == 0 {
+        unadvise_layout_sink(base);
+    }
 
     for m in &msgs {
         send_tsf_ipc(m);
@@ -648,6 +774,7 @@ unsafe extern "system" fn key_sink_on_test_key_down(
 enum EditSessionKind {
     SetPreedit,
     CommitAndEnd,
+    QueryAnchor,
 }
 
 #[repr(C)]
@@ -913,6 +1040,21 @@ unsafe extern "system" fn edit_session_do(this: *mut c_void, ec: TfEditCookie) -
                 insert_at_selection(es.context, ec, &es.text_utf16);
             }
         }
+        EditSessionKind::QueryAnchor => {
+            if !active_comp.is_null() {
+                let c_vtbl = *(active_comp as *const *const ITfCompositionVtbl);
+                let mut comp_range: *mut c_void = std::ptr::null_mut();
+                if ((*c_vtbl).GetRange)(active_comp, &mut comp_range) == S_OK
+                    && !comp_range.is_null()
+                {
+                    let r_vtbl = *(comp_range as *const *const IUnknownVtbl);
+                    if !es.anchor_out.is_null() {
+                        *es.anchor_out = query_range_ext(es.context, ec, comp_range);
+                    }
+                    ((*r_vtbl).Release)(comp_range);
+                }
+            }
+        }
     }
     S_OK
 }
@@ -942,13 +1084,13 @@ unsafe fn run_edit_session(
     }));
     let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
     let mut hr_session: HRESULT = S_OK;
-    let _ = ((*ctx_vtbl).RequestEditSession)(
-        pic,
-        client_id,
-        es as *mut c_void,
-        TF_ES_SYNC | TF_ES_READWRITE,
-        &mut hr_session,
-    );
+    let flags = if kind == EditSessionKind::QueryAnchor {
+        TF_ES_SYNC | TF_ES_READ
+    } else {
+        TF_ES_SYNC | TF_ES_READWRITE
+    };
+    let _ =
+        ((*ctx_vtbl).RequestEditSession)(pic, client_id, es as *mut c_void, flags, &mut hr_session);
     edit_session_release(es as *mut c_void);
     anchor
 }
@@ -1005,6 +1147,10 @@ unsafe extern "system" fn key_sink_on_key_down(
     let mods = read_key_mods();
     let mut ipc_events: Vec<TsfIpcMessage> = Vec::new();
     let mut eaten = false;
+
+    if !pic.is_null() {
+        ensure_layout_sink_advised(base, pic);
+    }
 
     {
         let mut inner = (*base).inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1269,11 +1415,12 @@ unsafe extern "system" fn key_sink_on_key_down(
                             let cid = inner.client_id;
                             let cp = &mut inner.active_composition as *mut *mut c_void;
                             let anchor = tsf_commit_text(pic, cid, cp, &committed);
-                            if inner
-                                .config_mgr
-                                .config
-                                .phonetic
-                                .enable_predictive_next_words
+                            if inner.config_mgr.config.ui.show_candidates
+                                && inner
+                                    .config_mgr
+                                    .config
+                                    .phonetic
+                                    .enable_predictive_next_words
                                 && inner.session.populate_predictions()
                             {
                                 if let Some(msg) = inner.build_candidate_ipc(anchor) {
@@ -1388,6 +1535,71 @@ unsafe extern "system" fn key_sink_on_preserved_key(
 
 // ── ITfCompositionSink Implementation ────────────────────────────────────────
 
+unsafe extern "system" fn layout_sink_on_layout_change(
+    this: *mut c_void,
+    pic: *mut c_void,
+    lcode: i32,
+    _p_view: *mut c_void,
+) -> HRESULT {
+    if lcode != TF_LC_CHANGE || pic.is_null() {
+        return S_OK;
+    }
+    let offset = std::mem::offset_of!(LekhaniTextInputProcessor, lp_layout_sink_vtbl);
+    let base = (this as *mut u8).sub(offset) as *mut LekhaniTextInputProcessor;
+
+    // Use try_lock so synchronous OnLayoutChange callbacks inside an active key_down edit session
+    // never deadlock; we only refresh asynchronously after Chromium/Electron/Firefox DOM reflows.
+    let query_args = {
+        let Ok(inner) = (*base).inner.try_lock() else {
+            return S_OK;
+        };
+        if !inner.bengali_active
+            || !inner.config_mgr.config.ui.show_candidates
+            || inner.active_composition.is_null()
+            || inner.client_id == 0
+        {
+            return S_OK;
+        }
+        let c_unk = *(inner.active_composition as *const *const IUnknownVtbl);
+        ((*c_unk).AddRef)(inner.active_composition);
+        (inner.client_id, inner.active_composition, inner.last_anchor)
+    };
+
+    let mut comp_slot = query_args.1;
+    let new_anchor = run_edit_session(
+        pic,
+        query_args.0,
+        std::ptr::null_mut(),
+        &mut comp_slot as *mut *mut c_void,
+        "",
+        EditSessionKind::QueryAnchor,
+    );
+    if !comp_slot.is_null() {
+        let c_unk = *(comp_slot as *const *const IUnknownVtbl);
+        ((*c_unk).Release)(comp_slot);
+    }
+
+    if let Some(rc) = new_anchor {
+        if Some(rc) != query_args.2 {
+            let msg_opt = {
+                let Ok(mut inner) = (*base).inner.try_lock() else {
+                    return S_OK;
+                };
+                if inner.active_composition.is_null() {
+                    None
+                } else {
+                    inner.last_anchor = Some(rc);
+                    inner.build_candidate_ipc(Some(rc))
+                }
+            };
+            if let Some(msg) = msg_opt {
+                send_tsf_ipc(&msg);
+            }
+        }
+    }
+    S_OK
+}
+
 unsafe extern "system" fn comp_sink_on_composition_terminated(
     this: *mut c_void,
     _ec_write: TfEditCookie,
@@ -1402,6 +1614,7 @@ unsafe extern "system" fn comp_sink_on_composition_terminated(
             ((*c_vtbl).Release)(inner.active_composition);
             inner.active_composition = std::ptr::null_mut();
         }
+        inner.last_anchor = None;
         inner.session.clear_context();
     }
     send_tsf_ipc(&TsfIpcMessage::HideCandidates);
@@ -1421,13 +1634,34 @@ fn vk_to_char(vk: u16, shift: bool, caps: bool) -> Option<char> {
             key_state[VK_LMENU as usize] = 0;
             key_state[VK_RMENU as usize] = 0;
 
-            let mut buf = [0u16; 4];
-            let res = ToUnicode(vk as u32, 0, key_state.as_ptr(), buf.as_mut_ptr(), 4, 0);
-            if res > 0 {
-                if let Some(Ok(c)) = char::decode_utf16(buf[..res as usize].iter().cloned()).next()
-                {
-                    if !c.is_control() {
-                        return Some(c);
+            let fg = GetForegroundWindow();
+            let fg_tid = if fg != 0 as _ {
+                GetWindowThreadProcessId(fg, std::ptr::null_mut())
+            } else {
+                0
+            };
+            let hkl = GetKeyboardLayout(fg_tid);
+            let lang_id = (hkl as usize & 0x03FF) as u16;
+            // Only consult ToUnicodeEx when the underlying HKL is non-Bengali (primary LANGID != 0x45),
+            // preserving dead-key buffers via flag 4 and respecting QWERTZ/AZERTY/UK hardware layouts.
+            if lang_id != 0x45 {
+                let mut buf = [0u16; 4];
+                let res = ToUnicodeEx(
+                    vk as u32,
+                    0,
+                    key_state.as_ptr(),
+                    buf.as_mut_ptr(),
+                    4,
+                    4,
+                    hkl,
+                );
+                if res > 0 {
+                    if let Some(Ok(c)) =
+                        char::decode_utf16(buf[..res as usize].iter().cloned()).next()
+                    {
+                        if !c.is_control() && c.is_ascii() {
+                            return Some(c);
+                        }
                     }
                 }
             }
