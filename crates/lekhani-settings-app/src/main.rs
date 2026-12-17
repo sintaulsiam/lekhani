@@ -3,7 +3,7 @@ mod views;
 mod widgets;
 
 use iced::widget::{
-    button, column, container, row, scrollable, svg, text, vertical_rule, Space,
+    button, column, container, row, scrollable, svg, text, Space,
 };
 use widgets::{ease_out_cubic, read_sorted_user_dict};
 use iced::{window, Alignment, Element, Length, Task, Theme};
@@ -727,7 +727,6 @@ impl LekhaniSettingsApp {
             container(nav)
                 .height(Length::Fill)
                 .style(theme::sidebar_style(dark)),
-            vertical_rule(1),
             container(scrollable(
                 container(animated_body)
                     .padding(24)

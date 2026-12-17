@@ -26,6 +26,32 @@ impl LekhaniSettingsApp {
         .padding(3)
         .style(theme::segmented_track_style(dark));
 
+        let mut try_typing_col = column![
+            text_input("Type Banglish here (e.g. amar sonar bangla)...", &self.test_input)
+                .style(theme::input_style(dark))
+                .on_input(Message::TestInputChanged)
+                .padding(9),
+        ]
+        .spacing(8);
+
+        if self.test_output.is_empty() {
+            try_typing_col = try_typing_col.push(
+                text("Live Bengali preview will appear here.")
+                    .size(13)
+                    .color(muted),
+            );
+        } else {
+            try_typing_col = try_typing_col.push(text(self.test_output.clone()).size(16));
+        }
+
+        if !self.test_candidates.is_empty() {
+            try_typing_col = try_typing_col.push(
+                text(format!("Suggestions: {}", self.test_candidates.join("  •  ")))
+                    .size(12)
+                    .color(muted),
+            );
+        }
+
         column![
             text("Home").size(22),
             section_label(dark, "ACTIVE INPUT"),
@@ -35,9 +61,16 @@ impl LekhaniSettingsApp {
                     row![
                         column![
                             text("Active Layout").size(13).color(muted),
-                            text(self.config_mgr.config.general.active_layout.clone()).size(16),
+                            row![
+                                text(self.config_mgr.config.general.active_layout.clone()).size(16),
+                                container(text(self.platform_diag.active_ime.clone()).size(11))
+                                    .padding([3, 8])
+                                    .style(theme::active_badge_style(dark)),
+                            ]
+                            .spacing(8)
+                            .align_y(Alignment::Center),
                         ]
-                        .spacing(2)
+                        .spacing(3)
                         .width(Length::Fill),
                         button(text("Change").size(12))
                             .padding([6, 12])
@@ -75,64 +108,35 @@ impl LekhaniSettingsApp {
                 .spacing(12)
             ),
             section_label(dark, "TRY TYPING"),
-            card(
-                dark,
-                column![
-                    text_input("Type Banglish here (e.g. amar sonar bangla)...", &self.test_input)
-                        .style(theme::input_style(dark))
-                        .on_input(Message::TestInputChanged)
-                        .padding(9),
-                    if self.test_output.is_empty() {
-                        text("Live Bengali preview will appear here.").size(13).color(muted)
-                    } else {
-                        text(self.test_output.clone()).size(16)
-                    },
-                    if self.test_candidates.is_empty() {
-                        text("").size(11).color(muted)
-                    } else {
-                        text(format!("Suggestions: {}", self.test_candidates.join("  •  ")))
-                            .size(12)
-                            .color(muted)
-                    },
-                ]
-                .spacing(8)
-            ),
+            card(dark, try_typing_col),
             section_label(dark, "QUICK ACCESS"),
-            card(
-                dark,
-                column![
-                    row![
-                        column![
-                            text("Bijoy Converter & Conjuncts").size(14),
-                            text("Convert Bijoy/Unicode or browse যুক্তবর্ণ")
-                                .size(12)
-                                .color(muted),
-                        ]
-                        .spacing(2)
-                        .width(Length::Fill),
+            row![
+                card(
+                    dark,
+                    column![
+                        text("Tools & Conjuncts").size(14),
+                        text("Bijoy converter and conjuncts").size(12).color(muted),
                         button(text("Open Tools").size(12))
                             .padding([6, 12])
                             .style(theme::pill_button_style(dark, false))
                             .on_press(Message::SelectTab(Tab::Tools)),
                     ]
-                    .align_y(Alignment::Center),
-                    hairline_rule(dark),
-                    row![
-                        column![
-                            text("Personal Dictionary").size(14),
-                            text("Manage custom Banglish shortcuts").size(12).color(muted),
-                        ]
-                        .spacing(2)
-                        .width(Length::Fill),
+                    .spacing(8)
+                ),
+                card(
+                    dark,
+                    column![
+                        text("Personal Dictionary").size(14),
+                        text("Custom Banglish shortcuts").size(12).color(muted),
                         button(text("Open Dictionary").size(12))
                             .padding([6, 12])
                             .style(theme::pill_button_style(dark, false))
                             .on_press(Message::SelectTab(Tab::Dictionary)),
                     ]
-                    .align_y(Alignment::Center),
-                ]
-                .spacing(12)
-            ),
+                    .spacing(8)
+                ),
+            ]
+            .spacing(12),
         ]
         .spacing(14)
         .into()
