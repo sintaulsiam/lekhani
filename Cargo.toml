@@ -41,9 +41,9 @@ lekhani-ai     = { version = "1.2.4", git = "https://github.com/sintaulsiam/lekh
 lekhani-core   = { version = "1.2.4", git = "https://github.com/sintaulsiam/lekhani-engine", branch = "main" }
 
 # ── Local override for simultaneous engine development ───────────────────────
-[patch."https://github.com/sintaulsiam/lekhani-engine"]
-lekhani-parser = { path = "/mnt/data/lekhani-engine/lekhani-parser" }
-lekhani-core   = { path = "/mnt/data/lekhani-engine/lekhani-core" }
+# [patch."https://github.com/sintaulsiam/lekhani-engine"]
+# lekhani-parser = { path = "/mnt/data/lekhani-engine/lekhani-parser" }
+# lekhani-core   = { path = "/mnt/data/lekhani-engine/lekhani-core" }
 # lekhani-ai     = { path = "/mnt/data/lekhani-engine/lekhani-ai" }
 
 [profile.dev]
