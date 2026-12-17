@@ -289,6 +289,10 @@ pub extern "C" fn lekhani_engine_set_layout(
         let ok = engine.set_layout(name);
         if ok {
             engine.manual_layout_override = true;
+            if engine.config_mgr.config.general.active_layout != name {
+                engine.config_mgr.config.general.active_layout = name.to_string();
+                engine.config_mgr.save();
+            }
         }
         ok
     } else {

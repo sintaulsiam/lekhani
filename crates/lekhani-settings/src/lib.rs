@@ -55,7 +55,7 @@ pub enum LinuxWaylandCsd {
 pub struct LinuxConfig {
     #[serde(default)]
     pub ime_backend: LinuxImeBackend,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub autostart: bool,
     #[serde(default)]
     pub wayland_csd: LinuxWaylandCsd,
@@ -65,7 +65,7 @@ impl Default for LinuxConfig {
     fn default() -> Self {
         Self {
             ime_backend: LinuxImeBackend::Auto,
-            autostart: true,
+            autostart: false,
             wayland_csd: LinuxWaylandCsd::Auto,
         }
     }
@@ -171,6 +171,73 @@ pub fn detect_platform_diagnostics(config: &AppConfig) -> PlatformDiagnostics {
             active_ime: "Default".to_string(),
             autostart_enabled: false,
         }
+    }
+}
+
+pub fn is_linux_tray_running() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("pgrep")
+            .args(["-x", "lekhani-gui"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+pub fn toggle_linux_tray() -> Result<bool, String> {
+    #[cfg(target_os = "linux")]
+    {
+        if is_linux_tray_running() {
+            let _ = std::process::Command::new("pkill")
+                .args(["-x", "lekhani-gui"])
+                .status();
+            Ok(false)
+        } else {
+            let cmd = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join("lekhani-gui")))
+                .filter(|p| p.exists())
+                .unwrap_or_else(|| PathBuf::from("lekhani-gui"));
+            std::process::Command::new(cmd)
+                .spawn()
+                .map_err(|e| format!("Failed to start lekhani-gui: {e}"))?;
+            Ok(true)
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err("Only supported on Linux".to_string())
+    }
+}
+
+pub fn set_linux_tray_autostart(enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        let base_dirs = directories::BaseDirs::new()
+            .ok_or_else(|| "Could not resolve home directory".to_string())?;
+        let autostart_dir = base_dirs.config_dir().join("autostart");
+        let desktop_path = autostart_dir.join("io.github.lekhani.tray.desktop");
+        if enabled {
+            std::fs::create_dir_all(&autostart_dir)
+                .map_err(|e| format!("Failed to create autostart dir: {e}"))?;
+            let content = "[Desktop Entry]\nType=Application\nName=Lekhani Tray\nExec=lekhani-gui\nIcon=lekhani\nTerminal=false\nX-GNOME-Autostart-enabled=true\n";
+            std::fs::write(&desktop_path, content)
+                .map_err(|e| format!("Failed to write autostart entry: {e}"))?;
+        } else if desktop_path.exists() {
+            std::fs::remove_file(&desktop_path)
+                .map_err(|e| format!("Failed to remove autostart entry: {e}"))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = enabled;
+        Ok(())
     }
 }
 

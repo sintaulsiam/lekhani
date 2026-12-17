@@ -147,7 +147,8 @@ uninstall_lekhani() {
 
     echo "--> Removing Fcitx5 addons, inputmethod configs, and plugins..."
     sudo rm -f /usr/share/fcitx5/addon/lekhani.conf
-    sudo rm -f /usr/share/fcitx5/inputmethod/lekhani.conf
+    sudo rm -f /usr/share/fcitx5/inputmethod/lekhani*.conf
+    rm -f "$ACTUAL_HOME/.config/autostart/io.github.lekhani.tray.desktop" 2>/dev/null || true
     sudo rm -f /usr/lib64/fcitx5/fcitx5-lekhani.so
     sudo rm -f /usr/lib/x86_64-linux-gnu/fcitx5/fcitx5-lekhani.so
     sudo rm -f /usr/lib/fcitx5/fcitx5-lekhani.so
@@ -264,8 +265,9 @@ pkill -x lekhani 2>/dev/null || true
 clean_user_stale_binaries
 
 # Check for pre-compiled binaries (e.g. inside portable release tarball in bin/)
-if [ -f "bin/lekhani" ] && [ -f "bin/lekhani-settings" ]; then
+if [ -f "bin/lekhani-gui" ] && [ -f "bin/lekhani" ] && [ -f "bin/lekhani-settings" ]; then
     echo "=== Using Pre-Compiled Lekhani Binaries from bin/ ==="
+    GUI_BIN="bin/lekhani-gui"
     CLI_BIN="bin/lekhani"
     IBUS_BIN="bin/ibus-lekhani"
     SETTINGS_BIN="bin/lekhani-settings"
@@ -283,14 +285,15 @@ else
     fi
 
     echo "=== Building Lekhani (লেখনী) Pure Rust Input Method ==="
-    cargo build --release -p lekhani-cli -p lekhani-settings-app -p lekhani-ibus -p lekhani-ffi
+    cargo build --release -p lekhani-gui -p lekhani-cli -p lekhani-settings-app -p lekhani-ibus -p lekhani-ffi
+    GUI_BIN="target/release/lekhani-gui"
     CLI_BIN="target/release/lekhani"
     IBUS_BIN="target/release/ibus-lekhani"
     SETTINGS_BIN="target/release/lekhani-settings"
 fi
 
 echo "=== Installing Lekhani Core Binaries & Settings App ==="
-sudo rm -f /usr/bin/lekhani-gui
+sudo install -Dm755 "$GUI_BIN" /usr/bin/lekhani-gui
 sudo install -Dm755 "$CLI_BIN" /usr/bin/lekhani
 sudo install -Dm755 "$SETTINGS_BIN" /usr/bin/lekhani-settings
 # Clean up any stale/legacy binaries in ~/.cargo/bin and ~/.local/bin to prevent $PATH shadowing
@@ -394,7 +397,7 @@ if [ "$CHOICE" = "--fcitx5" ] || [ "$CHOICE" = "fcitx5" ] || [ "$CHOICE" = "--al
 
     sudo install -d /usr/share/fcitx5/addon /usr/share/fcitx5/inputmethod
     sudo install -Dm644 data/fcitx5/addon/lekhani.conf /usr/share/fcitx5/addon/lekhani.conf
-    sudo install -Dm644 data/fcitx5/inputmethod/lekhani.conf /usr/share/fcitx5/inputmethod/lekhani.conf
+    sudo install -Dm644 data/fcitx5/inputmethod/*.conf /usr/share/fcitx5/inputmethod/
 fi
 
 if [ "$CHOICE" = "--ibus" ] || [ "$CHOICE" = "ibus" ] || [ "$CHOICE" = "--all" ] || [ "$CHOICE" = "all" ]; then

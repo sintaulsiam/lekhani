@@ -11,8 +11,9 @@ use lekhani_core::conjuncts::{ConjunctCatalog, ConjunctInfo};
 use lekhani_core::converter::bijoy::{bijoy_to_unicode, unicode_to_bijoy};
 use lekhani_core::session::InputSession;
 use lekhani_settings::{
-    detect_platform_diagnostics, reload_linux_ime, AiProfile, AppConfig, ConfigManager,
-    LayoutManager, LinuxImeBackend, LinuxWaylandCsd, PlatformDiagnostics,
+    detect_platform_diagnostics, reload_linux_ime, set_linux_tray_autostart, toggle_linux_tray,
+    AiProfile, AppConfig, ConfigManager, LayoutManager, LinuxImeBackend, LinuxWaylandCsd,
+    PlatformDiagnostics,
 };
 
 pub fn main() -> iced::Result {
@@ -80,6 +81,8 @@ enum Message {
     SetLinuxWaylandCsd(LinuxWaylandCsd),
     #[cfg(target_os = "linux")]
     ToggleLinuxAutostart(bool),
+    #[cfg(target_os = "linux")]
+    ToggleLinuxTrayNow,
     #[cfg(target_os = "linux")]
     ReloadLinuxIme,
     #[cfg(target_os = "windows")]
@@ -451,7 +454,33 @@ impl LekhaniSettingsApp {
             Message::ToggleLinuxAutostart(v) => {
                 self.config_mgr.config.platform.linux.autostart = v;
                 self.save_and_sync();
+                if let Err(err) = set_linux_tray_autostart(v) {
+                    self.status_note = err;
+                } else {
+                    self.status_note = if v {
+                        "Tray autostart enabled".to_string()
+                    } else {
+                        "Tray autostart disabled".to_string()
+                    };
+                }
                 self.platform_diag = detect_platform_diagnostics(&self.config_mgr.config);
+                self.status_anim = 0.0;
+                self.last_tick = None;
+            }
+            #[cfg(target_os = "linux")]
+            Message::ToggleLinuxTrayNow => {
+                match toggle_linux_tray() {
+                    Ok(running) => {
+                        self.status_note = if running {
+                            "Tray started".to_string()
+                        } else {
+                            "Tray stopped".to_string()
+                        };
+                    }
+                    Err(err) => self.status_note = err,
+                }
+                self.status_anim = 0.0;
+                self.last_tick = None;
             }
             #[cfg(target_os = "linux")]
             Message::ReloadLinuxIme => {

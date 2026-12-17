@@ -1,7 +1,7 @@
 use iced::widget::{button, column, row, text, text_input};
 use iced::{Alignment, Element, Length};
 #[cfg(target_os = "linux")]
-use lekhani_settings::{LinuxImeBackend, LinuxWaylandCsd};
+use lekhani_settings::{is_linux_tray_running, LinuxImeBackend, LinuxWaylandCsd};
 
 use crate::widgets::{card, section_label, toggle_inline};
 use crate::{theme, LekhaniSettingsApp, Message};
@@ -196,12 +196,18 @@ impl LekhaniSettingsApp {
                             .spacing(6),
                         ]
                         .align_y(Alignment::Center),
-                        toggle_inline(
-                            dark,
-                            "Start Lekhani Toolbar on Login",
-                            cfg.platform.linux.autostart,
-                            Message::ToggleLinuxAutostart
-                        ),
+                        row![
+                            text("Start Lekhani Tray on Login").size(14).width(Length::Fill),
+                            button(text(if is_linux_tray_running() { "Stop Tray" } else { "Launch Tray" }).size(12))
+                                .padding([5, 10])
+                                .style(theme::pill_button_style(dark, false))
+                                .on_press(Message::ToggleLinuxTrayNow),
+                            iced::widget::toggler(cfg.platform.linux.autostart)
+                                .style(theme::toggler_style(dark))
+                                .on_toggle(Message::ToggleLinuxAutostart),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
                     ]
                     .spacing(10)
                 ),
