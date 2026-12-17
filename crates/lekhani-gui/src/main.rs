@@ -140,7 +140,20 @@ static WINDOWS_EXIT_REQUESTED: std::sync::atomic::AtomicBool =
 
 #[cfg(windows)]
 pub fn request_windows_exit() {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
+
     WINDOWS_EXIT_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    let ev_name: Vec<u16> = lekhani_settings::WINDOWS_GUI_EXIT_EVENT
+        .encode_utf16()
+        .collect();
+    unsafe {
+        let ev = OpenEventW(EVENT_MODIFY_STATE, 0, ev_name.as_ptr());
+        if !ev.is_null() {
+            SetEvent(ev);
+            CloseHandle(ev);
+        }
+    }
     win_hook::flush_and_shutdown();
     win_tray::remove_tray_icon();
     win_topbar::close_topbar();
@@ -183,25 +196,38 @@ pub fn notify_mode_from_tsf(active: bool, layout_name: &str, show_osd: bool) {
 fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std::error::Error>> {
     use lekhani_settings::WindowsIndicatorMode;
     use std::sync::atomic::Ordering;
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
-    use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, WAIT_OBJECT_0,
+    };
+    use windows_sys::Win32::System::Threading::{
+        CreateEventW, CreateMutexW, ResetEvent, WaitForSingleObject,
+    };
 
-    let mutex_name: Vec<u16> = "Local\\LekhaniGuiSingleton\0".encode_utf16().collect();
+    let mutex_name: Vec<u16> = lekhani_settings::WINDOWS_GUI_MUTEX.encode_utf16().collect();
     let instance_mutex = unsafe { CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr()) };
     if !instance_mutex.is_null() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         unsafe { CloseHandle(instance_mutex) };
         tracing::info!("Another Lekhani instance is already running; exiting duplicate startup.");
         return Ok(());
     }
-    struct MutexGuard(windows_sys::Win32::Foundation::HANDLE);
-    impl Drop for MutexGuard {
+    struct HandleGuard(windows_sys::Win32::Foundation::HANDLE);
+    impl Drop for HandleGuard {
         fn drop(&mut self) {
             if !self.0.is_null() {
                 unsafe { CloseHandle(self.0) };
             }
         }
     }
-    let _instance_guard = MutexGuard(instance_mutex);
+    let _instance_guard = HandleGuard(instance_mutex);
+
+    let exit_ev_name: Vec<u16> = lekhani_settings::WINDOWS_GUI_EXIT_EVENT
+        .encode_utf16()
+        .collect();
+    let exit_event = unsafe { CreateEventW(std::ptr::null(), 1, 0, exit_ev_name.as_ptr()) };
+    if !exit_event.is_null() {
+        unsafe { ResetEvent(exit_event) };
+    }
+    let _exit_ev_guard = HandleGuard(exit_event);
 
     let current_layout = config_mgr.config.general.active_layout.clone();
     let desired_autostart = config_mgr.config.platform.windows.start_with_windows;
@@ -236,7 +262,13 @@ fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std:
     win_hook::spawn_windows_hook(current_layout.clone(), win_tray_handle.clone());
 
     while !WINDOWS_EXIT_REQUESTED.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_millis(250));
+        if !exit_event.is_null() {
+            if unsafe { WaitForSingleObject(exit_event, 250) } == WAIT_OBJECT_0 {
+                break;
+            }
+        } else {
+            std::thread::sleep(Duration::from_millis(250));
+        }
         if WINDOWS_EXIT_REQUESTED.load(Ordering::SeqCst) {
             break;
         }

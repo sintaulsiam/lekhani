@@ -142,16 +142,18 @@ impl LekhaniSettingsApp {
             ));
         }
 
-        let mut sys_items: Vec<Element<'_, Message>> = Vec::new();
+        let mut appearance_items: Vec<Element<'_, Message>> = Vec::new();
         if matches("dark light mode theme appearance") {
-            sys_items.push(theme_picker_row(dark));
+            appearance_items.push(theme_picker_row(dark));
         }
         if matches("horizontal candidate strip vertical list suggestion layout") {
-            sys_items.push(candidate_layout_picker_row(
+            appearance_items.push(candidate_layout_picker_row(
                 dark,
                 cfg.ui.horizontal_candidates,
             ));
         }
+
+        let mut sys_items: Vec<Element<'_, Message>> = Vec::new();
         if matches("show on-screen indicator osd toast") {
             sys_items.push(toggle_with_desc(
                 dark,
@@ -185,9 +187,14 @@ impl LekhaniSettingsApp {
 
         let any_matched = !engine_items.is_empty()
             || !assist_items.is_empty()
+            || !appearance_items.is_empty()
             || !sys_items.is_empty()
             || show_platform;
 
+        if !appearance_items.is_empty() {
+            col = col.push(section_label(dark, "Appearance & Layout"));
+            col = col.push(settings_group(dark, appearance_items));
+        }
         if !engine_items.is_empty() {
             col = col.push(section_label(dark, "Global Engine Defaults"));
             col = col.push(settings_group(dark, engine_items));
@@ -197,7 +204,7 @@ impl LekhaniSettingsApp {
             col = col.push(settings_group(dark, assist_items));
         }
         if !sys_items.is_empty() {
-            col = col.push(section_label(dark, "Appearance & System"));
+            col = col.push(section_label(dark, "Notifications & Updates"));
             col = col.push(settings_group(dark, sys_items));
         }
         if show_platform {

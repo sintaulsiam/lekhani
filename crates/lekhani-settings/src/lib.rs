@@ -1041,8 +1041,186 @@ pub fn init_session_from_config(
 
 pub const WINDOWS_SETTINGS_MUTEX: &str = "Local\\LekhaniSettingsSingleton\0";
 pub const WINDOWS_SETTINGS_WAKE_EVENT: &str = "Local\\LekhaniSettingsWakeEvent\0";
+pub const WINDOWS_GUI_MUTEX: &str = "Local\\LekhaniGuiSingleton\0";
+pub const WINDOWS_GUI_EXIT_EVENT: &str = "Local\\LekhaniGuiExitEvent\0";
 pub const WINDOWS_TSF_IPC_WINDOW: &str = "LekhaniCandidateIpc\0";
 pub const WINDOWS_TSF_IPC_MAGIC: usize = 0x4C4B_5453; // 'LKTS'
+
+#[cfg(target_os = "windows")]
+fn resolve_windows_gui_exe() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("lekhani-gui.exe")))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| PathBuf::from("lekhani-gui.exe"))
+}
+
+/// Returns `true` when the Windows `lekhani-gui.exe` background service is running.
+pub fn is_windows_service_running() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::OpenMutexW;
+        const SYNCHRONIZE_ACCESS: u32 = 0x0010_0000;
+        let name: Vec<u16> = WINDOWS_GUI_MUTEX.encode_utf16().collect();
+        unsafe {
+            let h = OpenMutexW(SYNCHRONIZE_ACCESS, 0, name.as_ptr());
+            if !h.is_null() {
+                CloseHandle(h);
+                true
+            } else {
+                false
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+/// Start `lekhani-gui.exe` on Windows if not already running.
+pub fn start_windows_service() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        if is_windows_service_running() {
+            return Ok(());
+        }
+        let exe = resolve_windows_gui_exe();
+        std::process::Command::new(exe)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Failed to start lekhani-gui.exe: {e}"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Only supported on Windows".to_string())
+    }
+}
+
+/// Gracefully stop the running `lekhani-gui.exe` service on Windows.
+pub fn stop_windows_service() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
+        let ev_name: Vec<u16> = WINDOWS_GUI_EXIT_EVENT.encode_utf16().collect();
+        unsafe {
+            let ev = OpenEventW(EVENT_MODIFY_STATE, 0, ev_name.as_ptr());
+            if ev.is_null() {
+                return Err("Lekhani service is not running".to_string());
+            }
+            let ok = SetEvent(ev) != 0;
+            CloseHandle(ev);
+            if !ok {
+                return Err("Failed to signal Lekhani service exit".to_string());
+            }
+        }
+        for _ in 0..25 {
+            if !is_windows_service_running() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Only supported on Windows".to_string())
+    }
+}
+
+/// Returns `true` if Windows Run-key startup entry for `Lekhani` is present.
+pub fn is_windows_autostart_enabled() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+        use windows_sys::Win32::System::Registry::{
+            RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        };
+        unsafe {
+            let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
+                .encode_utf16()
+                .collect();
+            let value_name: Vec<u16> = "Lekhani\0".encode_utf16().collect();
+            let mut hkey: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey)
+                == ERROR_SUCCESS
+            {
+                let mut data_type = 0;
+                let mut data_len = 0;
+                let res = RegQueryValueExW(
+                    hkey,
+                    value_name.as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut data_type,
+                    std::ptr::null_mut(),
+                    &mut data_len,
+                );
+                RegCloseKey(hkey);
+                res == ERROR_SUCCESS && data_len > 0
+            } else {
+                false
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+/// Enable or disable `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Lekhani` pointing to `lekhani-gui.exe`.
+pub fn set_windows_autostart(enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+        use windows_sys::Win32::System::Registry::{
+            RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+            KEY_WRITE, REG_SZ,
+        };
+        unsafe {
+            let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
+                .encode_utf16()
+                .collect();
+            let value_name: Vec<u16> = "Lekhani\0".encode_utf16().collect();
+            let mut hkey: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_WRITE, &mut hkey)
+                != ERROR_SUCCESS
+            {
+                return Err("Could not open Windows startup registry key".to_string());
+            }
+            let res = if enabled {
+                let exe = resolve_windows_gui_exe();
+                let path_str = format!("\"{}\" --tray\0", exe.to_string_lossy());
+                let path_utf16: Vec<u16> = path_str.encode_utf16().collect();
+                if RegSetValueExW(
+                    hkey,
+                    value_name.as_ptr(),
+                    0,
+                    REG_SZ,
+                    path_utf16.as_ptr() as *const u8,
+                    (path_utf16.len() * 2) as u32,
+                ) == ERROR_SUCCESS
+                {
+                    Ok(())
+                } else {
+                    Err("Failed to write Windows startup entry".to_string())
+                }
+            } else {
+                let _ = RegDeleteValueW(hkey, value_name.as_ptr());
+                Ok(())
+            };
+            RegCloseKey(hkey);
+            res
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = enabled;
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind")]

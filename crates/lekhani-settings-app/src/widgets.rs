@@ -110,22 +110,271 @@ pub fn section_label<'a>(dark: bool, label: &'a str) -> Element<'a, Message> {
     text(label).size(13).color(theme::muted_text(dark)).into()
 }
 
-pub fn toggle_inline<'a>(
+pub fn toggle_with_desc<'a>(
     dark: bool,
     label: &'a str,
+    desc: &'a str,
     checked: bool,
     on_toggle: fn(bool) -> Message,
 ) -> Element<'a, Message> {
     row![
-        text(label)
-            .size(14)
-            .shaping(text::Shaping::Advanced)
-            .width(Length::Fill),
+        column![
+            text(label).size(13.5).shaping(text::Shaping::Advanced),
+            text(desc)
+                .size(12)
+                .color(theme::muted_text(dark))
+                .shaping(text::Shaping::Advanced),
+        ]
+        .spacing(3)
+        .width(Length::Fill),
         toggler(checked)
             .style(theme::toggler_style(dark))
             .on_toggle(on_toggle),
     ]
+    .spacing(12)
     .align_y(Alignment::Center)
+    .into()
+}
+
+pub fn settings_group<'a>(dark: bool, rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+    let total = rows.len();
+    let mut col = column![];
+    for (idx, item) in rows.into_iter().enumerate() {
+        col = col.push(container(item).padding([12, 16]).width(Length::Fill));
+        if idx + 1 < total {
+            col = col.push(
+                container(iced::widget::Space::with_height(1))
+                    .width(Length::Fill)
+                    .style(theme::hairline_style(dark)),
+            );
+        }
+    }
+    container(col)
+        .width(Length::Fill)
+        .style(theme::group_style(dark))
+        .into()
+}
+
+fn radio_dot<'a>(dark: bool, active: bool) -> Element<'a, Message> {
+    let inner: Element<'_, Message> = if active {
+        container(iced::widget::Space::new(6, 6))
+            .style(theme::radio_fill_style(dark))
+            .into()
+    } else {
+        iced::widget::Space::new(6, 6).into()
+    };
+    container(inner)
+        .width(14)
+        .height(14)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .style(theme::radio_ring_style(dark, active))
+        .into()
+}
+
+pub fn theme_picker_row<'a>(dark: bool) -> Element<'a, Message> {
+    let muted = theme::muted_text(dark);
+    let track = container(
+        row![
+            button(text("Light").size(12))
+                .padding([5, 14])
+                .style(theme::segment_button_style(dark, !dark))
+                .on_press(Message::ToggleDarkMode(false)),
+            button(text("Dark").size(12))
+                .padding([5, 14])
+                .style(theme::segment_button_style(dark, dark))
+                .on_press(Message::ToggleDarkMode(true)),
+        ]
+        .spacing(2),
+    )
+    .padding(3)
+    .style(theme::segmented_track_style(dark));
+
+    row![
+        column![
+            text("Appearance").size(13.5),
+            text("Switch between light and dark surfaces")
+                .size(12)
+                .color(muted),
+        ]
+        .spacing(3)
+        .width(Length::Fill),
+        track,
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+pub fn candidate_layout_picker_row<'a>(dark: bool, horizontal: bool) -> Element<'a, Message> {
+    let muted = theme::muted_text(dark);
+
+    let h_bar = container(
+        row![
+            container(text("ami").size(10))
+                .padding([2, 5])
+                .style(theme::preview_chip_style(dark, false)),
+            container(text("1. আমি").size(11).shaping(text::Shaping::Advanced))
+                .padding([2, 6])
+                .style(theme::preview_chip_style(dark, true)),
+            text("2. আমার").size(11).shaping(text::Shaping::Advanced),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .padding([5, 8])
+    .style(theme::preview_popup_style(dark));
+
+    let v_list = container(
+        column![
+            container(text("1. আমি").size(11).shaping(text::Shaping::Advanced))
+                .padding([2, 7])
+                .width(Length::Fill)
+                .style(theme::preview_chip_style(dark, true)),
+            container(text("2. আমার").size(11).shaping(text::Shaping::Advanced)).padding([2, 7]),
+        ]
+        .spacing(2)
+        .width(96),
+    )
+    .padding(4)
+    .style(theme::preview_popup_style(dark));
+
+    let make_layout_tile =
+        |title: &'a str, graphic: Element<'a, Message>, active: bool, target: bool| {
+            button(
+                column![
+                    container(graphic)
+                        .height(60)
+                        .width(Length::Fill)
+                        .align_x(Alignment::Center)
+                        .align_y(Alignment::Center)
+                        .style(theme::preview_stage_style(dark)),
+                    row![radio_dot(dark, active), text(title).size(12.5)]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                ]
+                .spacing(8),
+            )
+            .padding(10)
+            .width(Length::Fill)
+            .style(theme::selectable_tile_style(dark, active))
+            .on_press(Message::ToggleHorizontalCandidates(target))
+        };
+
+    column![
+        column![
+            text("Suggestion Layout").size(13.5),
+            text("Choose how word choices appear next to your cursor")
+                .size(12)
+                .color(muted),
+        ]
+        .spacing(3),
+        row![
+            make_layout_tile("Horizontal Row", h_bar.into(), horizontal, true),
+            make_layout_tile("Vertical List", v_list.into(), !horizontal, false),
+        ]
+        .spacing(10),
+    ]
+    .spacing(10)
+    .into()
+}
+
+#[cfg(target_os = "windows")]
+pub fn indicator_mode_picker_row<'a>(
+    dark: bool,
+    mode: lekhani_settings::WindowsIndicatorMode,
+) -> Element<'a, Message> {
+    use lekhani_settings::WindowsIndicatorMode;
+    let muted = theme::muted_text(dark);
+
+    let chevron_down = theme::sized_svg(r#"<polyline points="6 9 12 15 18 9"/>"#, muted, 10.0);
+    let chevron_up = theme::sized_svg(r#"<polyline points="18 15 12 9 6 15"/>"#, muted, 10.0);
+
+    let topbar_graphic = container(
+        row![
+            container(text("বা").size(10).shaping(text::Shaping::Advanced))
+                .padding([2, 6])
+                .style(theme::preview_chip_style(dark, true)),
+            text("Avro").size(10),
+            chevron_down,
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 8])
+    .style(theme::preview_popup_style(dark));
+
+    let tray_graphic = container(
+        row![
+            chevron_up,
+            container(text("বা").size(10).shaping(text::Shaping::Advanced))
+                .padding([2, 6])
+                .style(theme::preview_chip_style(dark, true)),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 8])
+    .style(theme::preview_popup_style(dark));
+
+    let hidden_graphic = container(text("F12 / Ctrl+Space").size(10).color(muted))
+        .padding([4, 8])
+        .style(theme::preview_popup_style(dark));
+
+    let make_tile = |title: &'a str,
+                     graphic: Element<'a, Message>,
+                     target: WindowsIndicatorMode|
+     -> Element<'a, Message> {
+        let active = mode == target;
+        button(
+            column![
+                container(graphic)
+                    .height(48)
+                    .width(Length::Fill)
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Center)
+                    .style(theme::preview_stage_style(dark)),
+                row![radio_dot(dark, active), text(title).size(12.5)]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+            ]
+            .spacing(8),
+        )
+        .padding(10)
+        .width(Length::Fill)
+        .style(theme::selectable_tile_style(dark, active))
+        .on_press(Message::SetWindowsIndicatorMode(target))
+        .into()
+    };
+
+    column![
+        column![
+            text("Status Indicator").size(13.5),
+            text("Choose where the language switcher appears on screen")
+                .size(12)
+                .color(muted),
+        ]
+        .spacing(3),
+        row![
+            make_tile(
+                "Floating Topbar",
+                topbar_graphic.into(),
+                WindowsIndicatorMode::Topbar
+            ),
+            make_tile(
+                "System Tray",
+                tray_graphic.into(),
+                WindowsIndicatorMode::Tray
+            ),
+            make_tile(
+                "Hidden",
+                hidden_graphic.into(),
+                WindowsIndicatorMode::Hidden
+            ),
+        ]
+        .spacing(8),
+    ]
+    .spacing(10)
     .into()
 }
 

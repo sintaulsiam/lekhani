@@ -1,7 +1,7 @@
 use iced::widget::{button, column, row, text};
 use iced::{Alignment, Element, Length};
 
-use crate::widgets::card;
+use crate::widgets::{card, settings_group};
 use crate::{theme, LekhaniSettingsApp, Message};
 
 impl LekhaniSettingsApp {
@@ -31,11 +31,11 @@ impl LekhaniSettingsApp {
                 ]
                 .spacing(10)
             ),
-            card(
+            settings_group(
                 dark,
-                column![
+                vec![
                     row![
-                        text("Clear Learned Typing Memory").size(14).width(Length::Fill),
+                        text("Clear Learned Typing Memory").size(13).width(Length::Fill),
                         if self.confirm_reset_memory {
                             row![
                                 button(text("Cancel").size(12))
@@ -55,9 +55,10 @@ impl LekhaniSettingsApp {
                                 .on_press(Message::RequestResetMemory)]
                         },
                     ]
-                    .align_y(Alignment::Center),
+                    .align_y(Alignment::Center)
+                    .into(),
                     row![
-                        text("Restore Default Settings").size(14).width(Length::Fill),
+                        text("Restore Default Settings").size(13).width(Length::Fill),
                         if self.confirm_restore_defaults {
                             row![
                                 button(text("Cancel").size(12))
@@ -77,9 +78,9 @@ impl LekhaniSettingsApp {
                                 .on_press(Message::RequestRestoreDefaults)]
                         },
                     ]
-                    .align_y(Alignment::Center),
-                ]
-                .spacing(10)
+                    .align_y(Alignment::Center)
+                    .into(),
+                ],
             ),
             card(
                 dark,

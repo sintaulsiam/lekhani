@@ -2,7 +2,8 @@ use iced::widget::{button, column, row, text};
 use iced::{Alignment, Element, Length};
 
 use crate::widgets::{
-    card, ease_out_cubic, layout_group_view, layout_reference_view, section_label, toggle_inline,
+    card, ease_out_cubic, layout_group_view, layout_reference_view, section_label, settings_group,
+    toggle_with_desc,
 };
 use crate::{theme, LekhaniSettingsApp, Message};
 
@@ -121,127 +122,140 @@ impl LekhaniSettingsApp {
 
         if active_layout.contains("LPS") {
             list = list.push(section_label(dark, "Active Layout Settings (LPS)"));
-            list = list.push(card(
+            list = list.push(settings_group(
                 dark,
-                column![
+                vec![
                     override_header,
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Classic Mode (Zero AI)",
+                        "Strict phonetic rules only, without smart word ranking",
                         cfg.effective_classic_mode(active_layout),
                         Message::OverrideClassicMode,
                     ),
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Use Dictionary",
+                        "Suggest real Bengali words while you type",
                         cfg.effective_use_dictionary(active_layout),
                         Message::OverrideUseDict,
                     ),
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Include English Suggestions",
+                        "Keep English words in the suggestion bar",
                         cfg.effective_include_english(active_layout),
                         Message::OverrideIncludeEng,
                     ),
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Suggest Next Words",
+                        "Guess the next word after Space (আমার → সোনার)",
                         cfg.effective_predictive_next_words(active_layout),
                         Message::OverridePredictiveNext,
                     ),
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Auto Dari (.)",
+                        "Pressing the period key (.) inserts ।",
                         cfg.effective_auto_dari(active_layout),
                         Message::OverrideAutoDari,
                     ),
-                ]
-                .spacing(10),
+                ],
             ));
         } else if active_layout.contains("Avro") && !active_layout.contains("Easy") {
             list = list.push(section_label(dark, "Active Layout Settings (Avro)"));
-            list = list.push(card(
+            list = list.push(settings_group(
                 dark,
-                column![
+                vec![
                     override_header,
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Classic Mode (Zero AI)",
+                        "Strict phonetic rules only, without smart word ranking",
                         cfg.effective_classic_mode(active_layout),
                         Message::OverrideClassicMode,
                     ),
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Use Dictionary",
+                        "Suggest real Bengali words while you type",
                         cfg.effective_use_dictionary(active_layout),
                         Message::OverrideUseDict,
                     ),
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Include English Suggestions",
+                        "Keep English words in the suggestion bar",
                         cfg.effective_include_english(active_layout),
                         Message::OverrideIncludeEng,
                     ),
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Auto Dari (.)",
+                        "Pressing the period key (.) inserts ।",
                         cfg.effective_auto_dari(active_layout),
                         Message::OverrideAutoDari,
                     ),
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Enter Closes Candidate Window",
+                        "Pick the highlighted word on Enter without a new line",
                         cfg.effective_enter_closes(active_layout),
                         Message::OverrideEnterCloses,
                     ),
-                ]
-                .spacing(10),
+                ],
             ));
         } else {
             let fixed = &cfg.fixed;
             list = list.push(section_label(dark, "Active Layout Settings (Fixed)"));
-            list = list.push(card(
+            list = list.push(settings_group(
                 dark,
-                column![
+                vec![
                     override_header,
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Auto Vowel Forming",
+                        "Type full vowels automatically without a separate vowel key",
                         fixed.auto_vowel_forming,
                         Message::ToggleFixedAutoVowel,
                     ),
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Auto Chandra Position",
+                        "Place chandrabindu (চাঁদ) cleanly over the letter",
                         fixed.auto_chandra_position,
                         Message::ToggleFixedAutoChandra,
                     ),
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Traditional Kar",
+                        "Type vowel signs before consonants (classic Bijoy order)",
                         fixed.traditional_kar,
                         Message::ToggleFixedTraditionalKar,
                     ),
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Old Reph",
+                        "Place Reph (র্) using classic typing order",
                         fixed.old_reph,
-                        Message::ToggleFixedOldReph
+                        Message::ToggleFixedOldReph,
                     ),
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Bengali Numberpad",
+                        "Type Bengali digits (০–৯) with the numeric keypad",
                         fixed.numberpad,
                         Message::ToggleFixedNumberpad,
                     ),
-                    toggle_inline(
+                    toggle_with_desc(
                         dark,
                         "Auto Dari (.)",
+                        "Pressing the period key (.) inserts ।",
                         cfg.effective_auto_dari(active_layout),
                         Message::OverrideAutoDari,
                     ),
-                ]
-                .spacing(10),
+                ],
             ));
         }
 

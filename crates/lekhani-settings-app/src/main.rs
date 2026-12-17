@@ -217,10 +217,48 @@ enum Message {
     ExternalActivate(Option<String>),
     #[cfg(target_os = "windows")]
     WindowNativeInit(u64),
+    #[cfg(target_os = "windows")]
+    ToggleWindowsServiceNow,
+    #[cfg(target_os = "windows")]
+    LaunchWindowsTopbarNow,
 }
 
 #[cfg(target_os = "windows")]
-fn apply_native_windows_icons(hwnd: windows_sys::Win32::Foundation::HWND) {
+fn apply_native_windows_titlebar_theme(hwnd: windows_sys::Win32::Foundation::HWND, dark: bool) {
+    use windows_sys::Win32::Foundation::FreeLibrary;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
+
+    if hwnd == 0 as _ {
+        return;
+    }
+    unsafe {
+        let lib = LoadLibraryA(c"dwmapi.dll".as_ptr() as *const u8);
+        if lib != 0 as _ {
+            if let Some(fn_ptr) =
+                GetProcAddress(lib, c"DwmSetWindowAttribute".as_ptr() as *const u8)
+            {
+                type DwmSetAttrFn = unsafe extern "system" fn(
+                    windows_sys::Win32::Foundation::HWND,
+                    u32,
+                    *const std::ffi::c_void,
+                    u32,
+                ) -> i32;
+                let set_attr: DwmSetAttrFn = std::mem::transmute(fn_ptr);
+                let dark_val: u32 = if dark { 1 } else { 0 };
+                let _ = set_attr(
+                    hwnd,
+                    20,
+                    &dark_val as *const _ as *const std::ffi::c_void,
+                    std::mem::size_of::<u32>() as u32,
+                );
+            }
+            FreeLibrary(lib);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn apply_native_windows_icons(hwnd: windows_sys::Win32::Foundation::HWND, dark: bool) {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED,
@@ -246,6 +284,7 @@ fn apply_native_windows_icons(hwnd: windows_sys::Win32::Foundation::HWND) {
             SendMessageW(hwnd, WM_SETICON, ICON_BIG as _, h_big as _);
         }
     }
+    apply_native_windows_titlebar_theme(hwnd, dark);
 }
 
 struct LekhaniSettingsApp {
@@ -279,6 +318,8 @@ struct LekhaniSettingsApp {
     layout_anim: f32,
     status_anim: f32,
     last_tick: Option<std::time::Instant>,
+    #[cfg(target_os = "windows")]
+    native_hwnd: Option<windows_sys::Win32::Foundation::HWND>,
 }
 
 impl LekhaniSettingsApp {
@@ -346,6 +387,8 @@ impl LekhaniSettingsApp {
                 layout_anim: 1.0,
                 status_anim: 1.0,
                 last_tick: None,
+                #[cfg(target_os = "windows")]
+                native_hwnd: None,
             },
             {
                 #[cfg(target_os = "windows")]
@@ -580,6 +623,10 @@ impl LekhaniSettingsApp {
             Message::ToggleDarkMode(v) => {
                 self.config_mgr.config.ui.dark_mode = v;
                 self.save_and_sync();
+                #[cfg(target_os = "windows")]
+                if let Some(hwnd) = self.native_hwnd {
+                    apply_native_windows_titlebar_theme(hwnd, v);
+                }
             }
             #[cfg(target_os = "linux")]
             Message::SetLinuxImeBackend(backend) => {
@@ -637,7 +684,19 @@ impl LekhaniSettingsApp {
             Message::ToggleWindowsAutostart(v) => {
                 self.config_mgr.config.platform.windows.start_with_windows = v;
                 self.save_and_sync();
+                match lekhani_settings::set_windows_autostart(v) {
+                    Ok(_) => {
+                        self.status_note = if v {
+                            "Startup enabled".to_string()
+                        } else {
+                            "Startup disabled".to_string()
+                        };
+                    }
+                    Err(err) => self.status_note = err,
+                }
                 self.platform_diag = detect_platform_diagnostics(&self.config_mgr.config);
+                self.status_anim = 0.0;
+                self.last_tick = None;
             }
             #[cfg(target_os = "windows")]
             Message::ToggleWindowsPreferTsf(v) => {
@@ -649,6 +708,47 @@ impl LekhaniSettingsApp {
             Message::SetWindowsIndicatorMode(mode) => {
                 self.config_mgr.config.platform.windows.indicator_mode = mode;
                 self.save_and_sync();
+                self.status_note = match mode {
+                    WindowsIndicatorMode::Topbar => "Switched indicator to Floating Topbar",
+                    WindowsIndicatorMode::Tray => "Switched indicator to System Tray",
+                    WindowsIndicatorMode::Hidden => "Indicator hidden",
+                }
+                .to_string();
+                self.status_anim = 0.0;
+                self.last_tick = None;
+            }
+            #[cfg(target_os = "windows")]
+            Message::ToggleWindowsServiceNow => {
+                let res = if lekhani_settings::is_windows_service_running() {
+                    lekhani_settings::stop_windows_service().map(|_| "Lekhani bar stopped")
+                } else {
+                    lekhani_settings::start_windows_service().map(|_| "Lekhani bar started")
+                };
+                match res {
+                    Ok(msg) => self.status_note = msg.to_string(),
+                    Err(err) => self.status_note = err,
+                }
+                self.platform_diag = detect_platform_diagnostics(&self.config_mgr.config);
+                self.status_anim = 0.0;
+                self.last_tick = None;
+            }
+            #[cfg(target_os = "windows")]
+            Message::LaunchWindowsTopbarNow => {
+                self.config_mgr.config.platform.windows.indicator_mode =
+                    WindowsIndicatorMode::Topbar;
+                self.save_and_sync();
+                let res = if lekhani_settings::is_windows_service_running() {
+                    Ok("Floating Topbar shown")
+                } else {
+                    lekhani_settings::start_windows_service().map(|_| "Floating Topbar launched")
+                };
+                match res {
+                    Ok(msg) => self.status_note = msg.to_string(),
+                    Err(err) => self.status_note = err,
+                }
+                self.platform_diag = detect_platform_diagnostics(&self.config_mgr.config);
+                self.status_anim = 0.0;
+                self.last_tick = None;
             }
             Message::RefreshPlatformDiagnostics => {
                 self.platform_diag = detect_platform_diagnostics(&self.config_mgr.config);
@@ -893,7 +993,9 @@ impl LekhaniSettingsApp {
             }
             #[cfg(target_os = "windows")]
             Message::WindowNativeInit(raw_hwnd) => {
-                apply_native_windows_icons(raw_hwnd as windows_sys::Win32::Foundation::HWND);
+                let hwnd = raw_hwnd as windows_sys::Win32::Foundation::HWND;
+                self.native_hwnd = Some(hwnd);
+                apply_native_windows_icons(hwnd, self.dark());
             }
         }
         Task::none()
@@ -964,12 +1066,16 @@ impl LekhaniSettingsApp {
             container(nav)
                 .height(Length::Fill)
                 .style(theme::sidebar_style(dark)),
+            container(Space::with_width(1))
+                .height(Length::Fill)
+                .style(theme::hairline_style(dark)),
             scrollable(
                 container(animated_body)
                     .padding(24)
                     .width(Length::Fill)
                     .align_x(Alignment::Center)
             )
+            .style(theme::scrollable_style(dark))
             .width(Length::Fill)
             .height(Length::Fill),
         ]

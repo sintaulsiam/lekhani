@@ -1,7 +1,7 @@
 use iced::widget::{button, column, row, text, text_input};
 use iced::{Alignment, Element, Length};
 
-use crate::widgets::{card, clean_bengali_marks};
+use crate::widgets::{card, clean_bengali_marks, settings_group};
 use crate::{theme, LekhaniSettingsApp, Message};
 
 impl LekhaniSettingsApp {
@@ -9,21 +9,22 @@ impl LekhaniSettingsApp {
         let dark = self.dark();
         let muted = theme::muted_text(dark);
 
-        let mut conj_col = column![].spacing(8);
-        if self.conjunct_results.is_empty() {
-            conj_col = conj_col.push(card(
+        let conj_list: Element<'_, Message> = if self.conjunct_results.is_empty() {
+            card(
                 dark,
                 text("No matching conjuncts found. Try searching by Bengali character or phonetic key (e.g. kkh, nd, tr).")
                     .size(13)
                     .color(muted),
-            ));
+            )
         } else {
-            for c in self.conjunct_results.iter().take(40) {
-                conj_col = conj_col.push(card(
-                    dark,
+            let items: Vec<Element<'_, Message>> = self
+                .conjunct_results
+                .iter()
+                .take(40)
+                .map(|c| {
                     row![
                         text(clean_bengali_marks(&c.conjunct))
-                            .size(22)
+                            .size(20)
                             .width(44)
                             .shaping(text::Shaping::Advanced),
                         column![
@@ -34,17 +35,19 @@ impl LekhaniSettingsApp {
                             .size(13)
                             .shaping(text::Shaping::Advanced),
                             text(clean_bengali_marks(&c.examples))
-                                .size(12)
+                                .size(11)
                                 .color(muted)
                                 .shaping(text::Shaping::Advanced),
                         ]
                         .spacing(2)
                         .width(Length::Fill),
                     ]
-                    .align_y(Alignment::Center),
-                ));
-            }
-        }
+                    .align_y(Alignment::Center)
+                    .into()
+                })
+                .collect();
+            settings_group(dark, items)
+        };
 
         column![
             text("Tools & Reference").size(22),
@@ -89,7 +92,7 @@ impl LekhaniSettingsApp {
                 ]
                 .spacing(8)
             ),
-            conj_col,
+            conj_list,
         ]
         .spacing(12)
         .into()
@@ -175,13 +178,13 @@ impl LekhaniSettingsApp {
                 text(msg).size(13).color(theme::muted_text(dark)),
             ));
         } else {
-            for (k, v) in filtered {
-                let key_owned = k.clone();
-                col = col.push(card(
-                    dark,
+            let items: Vec<Element<'_, Message>> = filtered
+                .into_iter()
+                .map(|(k, v)| {
+                    let key_owned = k.clone();
                     row![
                         text(clean_bengali_marks(&format!("{k}   ->   {v}")))
-                            .size(14)
+                            .size(13)
                             .shaping(text::Shaping::Advanced)
                             .width(Length::Fill),
                         button(text("Remove").size(12))
@@ -189,9 +192,11 @@ impl LekhaniSettingsApp {
                             .style(theme::danger_button_style(dark))
                             .on_press(Message::RemoveDictEntry(key_owned)),
                     ]
-                    .align_y(Alignment::Center),
-                ));
-            }
+                    .align_y(Alignment::Center)
+                    .into()
+                })
+                .collect();
+            col = col.push(settings_group(dark, items));
         }
         col.into()
     }
