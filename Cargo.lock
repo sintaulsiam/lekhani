@@ -2327,6 +2327,7 @@ dependencies = [
  "lekhani-core",
  "lekhani-settings",
  "rfd",
+ "windows-sys 0.59.0",
  "winres",
 ]
 

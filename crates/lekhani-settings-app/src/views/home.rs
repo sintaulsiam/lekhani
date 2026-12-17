@@ -1,7 +1,7 @@
 use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length};
 
-use crate::widgets::{card, section_label};
+use crate::widgets::{card, clean_bengali_marks, section_label};
 use crate::{theme, LekhaniSettingsApp, Message, Tab};
 
 impl LekhaniSettingsApp {
@@ -42,17 +42,25 @@ impl LekhaniSettingsApp {
                     .color(muted),
             );
         } else {
-            try_typing_col = try_typing_col.push(text(self.test_output.clone()).size(16));
+            try_typing_col = try_typing_col.push(
+                text(clean_bengali_marks(&self.test_output))
+                    .size(16)
+                    .shaping(text::Shaping::Advanced),
+            );
         }
 
         if !self.test_candidates.is_empty() {
+            let joined = self
+                .test_candidates
+                .iter()
+                .map(|c| clean_bengali_marks(c))
+                .collect::<Vec<_>>()
+                .join("  •  ");
             try_typing_col = try_typing_col.push(
-                text(format!(
-                    "Suggestions: {}",
-                    self.test_candidates.join("  •  ")
-                ))
-                .size(12)
-                .color(muted),
+                text(format!("Suggestions: {joined}"))
+                    .size(12)
+                    .color(muted)
+                    .shaping(text::Shaping::Advanced),
             );
         }
 

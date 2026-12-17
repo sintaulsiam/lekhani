@@ -1,7 +1,7 @@
 use iced::widget::{button, column, row, text, text_input};
 use iced::{Alignment, Element, Length};
 
-use crate::widgets::card;
+use crate::widgets::{card, clean_bengali_marks};
 use crate::{theme, LekhaniSettingsApp, Message};
 
 impl LekhaniSettingsApp {
@@ -22,10 +22,21 @@ impl LekhaniSettingsApp {
                 conj_col = conj_col.push(card(
                     dark,
                     row![
-                        text(&c.conjunct).size(22).width(44),
+                        text(clean_bengali_marks(&c.conjunct))
+                            .size(22)
+                            .width(44)
+                            .shaping(text::Shaping::Advanced),
                         column![
-                            text(format!("{}   •   {}", c.breakdown, c.phonetic)).size(13),
-                            text(&c.examples).size(12).color(muted),
+                            text(clean_bengali_marks(&format!(
+                                "{}   •   {}",
+                                c.breakdown, c.phonetic
+                            )))
+                            .size(13)
+                            .shaping(text::Shaping::Advanced),
+                            text(clean_bengali_marks(&c.examples))
+                                .size(12)
+                                .color(muted)
+                                .shaping(text::Shaping::Advanced),
                         ]
                         .spacing(2)
                         .width(Length::Fill),
@@ -65,7 +76,9 @@ impl LekhaniSettingsApp {
             card(
                 dark,
                 column![
-                    text("Conjuncts (যুক্তবর্ণ) Reference").size(16),
+                    text("Conjuncts (যুক্তবর্ণ) Reference")
+                        .size(16)
+                        .shaping(text::Shaping::Advanced),
                     text_input(
                         "Search conjuncts (e.g. kkh, ক্ষ, ন্দ, শিক্ষা)...",
                         &self.conjunct_query
@@ -167,7 +180,10 @@ impl LekhaniSettingsApp {
                 col = col.push(card(
                     dark,
                     row![
-                        text(format!("{k}   ->   {v}")).size(14).width(Length::Fill),
+                        text(clean_bengali_marks(&format!("{k}   ->   {v}")))
+                            .size(14)
+                            .shaping(text::Shaping::Advanced)
+                            .width(Length::Fill),
                         button(text("Remove").size(12))
                             .padding([5, 10])
                             .style(theme::danger_button_style(dark))

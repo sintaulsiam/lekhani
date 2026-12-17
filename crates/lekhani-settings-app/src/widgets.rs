@@ -4,6 +4,52 @@ use lekhani_core::session::InputSession;
 
 use crate::{theme, Message};
 
+pub fn clean_bengali_marks(input: &str) -> String {
+    let is_bengali_base = |c: char| {
+        matches!(
+            c,
+            '\u{0980}'
+                | '\u{0985}'..='\u{09B9}'
+                | '\u{09DC}'..='\u{09E1}'
+                | '\u{09F0}'..='\u{09F1}'
+                | '\u{00A0}'
+                | '\u{25CC}'
+        )
+    };
+    let is_bengali_mark = |c: char| {
+        matches!(
+            c,
+            '\u{0981}'..='\u{0983}'
+                | '\u{09BC}'
+                | '\u{09BE}'..='\u{09C4}'
+                | '\u{09C7}'..='\u{09C8}'
+                | '\u{09CB}'..='\u{09CD}'
+                | '\u{09D7}'
+                | '\u{09E2}'..='\u{09E3}'
+                | '\u{09FE}'
+        )
+    };
+
+    let mut out = String::with_capacity(input.len() + 8);
+    let mut in_cluster = false;
+    for ch in input.chars() {
+        if is_bengali_base(ch) {
+            in_cluster = true;
+            out.push(ch);
+        } else if is_bengali_mark(ch) {
+            if !in_cluster {
+                out.push('\u{00A0}');
+                in_cluster = true;
+            }
+            out.push(ch);
+        } else {
+            in_cluster = false;
+            out.push(ch);
+        }
+    }
+    out
+}
+
 pub fn read_sorted_user_dict(session: &InputSession) -> Vec<(String, String)> {
     let mut dict: Vec<(String, String)> = session
         .phonetic
@@ -71,7 +117,10 @@ pub fn toggle_inline<'a>(
     on_toggle: fn(bool) -> Message,
 ) -> Element<'a, Message> {
     row![
-        text(label).size(14).width(Length::Fill),
+        text(label)
+            .size(14)
+            .shaping(text::Shaping::Advanced)
+            .width(Length::Fill),
         toggler(checked)
             .style(theme::toggler_style(dark))
             .on_toggle(on_toggle),
@@ -129,8 +178,15 @@ pub fn layout_reference_view<'a>(layout_name: &'a str, muted: iced::Color) -> El
     for (k, desc) in lines {
         col = col.push(
             row![
-                text(*k).size(12).width(120),
-                text(*desc).size(12).color(muted).width(Length::Fill),
+                text(clean_bengali_marks(k))
+                    .size(12)
+                    .shaping(text::Shaping::Advanced)
+                    .width(120),
+                text(clean_bengali_marks(desc))
+                    .size(12)
+                    .color(muted)
+                    .shaping(text::Shaping::Advanced)
+                    .width(Length::Fill),
             ]
             .align_y(Alignment::Center),
         );

@@ -1037,6 +1037,42 @@ pub fn init_session_from_config(
     session
 }
 
+pub const WINDOWS_SETTINGS_MUTEX: &str = "Local\\LekhaniSettingsSingleton\0";
+pub const WINDOWS_SETTINGS_WAKE_EVENT: &str = "Local\\LekhaniSettingsWakeEvent\0";
+
+fn settings_tab_request_path() -> PathBuf {
+    if let Some(p) = ProjectDirs::from("io.github", "lekhani", "lekhani") {
+        let dir = p.data_dir().to_path_buf();
+        let _ = std::fs::create_dir_all(&dir);
+        dir.join("settings_tab.req")
+    } else {
+        let base = std::env::var("APPDATA")
+            .or_else(|_| std::env::var("HOME"))
+            .unwrap_or_else(|_| ".".to_string());
+        PathBuf::from(base).join("Lekhani").join("settings_tab.req")
+    }
+}
+
+/// Write a pending tab navigation request for an already-running Settings window.
+pub fn write_settings_tab_request(tab: Option<&str>) {
+    let path = settings_tab_request_path();
+    let payload = tab.unwrap_or("").trim();
+    let _ = std::fs::write(path, payload);
+}
+
+/// Consume and clear a pending tab navigation request if present.
+pub fn take_settings_tab_request() -> Option<String> {
+    let path = settings_tab_request_path();
+    let text = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupBundle {
     pub version: String,

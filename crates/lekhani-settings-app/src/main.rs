@@ -21,7 +21,76 @@ use lekhani_settings::{
 };
 use widgets::{ease_out_cubic, read_sorted_user_dict};
 
+#[cfg(target_os = "windows")]
+fn parse_tab_name(name: &str) -> Tab {
+    match name.trim() {
+        "layouts" => Tab::Layouts,
+        "viewer" => Tab::Viewer,
+        "tools" => Tab::Tools,
+        "dictionary" => Tab::Dictionary,
+        "preferences" => Tab::Preferences,
+        "backup" => Tab::Backup,
+        _ => Tab::Home,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn notify_existing_settings_and_exit(mutex: windows_sys::Win32::Foundation::HANDLE) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+
+    unsafe {
+        if !mutex.is_null() {
+            CloseHandle(mutex);
+        }
+        let tab_env = std::env::var("LEKHANI_TAB").ok();
+        lekhani_settings::write_settings_tab_request(tab_env.as_deref());
+        let ev_name: Vec<u16> = lekhani_settings::WINDOWS_SETTINGS_WAKE_EVENT
+            .encode_utf16()
+            .collect();
+        let ev = OpenEventW(EVENT_MODIFY_STATE, 0, ev_name.as_ptr());
+        if !ev.is_null() {
+            SetEvent(ev);
+            CloseHandle(ev);
+        }
+        let title: Vec<u16> = "Lekhani Settings\0".encode_utf16().collect();
+        let existing = FindWindowW(std::ptr::null(), title.as_ptr());
+        if existing != 0 as _ {
+            ShowWindow(existing, SW_RESTORE);
+            SetForegroundWindow(existing);
+        }
+    }
+}
+
 pub fn main() -> iced::Result {
+    #[cfg(target_os = "windows")]
+    let _singleton_guard = {
+        use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+        use windows_sys::Win32::System::Threading::CreateMutexW;
+
+        struct MutexGuard(windows_sys::Win32::Foundation::HANDLE);
+        impl Drop for MutexGuard {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    unsafe { CloseHandle(self.0) };
+                }
+            }
+        }
+
+        let mutex_name: Vec<u16> = lekhani_settings::WINDOWS_SETTINGS_MUTEX
+            .encode_utf16()
+            .collect();
+        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr()) };
+        if !handle.is_null() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            notify_existing_settings_and_exit(handle);
+            return Ok(());
+        }
+        MutexGuard(handle)
+    };
+
     iced::application(
         "Lekhani Settings",
         LekhaniSettingsApp::update,
@@ -134,6 +203,8 @@ enum Message {
     TestInputChanged(String),
     SetViewerLayout(String),
     SetViewerMode(i32),
+    #[cfg(target_os = "windows")]
+    ExternalActivate(Option<String>),
 }
 
 struct LekhaniSettingsApp {
@@ -262,11 +333,13 @@ impl LekhaniSettingsApp {
     }
 
     fn subscription(&self) -> iced::Subscription<Message> {
+        let mut subs = Vec::new();
         if self.tab_anim < 1.0 || self.layout_anim < 1.0 || self.status_anim < 1.0 {
-            window::frames().map(Message::Tick)
-        } else {
-            iced::Subscription::none()
+            subs.push(window::frames().map(Message::Tick));
         }
+        #[cfg(target_os = "windows")]
+        subs.push(iced::Subscription::run(windows_wake_subscription));
+        iced::Subscription::batch(subs)
     }
 
     fn update(&mut self, msg: Message) -> Task<Message> {
@@ -753,6 +826,19 @@ impl LekhaniSettingsApp {
                 let _ = db.save_user_autocorrect(self.config_mgr.get_user_autocorrect_path());
                 self.status_note = "Cleared personal dictionary".to_string();
             }
+            #[cfg(target_os = "windows")]
+            Message::ExternalActivate(tab_opt) => {
+                self.config_mgr.check_and_reload();
+                if let Some(tab_name) = tab_opt {
+                    let target = parse_tab_name(&tab_name);
+                    if self.active_tab != target {
+                        self.active_tab = target;
+                        self.tab_anim = 0.0;
+                        self.last_tick = None;
+                    }
+                }
+                return window::get_latest().and_then(window::gain_focus);
+            }
         }
         Task::none()
     }
@@ -865,4 +951,36 @@ impl LekhaniSettingsApp {
         .on_press(Message::SelectTab(tab))
         .into()
     }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_wake_subscription() -> impl iced::futures::Stream<Item = Message> {
+    iced::stream::channel(8, |mut tx| async move {
+        std::thread::spawn(move || {
+            use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+            use windows_sys::Win32::System::Threading::{
+                CreateEventW, WaitForSingleObject, INFINITE,
+            };
+
+            let ev_name: Vec<u16> = lekhani_settings::WINDOWS_SETTINGS_WAKE_EVENT
+                .encode_utf16()
+                .collect();
+            let ev = unsafe { CreateEventW(std::ptr::null(), 0, 0, ev_name.as_ptr()) };
+            if ev.is_null() {
+                return;
+            }
+            loop {
+                let res = unsafe { WaitForSingleObject(ev, INFINITE) };
+                if res != WAIT_OBJECT_0 {
+                    break;
+                }
+                let tab = lekhani_settings::take_settings_tab_request();
+                if tx.try_send(Message::ExternalActivate(tab)).is_err() {
+                    break;
+                }
+            }
+            unsafe { CloseHandle(ev) };
+        });
+        std::future::pending::<()>().await;
+    })
 }

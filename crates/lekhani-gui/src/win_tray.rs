@@ -8,12 +8,14 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateBitmap, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
     DeleteDC, DeleteObject, DrawTextW, FillRect, GetDC, ReleaseDC, RoundRect, SelectObject,
     SetBkMode, SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER, TRANSPARENT,
 };
+use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
     NOTIFYICONDATAW,
@@ -467,15 +469,22 @@ pub fn open_settings() {
 }
 
 pub fn open_settings_tab(tab: Option<&str>) {
-    if tab.is_none() {
-        let title: Vec<u16> = "Lekhani Settings\0".encode_utf16().collect();
-        unsafe {
-            let existing = FindWindowW(std::ptr::null(), title.as_ptr());
-            if existing != 0 as _ {
-                ShowWindow(existing, SW_RESTORE);
-                SetForegroundWindow(existing);
-                return;
+    let title: Vec<u16> = "Lekhani Settings\0".encode_utf16().collect();
+    unsafe {
+        let existing = FindWindowW(std::ptr::null(), title.as_ptr());
+        if existing != 0 as _ {
+            lekhani_settings::write_settings_tab_request(tab);
+            let ev_name: Vec<u16> = lekhani_settings::WINDOWS_SETTINGS_WAKE_EVENT
+                .encode_utf16()
+                .collect();
+            let ev = OpenEventW(EVENT_MODIFY_STATE, 0, ev_name.as_ptr());
+            if !ev.is_null() {
+                SetEvent(ev);
+                CloseHandle(ev);
             }
+            ShowWindow(existing, SW_RESTORE);
+            SetForegroundWindow(existing);
+            return;
         }
     }
     let mut cmd = if let Ok(exe) = std::env::current_exe() {

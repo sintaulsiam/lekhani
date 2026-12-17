@@ -2,7 +2,7 @@ use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Element, Length};
 use lekhani_settings::get_layout_rows;
 
-use crate::widgets::{card, section_label};
+use crate::widgets::{card, clean_bengali_marks, section_label};
 use crate::{theme, LekhaniSettingsApp, Message};
 
 impl LekhaniSettingsApp {
@@ -91,9 +91,14 @@ impl LekhaniSettingsApp {
             for (k, &lbl) in keys.into_iter().zip(labels.iter()) {
                 r = r.push(
                     container(
-                        column![text(lbl).size(9).color(muted), text(k).size(14),]
-                            .spacing(1)
-                            .align_x(Alignment::Center),
+                        column![
+                            text(lbl).size(9).color(muted),
+                            text(clean_bengali_marks(&k))
+                                .size(14)
+                                .shaping(text::Shaping::Advanced),
+                        ]
+                        .spacing(1)
+                        .align_x(Alignment::Center),
                     )
                     .padding([6, 4])
                     .width(Length::Fill)
