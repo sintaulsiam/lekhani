@@ -94,7 +94,7 @@ package_fcitx5-lekhani() {
     install -Dm755 crates/lekhani-fcitx5/build/fcitx5-lekhani.so "$pkgdir/usr/lib/fcitx5/fcitx5-lekhani.so"
     install -d "$pkgdir/usr/share/fcitx5/addon" "$pkgdir/usr/share/fcitx5/inputmethod"
     install -Dm644 data/fcitx5/addon/lekhani.conf "$pkgdir/usr/share/fcitx5/addon/lekhani.conf"
-    install -Dm644 data/fcitx5/inputmethod/lekhani.conf "$pkgdir/usr/share/fcitx5/inputmethod/lekhani.conf"
+    install -Dm644 data/fcitx5/inputmethod/*.conf -t "$pkgdir/usr/share/fcitx5/inputmethod/"
 }
 
 package_lekhani() {

@@ -29,7 +29,6 @@ const WM_TOPBAR_VISIBILITY: u32 = WM_USER + 202;
 struct TopbarState {
     is_bengali: bool,
     layout_name: String,
-    visible: bool,
 }
 
 static TOPBAR_STATE: Mutex<Option<TopbarState>> = Mutex::new(None);
@@ -194,7 +193,6 @@ unsafe extern "system" fn topbar_wnd_proc(
                 .unwrap_or(TopbarState {
                     is_bengali: false,
                     layout_name: "Avro Phonetic".to_string(),
-                    visible: true,
                 });
 
             SetBkMode(hdc, TRANSPARENT as i32);
@@ -318,7 +316,6 @@ pub fn spawn_windows_topbar(initial_layout: String, initial_visible: bool) {
     *TOPBAR_STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(TopbarState {
         is_bengali: false,
         layout_name: initial_layout,
-        visible: initial_visible,
     });
 
     std::thread::spawn(move || unsafe {
@@ -382,6 +379,21 @@ pub fn update_topbar_status(is_bengali: bool, layout_name: &str) {
     if let Ok(mut guard) = TOPBAR_STATE.lock() {
         if let Some(ref mut st) = *guard {
             st.is_bengali = is_bengali;
+            st.layout_name = layout_name.to_string();
+        }
+    }
+    if let Ok(guard) = TOPBAR_HWND.lock() {
+        if let Some(hwnd_val) = *guard {
+            unsafe {
+                PostMessageW(hwnd_val as HWND, WM_TOPBAR_UPDATE, 0, 0);
+            }
+        }
+    }
+}
+
+pub fn update_topbar_layout(layout_name: &str) {
+    if let Ok(mut guard) = TOPBAR_STATE.lock() {
+        if let Some(ref mut st) = *guard {
             st.layout_name = layout_name.to_string();
         }
     }

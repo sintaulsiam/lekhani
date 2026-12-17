@@ -170,10 +170,7 @@ fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std:
             win_hook::reload_config();
             win_hook::update_active_layout(&config_mgr.config.general.active_layout);
             win_topbar::set_topbar_visible(config_mgr.config.platform.windows.show_floating_topbar);
-            win_topbar::update_topbar_status(
-                false,
-                &config_mgr.config.general.active_layout,
-            );
+            win_topbar::update_topbar_layout(&config_mgr.config.general.active_layout);
         }
     }
 }

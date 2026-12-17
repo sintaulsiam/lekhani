@@ -72,10 +72,33 @@ impl LekhaniSettingsApp {
                         ]
                         .spacing(3)
                         .width(Length::Fill),
-                        button(text("Change").size(12))
-                            .padding([6, 12])
-                            .style(theme::pill_button_style(dark, false))
-                            .on_press(Message::SelectTab(Tab::Layouts)),
+                        {
+                            #[cfg(target_os = "linux")]
+                            {
+                                row![
+                                    button(text(if lekhani_settings::is_linux_tray_running() {
+                                        "Stop Tray"
+                                    } else {
+                                        "Launch Tray"
+                                    }).size(12))
+                                    .padding([6, 12])
+                                    .style(theme::pill_button_style(dark, false))
+                                    .on_press(Message::ToggleLinuxTrayNow),
+                                    button(text("Change").size(12))
+                                        .padding([6, 12])
+                                        .style(theme::pill_button_style(dark, false))
+                                        .on_press(Message::SelectTab(Tab::Layouts)),
+                                ]
+                                .spacing(8)
+                            }
+                            #[cfg(not(target_os = "linux"))]
+                            {
+                                button(text("Change").size(12))
+                                    .padding([6, 12])
+                                    .style(theme::pill_button_style(dark, false))
+                                    .on_press(Message::SelectTab(Tab::Layouts))
+                            }
+                        },
                     ]
                     .align_y(Alignment::Center),
                     row![

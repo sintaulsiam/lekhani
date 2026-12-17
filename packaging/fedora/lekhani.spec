@@ -92,11 +92,12 @@ install -Dpm 0644 data/ibus/lekhani.xml %{buildroot}%{_datadir}/ibus/component/l
 install -d %{buildroot}%{_datadir}/fcitx5/addon
 install -Dpm 0644 data/fcitx5/addon/lekhani.conf %{buildroot}%{_datadir}/fcitx5/addon/lekhani.conf
 install -d %{buildroot}%{_datadir}/fcitx5/inputmethod
-install -Dpm 0644 data/fcitx5/inputmethod/lekhani.conf %{buildroot}%{_datadir}/fcitx5/inputmethod/lekhani.conf
+install -Dpm 0644 data/fcitx5/inputmethod/*.conf %{buildroot}%{_datadir}/fcitx5/inputmethod/
 
 # Install Desktop Entry & Metainfo
 install -d %{buildroot}%{_datadir}/applications
 install -Dpm 0644 data/io.github.lekhani.keyboard.desktop %{buildroot}%{_datadir}/applications/io.github.lekhani.keyboard.desktop
+install -Dpm 0644 data/io.github.lekhani.settings.desktop %{buildroot}%{_datadir}/applications/io.github.lekhani.settings.desktop
 install -d %{buildroot}%{_metainfodir}
 install -Dpm 0644 data/io.github.lekhani.keyboard.metainfo.xml %{buildroot}%{_metainfodir}/io.github.lekhani.keyboard.metainfo.xml
 
@@ -118,6 +119,7 @@ cargo test --workspace
 %{_bindir}/lekhani
 %{_datadir}/lekhani/
 %{_datadir}/applications/io.github.lekhani.keyboard.desktop
+%{_datadir}/applications/io.github.lekhani.settings.desktop
 %{_metainfodir}/io.github.lekhani.keyboard.metainfo.xml
 %{_userunitdir}/lekhani-gui.service
 %{_datadir}/icons/hicolor/*/apps/lekhani.png
@@ -131,7 +133,7 @@ cargo test --workspace
 %files -n fcitx5-lekhani
 %{_libdir}/fcitx5/fcitx5-lekhani.so
 %{_datadir}/fcitx5/addon/lekhani.conf
-%{_datadir}/fcitx5/inputmethod/lekhani.conf
+%{_datadir}/fcitx5/inputmethod/*.conf
 
 %changelog
 * Mon Sep 14 2026 Sintaul Mahdi Siam (Syntenieum) <sintaulsiam@gmail.com> - 1.0.0-1

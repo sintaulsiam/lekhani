@@ -245,7 +245,7 @@ if [ -f "$ROOT_DIR/crates/lekhani-fcitx5/build/fcitx5-lekhani.so" ]; then
     install -m755 "$ROOT_DIR/crates/lekhani-fcitx5/build/fcitx5-lekhani.so" "$FCITX_DIR/usr/lib/x86_64-linux-gnu/fcitx5/"
     install -m755 "$ROOT_DIR/crates/lekhani-fcitx5/build/fcitx5-lekhani.so" "$FCITX_DIR/usr/lib/fcitx5/"
     install -m644 "$ROOT_DIR/data/fcitx5/addon/lekhani.conf" "$FCITX_DIR/usr/share/fcitx5/addon/"
-    install -m644 "$ROOT_DIR/data/fcitx5/inputmethod/lekhani.conf" "$FCITX_DIR/usr/share/fcitx5/inputmethod/"
+    install -m644 "$ROOT_DIR/data/fcitx5/inputmethod/"*.conf "$FCITX_DIR/usr/share/fcitx5/inputmethod/"
 
     cat <<EOF > "$FCITX_DIR/DEBIAN/control"
 Package: fcitx5-lekhani
