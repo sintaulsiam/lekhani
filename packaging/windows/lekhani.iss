@@ -29,6 +29,11 @@ OutputBaseFilename=Lekhani-v{#MyAppVersion}-Setup
 SetupIconFile=..\..\data\icons\lekhani.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
+LZMAUseSeparateProcess=yes
+LZMADictionarySize=65536
+LZMANumFastBytes=273
+UninstallDisplayIcon={app}\data\icons\lekhani.ico
+UninstallDisplayName={#MyAppName}
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=lowest
@@ -44,14 +49,12 @@ Name: "autostart"; Description: "Automatically launch Lekhani when Windows start
 
 [Files]
 Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\lekhani-settings.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\lekhani-settings.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\{#MyAppCliName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\lekhani_tsf.dll"; DestDir: "{app}"; Flags: ignoreversion regserver skipifsourcedoesntexist
-Source: "{#SourceDir}\lekhani.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "{#SourceDir}\lekhani_ffi.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "..\..\data\layouts\*"; DestDir: "{app}\data\layouts"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\..\data\dictionaries\*"; DestDir: "{app}\data\dictionaries"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\..\data\icons\*"; DestDir: "{app}\data\icons"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\lekhani_tsf.dll"; DestDir: "{app}"; Flags: ignoreversion regserver
+Source: "..\..\data\layouts\*.json"; DestDir: "{app}\data\layouts"; Flags: ignoreversion
+Source: "..\..\data\dictionaries\*"; DestDir: "{app}\data\dictionaries"; Excludes: "dictionary.bin,phonetic_overrides.json,english_lm.bin"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\data\icons\lekhani.ico"; DestDir: "{app}\data\icons"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; DestName: "README.txt"; Flags: ignoreversion
 
 [Icons]
