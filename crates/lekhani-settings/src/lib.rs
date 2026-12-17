@@ -6,7 +6,7 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub use layout::{LayoutInfo, LayoutManager};
+pub use layout::{get_layout_rows, LayoutInfo, LayoutManager};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LayoutOverride {

@@ -12,7 +12,7 @@ use lekhani_core::converter::bijoy::{bijoy_to_unicode, unicode_to_bijoy};
 use lekhani_core::session::InputSession;
 use lekhani_settings::{
     detect_platform_diagnostics, reload_linux_ime, AiProfile, AppConfig, ConfigManager,
-    LinuxImeBackend, LinuxWaylandCsd, PlatformDiagnostics,
+    LayoutManager, LinuxImeBackend, LinuxWaylandCsd, PlatformDiagnostics,
 };
 
 pub fn main() -> iced::Result {
@@ -42,6 +42,7 @@ pub fn main() -> iced::Result {
 enum Tab {
     Home,
     Layouts,
+    Viewer,
     Tools,
     Dictionary,
     Preferences,
@@ -118,6 +119,8 @@ enum Message {
     CancelDangerConfirm,
     PrefSearchChanged(String),
     TestInputChanged(String),
+    SetViewerLayout(String),
+    SetViewerMode(i32),
 }
 
 struct LekhaniSettingsApp {
@@ -136,6 +139,9 @@ struct LekhaniSettingsApp {
     pub test_input: String,
     pub test_output: String,
     pub test_candidates: Vec<String>,
+    pub layout_mgr: LayoutManager,
+    pub viewer_layout: String,
+    pub viewer_mode: i32,
     pub confirm_reset_memory: bool,
     pub confirm_restore_defaults: bool,
     learned_words_count: usize,
@@ -165,6 +171,13 @@ impl LekhaniSettingsApp {
                 (0, 0)
             }
         };
+        let mut layout_mgr = LayoutManager::new();
+        layout_mgr.discover_layouts(
+            ConfigManager::get_system_layout_dir(),
+            config_mgr.get_user_layout_dir(),
+        );
+        let viewer_layout = config_mgr.config.general.active_layout.clone();
+
         let platform_diag = detect_platform_diagnostics(&config_mgr.config);
         (
             Self {
@@ -172,6 +185,7 @@ impl LekhaniSettingsApp {
                 session,
                 active_tab: match std::env::var("LEKHANI_TAB").as_deref() {
                     Ok("layouts") => Tab::Layouts,
+                    Ok("viewer") => Tab::Viewer,
                     Ok("tools") => Tab::Tools,
                     Ok("dictionary") => Tab::Dictionary,
                     Ok("preferences") => Tab::Preferences,
@@ -192,6 +206,9 @@ impl LekhaniSettingsApp {
                 test_input: String::new(),
                 test_output: String::new(),
                 test_candidates: Vec::new(),
+                layout_mgr,
+                viewer_layout,
+                viewer_mode: 0,
                 confirm_reset_memory: false,
                 confirm_restore_defaults: false,
                 platform_diag,
@@ -582,6 +599,12 @@ impl LekhaniSettingsApp {
                 self.confirm_reset_memory = false;
                 self.confirm_restore_defaults = false;
             }
+            Message::SetViewerLayout(name) => {
+                self.viewer_layout = name;
+            }
+            Message::SetViewerMode(mode) => {
+                self.viewer_mode = mode;
+            }
             Message::PrefSearchChanged(s) => {
                 self.pref_search = s;
             }
@@ -663,6 +686,7 @@ impl LekhaniSettingsApp {
             Space::with_height(12),
             self.nav_btn("Home", Tab::Home, r#"<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>"#),
             self.nav_btn("Layouts & Fixed", Tab::Layouts, r#"<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>"#),
+            self.nav_btn("Layout Viewer", Tab::Viewer, r#"<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9h2M11 9h2M15 9h2M7 13h10"/>"#),
             self.nav_btn("Tools & Conjuncts", Tab::Tools, r#"<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>"#),
             self.nav_btn("Dictionary", Tab::Dictionary, r#"<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>"#),
             self.nav_btn("Preferences", Tab::Preferences, r#"<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>"#),
@@ -687,6 +711,7 @@ impl LekhaniSettingsApp {
         let body: Element<'_, Message> = match self.active_tab {
             Tab::Home => self.view_home(),
             Tab::Layouts => self.view_layouts(),
+            Tab::Viewer => self.view_viewer(),
             Tab::Tools => self.view_tools(),
             Tab::Dictionary => self.view_dictionary(),
             Tab::Preferences => self.view_preferences(),

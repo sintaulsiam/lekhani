@@ -1,6 +1,5 @@
 //! Native Linux System Tray Icon (StatusNotifierItem via pure Rust zbus)
 
-use slint::ComponentHandle;
 use std::sync::{Arc, RwLock};
 use zbus::connection::Builder;
 use zbus::interface;
@@ -9,11 +8,18 @@ pub enum TrayCommand {
     UpdateLayout(String),
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum TrayAction {
+    OpenSettings,
+    OpenViewer,
+    ToggleMode,
+}
+
 pub type ToolTipData = (String, Vec<(i32, i32, Vec<u8>)>, String, String);
 
 pub struct LekhaniTray {
     pub active_layout: Arc<RwLock<String>>,
-    pub app_weak: slint::Weak<crate::TopBarWindow>,
+    pub action_tx: tokio::sync::mpsc::UnboundedSender<TrayAction>,
 }
 
 #[interface(name = "org.kde.StatusNotifierItem")]
@@ -65,34 +71,13 @@ impl LekhaniTray {
     }
 
     fn activate(&self, _x: i32, _y: i32) {
-        tracing::info!("Tray: Activate triggered - toggling layout menu");
-        let app_weak = self.app_weak.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(app) = app_weak.upgrade() {
-                use i_slint_backend_winit::WinitWindowAccessor;
-                let _ = app.window().with_winit_window(|w| {
-                    w.set_visible(true);
-                    w.focus_window();
-                });
-                let _ = app.show();
-                let cur = app.get_active_dialog();
-                if cur == 0 {
-                    app.set_active_dialog(1);
-                } else {
-                    app.set_active_dialog(0);
-                }
-            }
-        });
+        tracing::info!("Tray: Activate triggered - opening settings");
+        let _ = self.action_tx.send(TrayAction::OpenSettings);
     }
 
     fn secondary_activate(&self, _x: i32, _y: i32) {
         tracing::info!("Tray: SecondaryActivate triggered - toggling layout mode");
-        let app_weak = self.app_weak.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(app) = app_weak.upgrade() {
-                app.invoke_toggle_layout_mode();
-            }
-        });
+        let _ = self.action_tx.send(TrayAction::ToggleMode);
     }
 
     fn scroll(&self, delta: i32, _orientation: &str) {
@@ -100,13 +85,8 @@ impl LekhaniTray {
     }
 
     fn context_menu(&self, _x: i32, _y: i32) {
-        tracing::info!("Tray: ContextMenu triggered - toggling layout mode");
-        let app_weak = self.app_weak.clone();
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(app) = app_weak.upgrade() {
-                app.invoke_toggle_layout_mode();
-            }
-        });
+        tracing::info!("Tray: ContextMenu triggered - opening layout viewer");
+        let _ = self.action_tx.send(TrayAction::OpenViewer);
     }
 
     #[allow(clippy::type_complexity)]
@@ -145,7 +125,7 @@ impl TrayHandle {
 
 pub fn spawn_tray(
     active_layout: String,
-    app_weak: slint::Weak<crate::TopBarWindow>,
+    action_tx: tokio::sync::mpsc::UnboundedSender<TrayAction>,
 ) -> Option<TrayHandle> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TrayCommand>();
     let layout_arc = Arc::new(RwLock::new(active_layout));
@@ -166,7 +146,7 @@ pub fn spawn_tray(
         rt.block_on(async move {
             let item = LekhaniTray {
                 active_layout: layout_for_thread.clone(),
-                app_weak,
+                action_tx,
             };
             let pid = std::process::id();
             let service_name = format!("org.kde.StatusNotifierItem-{}-1", pid);

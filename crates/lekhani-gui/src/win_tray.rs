@@ -6,7 +6,6 @@
 
 #![cfg(windows)]
 
-use slint::ComponentHandle;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -42,7 +41,6 @@ const ID_LAYOUT_PROBHAT: usize = 1103;
 
 static IS_BENGALI: AtomicBool = AtomicBool::new(false);
 static IS_TOPBAR_VISIBLE: AtomicBool = AtomicBool::new(true);
-static APP_WEAK: Mutex<Option<slint::Weak<crate::TopBarWindow>>> = Mutex::new(None);
 static ACTIVE_LAYOUT: Mutex<String> = Mutex::new(String::new());
 static WM_TASKBARCREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -393,39 +391,10 @@ unsafe fn create_badge_icon(
 
 pub fn restore_topbar() {
     IS_TOPBAR_VISIBLE.store(true, Ordering::SeqCst);
-    if let Ok(guard) = APP_WEAK.lock() {
-        if let Some(ref weak) = *guard {
-            let weak_clone = weak.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(app) = weak_clone.upgrade() {
-                    use i_slint_backend_winit::WinitWindowAccessor;
-                    let _ = app.window().with_winit_window(|w| {
-                        w.set_visible(true);
-                        w.set_minimized(false);
-                        w.focus_window();
-                    });
-                    let _ = app.show();
-                }
-            });
-        }
-    }
 }
 
 pub fn hide_topbar() {
     IS_TOPBAR_VISIBLE.store(false, Ordering::SeqCst);
-    if let Ok(guard) = APP_WEAK.lock() {
-        if let Some(ref weak) = *guard {
-            let weak_clone = weak.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(app) = weak_clone.upgrade() {
-                    use i_slint_backend_winit::WinitWindowAccessor;
-                    let _ = app.window().with_winit_window(|w| {
-                        w.set_visible(false);
-                    });
-                }
-            });
-        }
-    }
 }
 
 pub fn toggle_topbar_visibility() {
@@ -445,24 +414,7 @@ pub fn open_settings() {
             }
         }
     }
-    IS_TOPBAR_VISIBLE.store(true, Ordering::SeqCst);
-    if let Ok(guard) = APP_WEAK.lock() {
-        if let Some(ref weak) = *guard {
-            let weak_clone = weak.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(app) = weak_clone.upgrade() {
-                    use i_slint_backend_winit::WinitWindowAccessor;
-                    let _ = app.window().with_winit_window(|w| {
-                        w.set_visible(true);
-                        w.set_minimized(false);
-                        w.focus_window();
-                    });
-                    let _ = app.show();
-                    app.set_active_dialog(5);
-                }
-            });
-        }
-    }
+    let _ = std::process::Command::new("lekhani-settings").spawn();
 }
 
 unsafe fn update_tray_tooltip(hwnd: HWND, active: bool, layout_name: &str) {
@@ -507,19 +459,6 @@ unsafe fn switch_layout_from_tray(hwnd: HWND, new_layout: &str) {
     let mut cfg_mgr = lekhani_settings::ConfigManager::new();
     cfg_mgr.config.general.active_layout = new_layout.to_string();
     cfg_mgr.save();
-
-    // Sync Slint TopBar UI
-    let layout_str = new_layout.to_string();
-    let _ = slint::invoke_from_event_loop(move || {
-        if let Ok(guard) = APP_WEAK.lock() {
-            if let Some(ref weak) = *guard {
-                if let Some(app) = weak.upgrade() {
-                    app.set_is_bengali_mode(true);
-                    app.set_active_layout_name(layout_str.into());
-                }
-            }
-        }
-    });
 
     update_tray_tooltip(hwnd, true, new_layout);
 }
@@ -728,10 +667,7 @@ unsafe extern "system" fn tray_wnd_proc(
                     open_settings();
                 }
                 ID_TRAY_EXIT => {
-                    let _ = slint::invoke_from_event_loop(|| {
-                        let _ = slint::quit_event_loop();
-                    });
-                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    PostQuitMessage(0);
                     std::process::exit(0);
                 }
                 _ => {}
@@ -746,11 +682,7 @@ unsafe extern "system" fn tray_wnd_proc(
     }
 }
 
-pub fn spawn_windows_tray(
-    active_layout: String,
-    app_weak: slint::Weak<crate::TopBarWindow>,
-) -> Option<Arc<WindowsTray>> {
-    *APP_WEAK.lock().unwrap_or_else(|e| e.into_inner()) = Some(app_weak);
+pub fn spawn_windows_tray(active_layout: String) -> Option<Arc<WindowsTray>> {
     IS_TOPBAR_VISIBLE.store(true, Ordering::SeqCst);
 
     let (tx, rx) = std::sync::mpsc::channel();

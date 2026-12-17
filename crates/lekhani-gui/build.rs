@@ -1,6 +1,4 @@
 fn main() {
-    slint_build::compile("ui/topbar.slint").unwrap();
-
     // Embed Windows application icon and high-DPI manifest when building for Windows
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winres::WindowsResource::new();
