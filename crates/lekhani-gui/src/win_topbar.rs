@@ -60,7 +60,7 @@ unsafe fn wake_topbar_opacity(hwnd: HWND) {
 }
 
 // Embedded vector SVGs (pure paths/shapes, rasterized cleanly at exact DPI)
-const SVG_LOGO: &[u8] = include_bytes!("../../../data/icons/lekhani.svg");
+const SVG_LOGO: &[u8] = include_bytes!("../../../data/icons/ui/logo.svg");
 const SVG_CHEVRON: &[u8] = include_bytes!("../../../data/icons/ui/chevron_down.svg");
 const SVG_SPARKLES: &[u8] = include_bytes!("../../../data/icons/ui/sparkles.svg");
 const SVG_KEYBOARD: &[u8] = include_bytes!("../../../data/icons/ui/keyboard.svg");
@@ -1678,7 +1678,7 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
             composite_svg_onto_bgra(dst, win_w, win_h, icon, cx, cy, iw, ih, tint);
         };
 
-    // 2. Full-color squircle Lekhani SVG logo (20x20px)
+    // 2. Borderless Lekhani UI SVG mark (20x20px)
     let logo_sz = s(20.0);
     center_composite(dst_slice, rects.logo, SvgIcon::Logo, logo_sz, logo_sz, None);
 

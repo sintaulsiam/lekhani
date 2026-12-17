@@ -10,6 +10,9 @@ description = "Native Windows Text Services Framework (TSF) COM Text Input Proce
 name = "lekhani_tsf"
 crate-type = ["cdylib", "rlib"]
 
+[build-dependencies]
+winres = "0.1"
+
 [dependencies]
 lekhani-core.workspace = true
 lekhani-settings = { path = "../lekhani-settings" }

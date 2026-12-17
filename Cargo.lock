@@ -2343,6 +2343,7 @@ dependencies = [
  "serde_json",
  "tracing",
  "windows-sys 0.59.0",
+ "winres",
 ]
 
 [[package]]

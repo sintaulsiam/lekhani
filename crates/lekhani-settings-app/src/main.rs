@@ -103,8 +103,18 @@ pub fn main() -> iced::Result {
         min_size: Some(iced::Size::new(720.0, 500.0)),
         resizable: true,
         transparent: false,
-        icon: window::icon::from_file_data(include_bytes!("../../../data/icons/128.png"), None)
-            .ok(),
+        icon: {
+            #[cfg(target_os = "windows")]
+            {
+                window::icon::from_file_data(include_bytes!("../../../data/icons/24.png"), None)
+                    .ok()
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                window::icon::from_file_data(include_bytes!("../../../data/icons/128.png"), None)
+                    .ok()
+            }
+        },
         #[cfg(target_os = "linux")]
         platform_specific: window::settings::PlatformSpecific {
             application_id: "io.github.lekhani.settings".to_string(),
@@ -205,6 +215,37 @@ enum Message {
     SetViewerMode(i32),
     #[cfg(target_os = "windows")]
     ExternalActivate(Option<String>),
+    #[cfg(target_os = "windows")]
+    WindowNativeInit(u64),
+}
+
+#[cfg(target_os = "windows")]
+fn apply_native_windows_icons(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED,
+        SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, WM_SETICON,
+    };
+
+    if hwnd == 0 as _ {
+        return;
+    }
+    unsafe {
+        let hmod = GetModuleHandleW(std::ptr::null());
+        let sm_w = GetSystemMetrics(SM_CXSMICON).max(16);
+        let sm_h = GetSystemMetrics(SM_CYSMICON).max(16);
+        let big_w = GetSystemMetrics(SM_CXICON).max(32);
+        let big_h = GetSystemMetrics(SM_CYICON).max(32);
+
+        let h_sm = LoadImageW(hmod, 1 as _, IMAGE_ICON, sm_w, sm_h, LR_SHARED);
+        if h_sm != 0 as _ {
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL as _, h_sm as _);
+        }
+        let h_big = LoadImageW(hmod, 1 as _, IMAGE_ICON, big_w, big_h, LR_SHARED);
+        if h_big != 0 as _ {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG as _, h_big as _);
+        }
+    }
 }
 
 struct LekhaniSettingsApp {
@@ -306,7 +347,18 @@ impl LekhaniSettingsApp {
                 status_anim: 1.0,
                 last_tick: None,
             },
-            Task::none(),
+            {
+                #[cfg(target_os = "windows")]
+                {
+                    window::get_latest()
+                        .and_then(window::get_raw_id::<Message>)
+                        .map(Message::WindowNativeInit)
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    Task::none()
+                }
+            },
         )
     }
 
@@ -839,6 +891,10 @@ impl LekhaniSettingsApp {
                 }
                 return window::get_latest().and_then(window::gain_focus);
             }
+            #[cfg(target_os = "windows")]
+            Message::WindowNativeInit(raw_hwnd) => {
+                apply_native_windows_icons(raw_hwnd as windows_sys::Win32::Foundation::HWND);
+            }
         }
         Task::none()
     }
@@ -848,7 +904,7 @@ impl LekhaniSettingsApp {
         let muted = theme::muted_text(dark);
 
         let logo = svg(svg::Handle::from_memory(
-            include_bytes!("../../../data/icons/lekhani.svg").as_slice(),
+            include_bytes!("../../../data/icons/ui/logo.svg").as_slice(),
         ))
         .width(30)
         .height(30);
