@@ -146,7 +146,18 @@ impl LekhaniSettingsApp {
         if matches("dark light mode theme appearance") {
             appearance_items.push(theme_picker_row(dark));
         }
-        if matches("horizontal candidate strip vertical list suggestion layout") {
+        if matches("show suggestion strip candidate popup hide disable") {
+            appearance_items.push(toggle_with_desc(
+                dark,
+                "Show Suggestion Strip",
+                "Display word choices near your cursor while typing",
+                cfg.ui.show_candidates,
+                Message::ToggleShowCandidates,
+            ));
+        }
+        if cfg.ui.show_candidates
+            && matches("horizontal candidate strip vertical list suggestion layout")
+        {
             appearance_items.push(candidate_layout_picker_row(
                 dark,
                 cfg.ui.horizontal_candidates,

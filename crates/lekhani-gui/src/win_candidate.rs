@@ -18,15 +18,20 @@ use windows_sys::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow,
-    GetGUIThreadInfo, GetMessageW, GetSystemMetrics, GetWindowRect, PostMessageW, RegisterClassW,
-    SetWindowPos, ShowWindow, TranslateMessage, CS_DROPSHADOW, CS_HREDRAW, CS_VREDRAW,
-    GUITHREADINFO, HWND_TOPMOST, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-    SW_HIDE, WM_COPYDATA, WM_ERASEBKGND, WM_LBUTTONUP, WM_PAINT, WM_USER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    GetGUIThreadInfo, GetMessageW, GetSystemMetrics, GetWindowRect, LoadCursorW, PostMessageW,
+    RegisterClassW, SetCursor, SetWindowPos, ShowWindow, TranslateMessage, CS_DROPSHADOW,
+    CS_HREDRAW, CS_VREDRAW, GUITHREADINFO, HWND_TOPMOST, IDC_ARROW, IDC_HAND, MSG, SM_CXSCREEN,
+    SM_CYSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WM_COPYDATA, WM_ERASEBKGND, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_USER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
+const WM_MOUSELEAVE_EVT: u32 = 0x02A3;
 const WM_CANDIDATE_SHOW: u32 = WM_USER + 111;
 const WM_CANDIDATE_HIDE: u32 = WM_USER + 112;
 const WM_CANDIDATE_REPOSITION: u32 = WM_USER + 113;
@@ -77,6 +82,8 @@ static PENDING_UPDATE: Mutex<Option<PendingCandidateUpdate>> = Mutex::new(None);
 static CANDIDATE_HWND: Mutex<Option<usize>> = Mutex::new(None);
 static CANDIDATE_DARK_MODE: AtomicBool = AtomicBool::new(true);
 static CANDIDATE_HAS_DWM_CORNERS: AtomicBool = AtomicBool::new(false);
+static CANDIDATE_HOVER: Mutex<Option<usize>> = Mutex::new(None);
+static CANDIDATE_TRACKING: AtomicBool = AtomicBool::new(false);
 static CACHED_ASYNC_CARET: Mutex<Option<CachedCaretResult>> = Mutex::new(None);
 static CARET_PROBE_TX: OnceLock<SyncSender<CaretProbeRequest>> = OnceLock::new();
 
@@ -182,6 +189,25 @@ pub fn clear_mouse_click() {
     }
 }
 
+fn anchor_from_control_rect(ctrl_rc: RECT, scale: f32) -> RECT {
+    let h = ctrl_rc.bottom - ctrl_rc.top;
+    if h > (48.0 * scale).round() as i32 {
+        // Multi-line inputs (e.g. Qt QPlainTextEdit) without caret telemetry should anchor
+        // near the first line inside the box rather than dropping below the entire widget.
+        let pad_x = (8.0 * scale).round() as i32;
+        let top_pad = (6.0 * scale).round() as i32;
+        let line_h = (22.0 * scale).round() as i32;
+        RECT {
+            left: ctrl_rc.left + pad_x,
+            top: ctrl_rc.top + top_pad,
+            right: ctrl_rc.left + pad_x + 2,
+            bottom: (ctrl_rc.top + top_pad + line_h).min(ctrl_rc.bottom),
+        }
+    } else {
+        ctrl_rc
+    }
+}
+
 unsafe fn is_rect_plausible(rc: RECT, fg_valid: bool, fg_rect: RECT) -> bool {
     if rc.right < rc.left || rc.bottom <= rc.top {
         return false;
@@ -252,7 +278,9 @@ unsafe fn get_uia_caret_rect(
         SafeArrayUnaccessData,
     };
     use windows::Win32::UI::Accessibility::{
-        IUIAutomationTextPattern, IUIAutomationTextPattern2, UIA_TextPattern2Id, UIA_TextPatternId,
+        IUIAutomationTextPattern, IUIAutomationTextPattern2, IUIAutomationTextRange,
+        TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Character,
+        UIA_TextPattern2Id, UIA_TextPatternId,
     };
 
     let max_line_h = (72.0 * scale).round() as i32;
@@ -260,7 +288,27 @@ unsafe fn get_uia_caret_rect(
         return (None, None);
     };
 
-    let extract_first_rect = |sa: *mut windows::Win32::System::Com::SAFEARRAY| -> Option<RECT> {
+    let focused_bounds = focused.CurrentBoundingRectangle().ok().and_then(|rc| {
+        let w = rc.right - rc.left;
+        let h = rc.bottom - rc.top;
+        if w > 20 && h > 10 {
+            Some(RECT {
+                left: rc.left,
+                top: rc.top,
+                right: rc.right,
+                bottom: rc.bottom,
+            })
+        } else {
+            None
+        }
+    });
+    let control_rect =
+        focused_bounds.filter(|rc| (rc.bottom - rc.top) < (220.0 * scale).round() as i32);
+    let fallback_line_left = focused_bounds.map(|rc| rc.left + (8.0 * scale).round() as i32);
+
+    let extract_rect = |sa: *mut windows::Win32::System::Com::SAFEARRAY,
+                        take_last: bool|
+     -> Option<RECT> {
         if sa.is_null() {
             return None;
         }
@@ -272,24 +320,117 @@ unsafe fn get_uia_caret_rect(
             let mut data_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
             if SafeArrayAccessData(sa, &mut data_ptr).is_ok() && !data_ptr.is_null() {
                 let slice = std::slice::from_raw_parts(data_ptr as *const f64, count as usize);
-                let left = slice[0].round() as i32;
-                let top = slice[1].round() as i32;
-                let width = slice[2].round() as i32;
-                let height = slice[3].round() as i32;
-                // Accept only genuine single-line caret/selection rects, never multi-line boxes.
-                if height > 2 && height < max_line_h && width >= 0 && (left != 0 || top != 0) {
-                    rect_opt = Some(RECT {
-                        left,
-                        top,
-                        right: left + width.max(2),
-                        bottom: top + height,
-                    });
-                }
+                let mut iter = slice.as_chunks::<4>().0.iter().filter_map(|c| {
+                    let left = c[0].round() as i32;
+                    let top = c[1].round() as i32;
+                    let width = c[2].round() as i32;
+                    let height = c[3].round() as i32;
+                    // Accept only genuine single-line caret/selection rects, never multi-line boxes.
+                    if height > 2 && height < max_line_h && width >= 0 && (left != 0 || top != 0) {
+                        Some(RECT {
+                            left,
+                            top,
+                            right: left + width.max(2),
+                            bottom: top + height,
+                        })
+                    } else {
+                        None
+                    }
+                });
+                rect_opt = if take_last {
+                    iter.next_back()
+                } else {
+                    iter.next()
+                };
                 let _ = SafeArrayUnaccessData(sa);
             }
         }
         let _ = SafeArrayDestroy(sa);
         rect_opt
+    };
+
+    let resolve_range_caret_rect = |range: &IUIAutomationTextRange| -> Option<RECT> {
+        if let Ok(sa) = range.GetBoundingRectangles() {
+            if let Some(rc) = extract_rect(sa, false) {
+                return Some(rc);
+            }
+        }
+
+        // Many UIA providers (including Qt QPlainTextEdit / RichEdit) return an empty
+        // bounding array for a degenerate (collapsed) caret range. Expand by 1 character
+        // around the caret to obtain the exact line height and X coordinate.
+        if let Ok(prev) = range.Clone() {
+            if prev
+                .MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -1)
+                .unwrap_or(0)
+                != 0
+            {
+                let prev_text = prev.GetText(8).map(|b| b.to_string()).unwrap_or_default();
+                let is_newline = prev_text.ends_with('\n') || prev_text.ends_with('\r');
+                let prev_rc = prev
+                    .GetBoundingRectangles()
+                    .ok()
+                    .and_then(|sa| extract_rect(sa, true))
+                    .or_else(|| {
+                        if is_newline
+                            && prev
+                                .MoveEndpointByUnit(
+                                    TextPatternRangeEndpoint_Start,
+                                    TextUnit_Character,
+                                    -1,
+                                )
+                                .unwrap_or(0)
+                                != 0
+                        {
+                            prev.GetBoundingRectangles()
+                                .ok()
+                                .and_then(|sa| extract_rect(sa, true))
+                        } else {
+                            None
+                        }
+                    });
+
+                if let Some(rc) = prev_rc {
+                    if is_newline {
+                        let line_h = (rc.bottom - rc.top).max((18.0 * scale).round() as i32);
+                        let left = fallback_line_left.unwrap_or(rc.left);
+                        return Some(RECT {
+                            left,
+                            top: rc.bottom,
+                            right: left + 2,
+                            bottom: rc.bottom + line_h,
+                        });
+                    }
+                    return Some(RECT {
+                        left: rc.right,
+                        top: rc.top,
+                        right: rc.right + 2,
+                        bottom: rc.bottom,
+                    });
+                }
+            }
+        }
+
+        if let Ok(next) = range.Clone() {
+            if next
+                .MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, 1)
+                .unwrap_or(0)
+                > 0
+            {
+                if let Ok(sa) = next.GetBoundingRectangles() {
+                    if let Some(rc) = extract_rect(sa, false) {
+                        return Some(RECT {
+                            left: rc.left,
+                            top: rc.top,
+                            right: rc.left + 2,
+                            bottom: rc.bottom,
+                        });
+                    }
+                }
+            }
+        }
+
+        None
     };
 
     let mut caret_rect = None;
@@ -298,9 +439,7 @@ unsafe fn get_uia_caret_rect(
     if let Ok(pat2) = focused.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id) {
         let mut is_active = windows::core::BOOL(0);
         if let Ok(range) = pat2.GetCaretRange(&mut is_active) {
-            if let Ok(sa) = range.GetBoundingRectangles() {
-                caret_rect = extract_first_rect(sa);
-            }
+            caret_rect = resolve_range_caret_rect(&range);
         }
     }
 
@@ -311,30 +450,12 @@ unsafe fn get_uia_caret_rect(
             if let Ok(sel) = pat.GetSelection() {
                 if sel.Length().unwrap_or(0) > 0 {
                     if let Ok(range) = sel.GetElement(0) {
-                        if let Ok(sa) = range.GetBoundingRectangles() {
-                            caret_rect = extract_first_rect(sa);
-                        }
+                        caret_rect = resolve_range_caret_rect(&range);
                     }
                 }
             }
         }
     }
-
-    // 3. Separate focused element bounding box (only used after LAST_CLICK_POS)
-    let control_rect = focused.CurrentBoundingRectangle().ok().and_then(|rc| {
-        let w = rc.right - rc.left;
-        let h = rc.bottom - rc.top;
-        if w > 20 && h > 10 && h < (220.0 * scale).round() as i32 {
-            Some(RECT {
-                left: rc.left,
-                top: rc.top,
-                right: rc.right,
-                bottom: rc.bottom,
-            })
-        } else {
-            None
-        }
-    });
 
     (caret_rect, control_rect)
 }
@@ -454,7 +575,7 @@ impl CandidateWindow {
                 cbWndExtra: 0,
                 hInstance: hmod,
                 hIcon: 0 as _,
-                hCursor: 0 as _,
+                hCursor: LoadCursorW(0 as _, IDC_ARROW),
                 hbrBackground: 0 as _,
                 lpszMenuName: std::ptr::null(),
                 lpszClassName: class_name.as_ptr(),
@@ -724,7 +845,7 @@ unsafe fn compute_popup_position(
     if anchor_rect.is_none() {
         if let Some(ctrl_rc) = async_control_rect {
             if is_rect_plausible(ctrl_rc, fg_valid, fg_rect) {
-                anchor_rect = Some(ctrl_rc);
+                anchor_rect = Some(anchor_from_control_rect(ctrl_rc, scale));
             }
         }
     }
@@ -738,7 +859,7 @@ unsafe fn compute_popup_position(
             let w = focus_rect.right - focus_rect.left;
             let h = focus_rect.bottom - focus_rect.top;
             if w > 20 && h > 10 && h < (220.0 * scale).round() as i32 {
-                anchor_rect = Some(focus_rect);
+                anchor_rect = Some(anchor_from_control_rect(focus_rect, scale));
             }
         }
     }
@@ -956,21 +1077,32 @@ unsafe fn perform_candidate_show(hwnd: HWND) {
             right: right.max(left + 2),
             bottom,
         };
-        let mut monitor_info: MONITORINFO = std::mem::zeroed();
-        monitor_info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-        let h_monitor = MonitorFromPoint(POINT { x: left, y: bottom }, MONITOR_DEFAULTTONEAREST);
-        let work_rect = if h_monitor != 0 as _ && GetMonitorInfoW(h_monitor, &mut monitor_info) != 0
+        let mut fg_rect: RECT = std::mem::zeroed();
+        let fg_valid = fg_hwnd != 0 as _ && GetWindowRect(fg_hwnd, &mut fg_rect) != 0;
+        let max_anchor_h = (96.0 * scale).round() as i32;
+        if anchor.bottom > anchor.top
+            && (anchor.bottom - anchor.top) <= max_anchor_h
+            && is_rect_plausible(anchor, fg_valid, fg_rect)
         {
-            monitor_info.rcWork
+            let mut monitor_info: MONITORINFO = std::mem::zeroed();
+            monitor_info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            let h_monitor =
+                MonitorFromPoint(POINT { x: left, y: bottom }, MONITOR_DEFAULTTONEAREST);
+            let work_rect =
+                if h_monitor != 0 as _ && GetMonitorInfoW(h_monitor, &mut monitor_info) != 0 {
+                    monitor_info.rcWork
+                } else {
+                    RECT {
+                        left: 0,
+                        top: 0,
+                        right: GetSystemMetrics(SM_CXSCREEN),
+                        bottom: GetSystemMetrics(SM_CYSCREEN),
+                    }
+                };
+            place_popup_non_overlapping(anchor, total_width, height, work_rect, scale)
         } else {
-            RECT {
-                left: 0,
-                top: 0,
-                right: GetSystemMetrics(SM_CXSCREEN),
-                bottom: GetSystemMetrics(SM_CYSCREEN),
-            }
-        };
-        place_popup_non_overlapping(anchor, total_width, height, work_rect, scale)
+            compute_popup_position(fg_hwnd, hwnd, total_width, height, scale, true)
+        }
     } else {
         compute_popup_position(fg_hwnd, hwnd, total_width, height, scale, true)
     };
@@ -1048,10 +1180,7 @@ fn hit_test_data(data: &CandidateData, screen_x: i32, screen_y: i32) -> Option<u
             }
             cur_x += w + pad_x;
         }
-        if rel_x < edge_x + aux_offset {
-            return Some(0);
-        }
-        Some(count - 1)
+        None
     } else {
         let header_h = if data.aux_width > 0 {
             (20.0 * scale).round() as i32
@@ -1066,7 +1195,7 @@ fn hit_test_data(data: &CandidateData, screen_x: i32, screen_y: i32) -> Option<u
                 return Some(i);
             }
         }
-        Some(0)
+        None
     }
 }
 
@@ -1140,7 +1269,73 @@ unsafe extern "system" fn candidate_wnd_proc(
             0
         }
         WM_CANDIDATE_HIDE => {
+            CANDIDATE_TRACKING.store(false, Ordering::Relaxed);
+            *CANDIDATE_HOVER.lock().unwrap_or_else(|e| e.into_inner()) = None;
             ShowWindow(hwnd, SW_HIDE);
+            0
+        }
+        WM_SETCURSOR => {
+            let mut pt = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut pt);
+            let over_item = {
+                let guard = CANDIDATE_DATA.lock().unwrap_or_else(|e| e.into_inner());
+                guard
+                    .as_ref()
+                    .and_then(|d| hit_test_data(d, pt.x, pt.y))
+                    .is_some()
+            };
+            SetCursor(LoadCursorW(
+                0 as _,
+                if over_item { IDC_HAND } else { IDC_ARROW },
+            ));
+            1
+        }
+        WM_MOUSEMOVE => {
+            if !CANDIDATE_TRACKING.swap(true, Ordering::Relaxed) {
+                let mut tme = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                TrackMouseEvent(&mut tme);
+            }
+            let x = (lparam & 0xFFFF) as i16 as i32;
+            let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            let mut pt = POINT { x, y };
+            ClientToScreen(hwnd, &mut pt);
+            let hit = {
+                let guard = CANDIDATE_DATA.lock().unwrap_or_else(|e| e.into_inner());
+                guard.as_ref().and_then(|d| hit_test_data(d, pt.x, pt.y))
+            };
+            let changed = {
+                let mut h = CANDIDATE_HOVER.lock().unwrap_or_else(|e| e.into_inner());
+                if *h != hit {
+                    *h = hit;
+                    true
+                } else {
+                    false
+                }
+            };
+            if changed {
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+            0
+        }
+        WM_MOUSELEAVE_EVT => {
+            CANDIDATE_TRACKING.store(false, Ordering::Relaxed);
+            let changed = {
+                let mut h = CANDIDATE_HOVER.lock().unwrap_or_else(|e| e.into_inner());
+                if h.is_some() {
+                    *h = None;
+                    true
+                } else {
+                    false
+                }
+            };
+            if changed {
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
             0
         }
         WM_COPYDATA => {
@@ -1497,6 +1692,8 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
 
     // 2. Paint Candidates with compact numbering
     let old_font = SelectObject(mem_dc, font as _);
+    let hover_idx = *CANDIDATE_HOVER.lock().unwrap_or_else(|e| e.into_inner());
+    let hover_pill_color = if dark { 0x002B_201A } else { 0x00EA_E4DF };
 
     for i in 0..count {
         let item_w = data
@@ -1542,6 +1739,26 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
             DeleteObject(active_brush as _);
 
             SetTextColor(mem_dc, active_text_color);
+        } else if hover_idx == Some(i) {
+            let hover_brush = CreateSolidBrush(hover_pill_color);
+            let old_brush = SelectObject(mem_dc, hover_brush as _);
+            let hover_pen = CreatePen(PS_SOLID, 1, hover_pill_color);
+            let old_pen = SelectObject(mem_dc, hover_pen as _);
+            RoundRect(
+                mem_dc,
+                item_rect.left,
+                item_rect.top,
+                item_rect.right,
+                item_rect.bottom,
+                radius,
+                radius,
+            );
+            SelectObject(mem_dc, old_pen);
+            DeleteObject(hover_pen as _);
+            SelectObject(mem_dc, old_brush);
+            DeleteObject(hover_brush as _);
+
+            SetTextColor(mem_dc, inactive_text_color);
         } else {
             SetTextColor(mem_dc, inactive_text_color);
         }

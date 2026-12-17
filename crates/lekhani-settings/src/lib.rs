@@ -376,6 +376,8 @@ pub struct UiConfig {
     pub topbar_x: i32,
     pub topbar_y: i32,
     pub dark_mode: bool,
+    #[serde(default = "default_true")]
+    pub show_candidates: bool,
 }
 
 impl Default for GeneralConfig {
@@ -431,6 +433,7 @@ impl Default for UiConfig {
             topbar_x: 200,
             topbar_y: 50,
             dark_mode: true,
+            show_candidates: true,
         }
     }
 }

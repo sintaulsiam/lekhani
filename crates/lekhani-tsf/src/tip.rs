@@ -173,7 +173,9 @@ impl TipInner {
     }
 
     fn build_candidate_ipc(&self, anchor_rect: Option<[i32; 4]>) -> Option<TsfIpcMessage> {
-        if self.session.active_layout_type != ActiveLayoutType::Phonetic {
+        if !self.config_mgr.config.ui.show_candidates
+            || self.session.active_layout_type != ActiveLayoutType::Phonetic
+        {
             return None;
         }
         let cands = self.session.get_candidates();
@@ -741,8 +743,15 @@ unsafe fn query_range_ext(
     let mut clipped: BOOL = 0;
     let hr = ((*view_vtbl).GetTextExt)(view, ec, range, &mut rc, &mut clipped);
     ((*view_vtbl).parent.Release)(view);
-    if hr == S_OK && rc.bottom > rc.top && rc.right >= rc.left && (rc.left != 0 || rc.top != 0) {
-        Some([rc.left, rc.top, rc.right.max(rc.left + 2), rc.bottom])
+    if hr == S_OK && rc.right >= rc.left && rc.bottom >= rc.top && (rc.left != 0 || rc.top != 0) {
+        let h = rc.bottom - rc.top;
+        // CUAS / IMM32 bridges (e.g. Qt) can return a 0-height point rect from CFS_POINT,
+        // or fall back to an entire multi-line box (> 96px). Normalize 0-height points to a single line.
+        if h > 96 {
+            return None;
+        }
+        let bottom = if h == 0 { rc.top + 22 } else { rc.bottom };
+        Some([rc.left, rc.top, rc.right.max(rc.left + 2), bottom])
     } else {
         None
     }
@@ -1047,7 +1056,8 @@ unsafe extern "system" fn key_sink_on_key_down(
             eaten = true;
         } else if inner.bengali_active {
             // Ctrl+1..5 quick candidate selection
-            if mods.real_ctrl
+            if inner.config_mgr.config.ui.show_candidates
+                && mods.real_ctrl
                 && !mods.real_alt
                 && !mods.shift
                 && !mods.win
@@ -1060,11 +1070,12 @@ unsafe extern "system" fn key_sink_on_key_down(
                         let cid = inner.client_id;
                         let cp = &mut inner.active_composition as *mut *mut c_void;
                         let anchor = tsf_commit_text(pic, cid, cp, &committed);
-                        if inner
-                            .config_mgr
-                            .config
-                            .phonetic
-                            .enable_predictive_next_words
+                        if inner.config_mgr.config.ui.show_candidates
+                            && inner
+                                .config_mgr
+                                .config
+                                .phonetic
+                                .enable_predictive_next_words
                             && inner.session.populate_predictions()
                         {
                             if let Some(msg) = inner.build_candidate_ipc(anchor) {
@@ -1101,18 +1112,22 @@ unsafe extern "system" fn key_sink_on_key_down(
                 ipc_events.push(TsfIpcMessage::HideCandidates);
                 eaten = false;
             } else if !inner.active_composition.is_null() || inner.session.is_active() {
-                if !mods.shift && (0x31..=0x35).contains(&vk) {
+                if inner.config_mgr.config.ui.show_candidates
+                    && !mods.shift
+                    && (0x31..=0x35).contains(&vk)
+                {
                     let idx = (vk - 0x31) as usize;
                     if let Some(committed) = inner.session.commit(idx) {
                         inner.on_commit();
                         let cid = inner.client_id;
                         let cp = &mut inner.active_composition as *mut *mut c_void;
                         let anchor = tsf_commit_text(pic, cid, cp, &committed);
-                        if inner
-                            .config_mgr
-                            .config
-                            .phonetic
-                            .enable_predictive_next_words
+                        if inner.config_mgr.config.ui.show_candidates
+                            && inner
+                                .config_mgr
+                                .config
+                                .phonetic
+                                .enable_predictive_next_words
                             && inner.session.populate_predictions()
                         {
                             if let Some(msg) = inner.build_candidate_ipc(anchor) {
@@ -1164,11 +1179,12 @@ unsafe extern "system" fn key_sink_on_key_down(
                                 let cid = inner.client_id;
                                 let cp = &mut inner.active_composition as *mut *mut c_void;
                                 let anchor = tsf_commit_text(pic, cid, cp, &committed);
-                                if inner
-                                    .config_mgr
-                                    .config
-                                    .phonetic
-                                    .enable_predictive_next_words
+                                if inner.config_mgr.config.ui.show_candidates
+                                    && inner
+                                        .config_mgr
+                                        .config
+                                        .phonetic
+                                        .enable_predictive_next_words
                                     && inner.session.populate_predictions()
                                 {
                                     if let Some(msg) = inner.build_candidate_ipc(anchor) {
@@ -1189,7 +1205,11 @@ unsafe extern "system" fn key_sink_on_key_down(
                             eaten = true;
                         }
                         VK_TAB | VK_DOWN | VK_UP => {
-                            let visible = inner.session.get_candidates().len().min(5);
+                            let visible = if inner.config_mgr.config.ui.show_candidates {
+                                inner.session.get_candidates().len().min(5)
+                            } else {
+                                0
+                            };
                             if visible > 0 {
                                 if vk == VK_UP || (vk == VK_TAB && mods.shift) {
                                     inner.session.select_prev();
@@ -1217,7 +1237,9 @@ unsafe extern "system" fn key_sink_on_key_down(
                         _ => {}
                     }
                 }
-            } else if inner.session.is_prediction_mode() {
+            } else if inner.config_mgr.config.ui.show_candidates
+                && inner.session.is_prediction_mode()
+            {
                 let visible = inner.session.get_candidates().len().min(5);
                 match vk {
                     VK_TAB | VK_DOWN | VK_UP if visible > 0 => {

@@ -158,6 +158,7 @@ enum Message {
     ToggleHorizontalCandidates(bool),
     ToggleShowOsd(bool),
     ToggleCheckUpdates(bool),
+    ToggleShowCandidates(bool),
     ToggleDarkMode(bool),
     #[cfg(target_os = "linux")]
     SetLinuxImeBackend(LinuxImeBackend),
@@ -610,6 +611,10 @@ impl LekhaniSettingsApp {
             }
             Message::ToggleHorizontalCandidates(v) => {
                 self.config_mgr.config.ui.horizontal_candidates = v;
+                self.save_and_sync();
+            }
+            Message::ToggleShowCandidates(v) => {
+                self.config_mgr.config.ui.show_candidates = v;
                 self.save_and_sync();
             }
             Message::ToggleShowOsd(v) => {

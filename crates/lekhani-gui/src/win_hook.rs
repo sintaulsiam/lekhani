@@ -199,6 +199,10 @@ impl HookState {
         selected_index: usize,
     ) {
         if let Some(ref win) = self.candidate_win {
+            if !self.config_mgr.config.ui.show_candidates {
+                win.hide();
+                return;
+            }
             win.update(
                 aux_text,
                 candidates,
@@ -372,6 +376,11 @@ pub fn reload_config() {
             state.config_mgr.config.apply_to_session(&mut state.session);
             let dark = state.config_mgr.config.ui.dark_mode;
             crate::win_candidate::set_dark_mode(dark);
+            if !state.config_mgr.config.ui.show_candidates {
+                if let Some(ref win) = state.candidate_win {
+                    win.hide();
+                }
+            }
             crate::win_osd::set_dark_mode(dark);
             TOGGLE_KEY_MODE.store(
                 encode_toggle_key(&state.config_mgr.config.general.toggle_key),
@@ -469,11 +478,12 @@ pub fn commit_candidate_by_index(idx: usize) {
                     state.on_commit();
                     state.replace_preedit(&committed);
                     state.clear_uncommitted();
-                    if state
-                        .config_mgr
-                        .config
-                        .phonetic
-                        .enable_predictive_next_words
+                    if state.config_mgr.config.ui.show_candidates
+                        && state
+                            .config_mgr
+                            .config
+                            .phonetic
+                            .enable_predictive_next_words
                     {
                         if state.session.populate_predictions() {
                             let preds = state.session.get_candidates();
@@ -731,10 +741,12 @@ unsafe extern "system" fn low_level_keyboard_proc(
         let mut committed_candidate = false;
         if let Ok(guard) = HOOK_STATE.lock() {
             if let Some(ref s) = *guard {
-                let candidates = s.session.get_candidates();
-                let visible_count = candidates.len().min(5);
-                if target_idx < visible_count {
-                    committed_candidate = true;
+                if s.config_mgr.config.ui.show_candidates {
+                    let candidates = s.session.get_candidates();
+                    let visible_count = candidates.len().min(5);
+                    if target_idx < visible_count {
+                        committed_candidate = true;
+                    }
                 }
             }
         }
@@ -767,7 +779,9 @@ unsafe extern "system" fn low_level_keyboard_proc(
     let caps_locked = (GetKeyState(VK_CAPITAL as i32) & 1) != 0;
 
     // Candidate Navigation in Phonetic Mode (Uncommitted Preedit)
-    if state.session.active_layout_type == ActiveLayoutType::Phonetic && state.uncommitted_units > 0
+    if state.config_mgr.config.ui.show_candidates
+        && state.session.active_layout_type == ActiveLayoutType::Phonetic
+        && state.uncommitted_units > 0
     {
         let candidates = state.session.get_candidates();
         if !candidates.is_empty() {
@@ -835,7 +849,8 @@ unsafe extern "system" fn low_level_keyboard_proc(
     }
 
     // Prediction Mode Navigation (Zero Uncommitted Preedit)
-    if state.session.active_layout_type == ActiveLayoutType::Phonetic
+    if state.config_mgr.config.ui.show_candidates
+        && state.session.active_layout_type == ActiveLayoutType::Phonetic
         && state.uncommitted_units == 0
         && state.session.is_prediction_mode()
     {
@@ -935,11 +950,12 @@ unsafe extern "system" fn low_level_keyboard_proc(
             state.on_commit();
             state.clear_uncommitted();
             inject_unicode_str(" ");
-            if state
-                .config_mgr
-                .config
-                .phonetic
-                .enable_predictive_next_words
+            if state.config_mgr.config.ui.show_candidates
+                && state
+                    .config_mgr
+                    .config
+                    .phonetic
+                    .enable_predictive_next_words
             {
                 if state.session.populate_predictions() {
                     let preds = state.session.get_candidates();
@@ -958,11 +974,12 @@ unsafe extern "system" fn low_level_keyboard_proc(
                     state.on_commit();
                     inject_unicode_str(&committed);
                     inject_unicode_str(" ");
-                    if state
-                        .config_mgr
-                        .config
-                        .phonetic
-                        .enable_predictive_next_words
+                    if state.config_mgr.config.ui.show_candidates
+                        && state
+                            .config_mgr
+                            .config
+                            .phonetic
+                            .enable_predictive_next_words
                     {
                         if state.session.populate_predictions() {
                             let preds = state.session.get_candidates();
