@@ -24,7 +24,7 @@ pub fn ease_out_cubic(t: f32) -> f32 {
 pub fn layout_group_view<'a>(
     dark: bool,
     active_layout: &str,
-    items: &[(&'static str, &'static str)],
+    items: &[(String, String)],
     muted: iced::Color,
     _progress: f32,
 ) -> Element<'a, Message> {
@@ -32,8 +32,8 @@ pub fn layout_group_view<'a>(
     for pair in items.chunks(2) {
         let mut r = row![].spacing(10);
         for (name, desc) in pair {
-            let is_active = active_layout == *name;
-            let mut header = row![text(*name).size(14).width(Length::Fill)]
+            let is_active = lekhani_settings::layouts_match(active_layout, name);
+            let mut header = row![text(name.clone()).size(14).width(Length::Fill)]
                 .align_y(Alignment::Center)
                 .spacing(8);
             if is_active {
@@ -43,13 +43,13 @@ pub fn layout_group_view<'a>(
                         .style(theme::active_badge_style(dark)),
                 );
             }
-            let content = column![header, text(*desc).size(12).color(muted)].spacing(4);
+            let content = column![header, text(desc.clone()).size(12).color(muted)].spacing(4);
             r = r.push(
                 button(content)
                     .padding([12, 14])
                     .width(Length::Fill)
                     .style(theme::selectable_tile_style(dark, is_active))
-                    .on_press(Message::SelectLayout((*name).to_string())),
+                    .on_press(Message::SelectLayout(name.clone())),
             );
         }
         if pair.len() == 1 {

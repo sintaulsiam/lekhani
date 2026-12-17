@@ -10,19 +10,69 @@ impl LekhaniSettingsApp {
     pub fn view_layouts(&self) -> Element<'_, Message> {
         let dark = self.dark();
         let muted = theme::muted_text(dark);
-        let phonetic_layouts = [
+        let mut phonetic_layouts: Vec<(String, String)> = vec![
             (
-                "Lekhani Phonetic (LPS)",
-                "Zero-case mobile/PC phonetic with letter chips",
+                "Lekhani Phonetic (LPS)".to_string(),
+                "Zero-case mobile/PC phonetic with letter chips".to_string(),
             ),
-            ("Avro Phonetic", "Classic Avro Phonetic muscle memory"),
+            (
+                "Avro Phonetic".to_string(),
+                "Classic Avro Phonetic muscle memory".to_string(),
+            ),
         ];
-        let fixed_layouts = [
-            ("Lekhani Probaho", "Ergonomic fixed layout"),
-            ("National (Jatiya)", "Official BBS National fixed layout"),
-            ("Probhat", "Popular fixed layout"),
-            ("UniJoy", "Traditional Bijoy-style fixed layout"),
+        let mut fixed_layouts: Vec<(String, String)> = vec![
+            (
+                "Lekhani Probaho".to_string(),
+                "Ergonomic fixed layout".to_string(),
+            ),
+            (
+                "National (Jatiya)".to_string(),
+                "Official BBS National fixed layout".to_string(),
+            ),
+            ("Probhat".to_string(), "Popular fixed layout".to_string()),
+            (
+                "UniJoy".to_string(),
+                "Traditional Bijoy-style fixed layout".to_string(),
+            ),
         ];
+
+        for name in self.layout_mgr.get_layout_list() {
+            let already_listed = phonetic_layouts
+                .iter()
+                .chain(fixed_layouts.iter())
+                .any(|(n, _)| lekhani_settings::layouts_match(n, &name));
+            if already_listed {
+                continue;
+            }
+            let info = self.layout_mgr.get_layout(&name);
+            let is_phonetic = info.is_some_and(|i| i.layout_type == "phonetic");
+            let desc = match name.as_str() {
+                "Avro Easy" => "Beginner-friendly Avro fixed layout".to_string(),
+                "Borno" => "Traditional Borno fixed layout".to_string(),
+                "Munir Optima" => "Classic Munir Optima fixed layout".to_string(),
+                _ => info
+                    .and_then(|i| {
+                        let first = i.comment.lines().next().unwrap_or("").trim();
+                        if first.is_empty() {
+                            None
+                        } else {
+                            Some(first.to_string())
+                        }
+                    })
+                    .unwrap_or_else(|| {
+                        if is_phonetic {
+                            "Custom phonetic layout".to_string()
+                        } else {
+                            "Installed fixed layout".to_string()
+                        }
+                    }),
+            };
+            if is_phonetic {
+                phonetic_layouts.push((name, desc));
+            } else {
+                fixed_layouts.push((name, desc));
+            }
+        }
 
         let layout_progress = ease_out_cubic(self.layout_anim);
         let mut list = column![
@@ -108,7 +158,7 @@ impl LekhaniSettingsApp {
                 ]
                 .spacing(10),
             ));
-        } else if active_layout.contains("Avro") {
+        } else if active_layout.contains("Avro") && !active_layout.contains("Easy") {
             list = list.push(section_label(dark, "Active Layout Settings (Avro)"));
             list = list.push(card(
                 dark,

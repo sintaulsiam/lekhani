@@ -23,14 +23,7 @@ pub enum TrayAction {
 pub type ToolTipData = (String, Vec<(i32, i32, Vec<u8>)>, String, String);
 pub type MenuItemTuple = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
 
-const LAYOUT_OPTIONS: &[&str] = &[
-    "Lekhani Phonetic (LPS)",
-    "Avro Phonetic",
-    "Lekhani Probaho",
-    "National (Jatiya)",
-    "Probhat",
-    "UniJoy",
-];
+const LAYOUT_OPTIONS: &[&str] = lekhani_settings::FLAGSHIP_LAYOUTS;
 
 // Menu IDs
 const ID_ROOT: i32 = 0;
@@ -92,7 +85,7 @@ fn build_menu_item(id: i32, active_layout: &str) -> MenuItemTuple {
         }
         id if (ID_LAYOUT_BASE..ID_LAYOUT_BASE + LAYOUT_OPTIONS.len() as i32).contains(&id) => {
             let name = LAYOUT_OPTIONS[(id - ID_LAYOUT_BASE) as usize];
-            let is_active = name.eq_ignore_ascii_case(active_layout);
+            let is_active = lekhani_settings::layouts_match(name, active_layout);
             props.insert("label".to_string(), owned_str(name));
             props.insert("toggle-type".to_string(), owned_str("radio"));
             props.insert(

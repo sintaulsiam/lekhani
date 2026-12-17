@@ -19,6 +19,15 @@ pub struct LayoutManager {
     layouts: HashMap<String, LayoutInfo>,
 }
 
+pub const FLAGSHIP_LAYOUTS: &[&str] = &[
+    "Lekhani Phonetic (LPS)",
+    "Avro Phonetic",
+    "Lekhani Probaho",
+    "National (Jatiya)",
+    "Probhat",
+    "UniJoy",
+];
+
 impl LayoutManager {
     pub fn new() -> Self {
         Self::default()
@@ -53,9 +62,21 @@ impl LayoutManager {
     }
 
     pub fn get_layout_list(&self) -> Vec<String> {
-        let mut list: Vec<String> = self.layouts.keys().cloned().collect();
-        list.sort();
-        list
+        let mut extras: Vec<String> = self.layouts.keys().cloned().collect();
+        extras.sort();
+
+        let mut ordered = Vec::with_capacity(extras.len());
+        for &flagship in FLAGSHIP_LAYOUTS {
+            if let Some(pos) = extras.iter().position(|name| layouts_match(name, flagship)) {
+                ordered.push(extras.remove(pos));
+            }
+        }
+        ordered.extend(extras);
+        ordered
+    }
+
+    pub fn canonical_fallback_layouts() -> Vec<String> {
+        FLAGSHIP_LAYOUTS.iter().map(|&s| s.to_string()).collect()
     }
 
     /// Get the next layout in cyclic order based on the current layout name
@@ -124,6 +145,59 @@ fn normalize_layout_str(s: &str) -> String {
         .filter(|c| c.is_alphanumeric())
         .flat_map(|c| c.to_lowercase())
         .collect()
+}
+
+pub fn layouts_match(a: &str, b: &str) -> bool {
+    if a.eq_ignore_ascii_case(b) {
+        return true;
+    }
+    let na = normalize_layout_str(a);
+    let nb = normalize_layout_str(b);
+    if na.is_empty() || nb.is_empty() {
+        return false;
+    }
+    if na == nb {
+        return true;
+    }
+    // Known alias equivalents
+    let is_probaho_a = na.contains("probaho") || a.contains("প্রবাহ") || na.contains("flow");
+    let is_probaho_b = nb.contains("probaho") || b.contains("প্রবাহ") || nb.contains("flow");
+    if is_probaho_a && is_probaho_b {
+        return true;
+    }
+    let is_lps_a = na.contains("lps") || na.contains("lekhaniphonetic");
+    let is_lps_b = nb.contains("lps") || nb.contains("lekhaniphonetic");
+    if is_lps_a && is_lps_b {
+        return true;
+    }
+    false
+}
+
+pub fn short_layout_label(name: &str) -> String {
+    let trimmed = name.trim();
+    if trimmed.contains("LPS") || trimmed.eq_ignore_ascii_case("Lekhani Phonetic") {
+        "LPS".to_string()
+    } else if trimmed.eq_ignore_ascii_case("Avro Phonetic") {
+        "Avro".to_string()
+    } else if trimmed.contains("Probaho") || trimmed.contains("প্রবাহ") || trimmed.contains("Flow")
+    {
+        "Probaho".to_string()
+    } else if trimmed.contains("National") || trimmed.contains("Jatiya") || trimmed.contains("জাতীয়")
+    {
+        "National".to_string()
+    } else if trimmed.contains("Probhat") || trimmed.contains("প্রভাত") {
+        "Probhat".to_string()
+    } else if trimmed.eq_ignore_ascii_case("unijoy") {
+        "UniJoy".to_string()
+    } else if trimmed.chars().count() > 13 {
+        let mut s: String = trimmed.chars().take(12).collect();
+        s.push('…');
+        s
+    } else if trimmed.is_empty() {
+        "Avro".to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 fn parse_layout_info(path: &Path, val: &Value) -> Option<LayoutInfo> {

@@ -12,14 +12,7 @@ impl LekhaniSettingsApp {
 
         let mut layouts = self.layout_mgr.get_layout_list();
         if layouts.is_empty() {
-            layouts = vec![
-                "Lekhani Phonetic (LPS)".to_string(),
-                "Avro Phonetic".to_string(),
-                "Probaho".to_string(),
-                "National (Jatiya)".to_string(),
-                "Probhat".to_string(),
-                "Unijoy".to_string(),
-            ];
+            layouts = lekhani_settings::LayoutManager::canonical_fallback_layouts();
         }
 
         let resolved_viewer = self
@@ -32,7 +25,7 @@ impl LekhaniSettingsApp {
         for chunk in layouts.chunks(5) {
             let mut r = row![].spacing(6);
             for name in chunk {
-                let active = resolved_viewer == *name;
+                let active = lekhani_settings::layouts_match(&resolved_viewer, name);
                 r = r.push(
                     button(text(name.clone()).size(11))
                         .padding([5, 10])

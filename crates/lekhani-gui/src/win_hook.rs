@@ -160,6 +160,10 @@ static HOOK_STATE: Mutex<Option<HookState>> = Mutex::new(None);
 static HOOK_HANDLE: Mutex<Option<usize>> = Mutex::new(None);
 static MOUSE_HOOK_HANDLE: Mutex<Option<usize>> = Mutex::new(None);
 
+pub fn is_bengali_active() -> bool {
+    BENGALI_ACTIVE.load(Ordering::SeqCst)
+}
+
 pub fn toggle_bengali_mode() {
     let new_state = !BENGALI_ACTIVE.load(Ordering::SeqCst);
     set_bengali_mode(new_state);
@@ -205,10 +209,10 @@ pub fn set_bengali_mode(active: bool) {
 }
 
 pub fn update_active_layout(name: &str) {
+    let active = BENGALI_ACTIVE.load(Ordering::SeqCst);
     if let Ok(mut guard) = HOOK_STATE.lock() {
         if let Some(ref mut state) = *guard {
             state.set_layout(name);
-            let active = BENGALI_ACTIVE.load(Ordering::SeqCst);
             if let Some(ref tray) = state.tray {
                 tray.set_bengali_active(active, name);
             }
@@ -217,6 +221,11 @@ pub fn update_active_layout(name: &str) {
                     osd.show("বাংলা", &format!("Lekhani • {}", name), true);
                 }
             }
+        }
+    }
+    if let Ok(guard) = MODE_CALLBACK.lock() {
+        if let Some(ref cb) = *guard {
+            cb(active, name);
         }
     }
 }
@@ -260,6 +269,28 @@ pub fn reload_config() {
                 "HookState reloaded configuration: toggle_key = {}",
                 state.config_mgr.config.general.toggle_key
             );
+        }
+    }
+}
+
+pub fn flush_and_shutdown() {
+    if let Ok(mut guard) = HOOK_STATE.lock() {
+        if let Some(ref mut state) = *guard {
+            state.flush_learned();
+            if let Some(ref win) = state.candidate_win {
+                win.hide();
+            }
+            if let Some(ref osd) = state.osd_win {
+                osd.hide();
+            }
+        }
+    }
+    unsafe {
+        if let Some(h) = *HOOK_HANDLE.lock().unwrap_or_else(|e| e.into_inner()) {
+            UnhookWindowsHookEx(h as HHOOK);
+        }
+        if let Some(mh) = *MOUSE_HOOK_HANDLE.lock().unwrap_or_else(|e| e.into_inner()) {
+            UnhookWindowsHookEx(mh as HHOOK);
         }
     }
 }

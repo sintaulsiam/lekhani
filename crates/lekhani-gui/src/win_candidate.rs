@@ -15,12 +15,16 @@ use windows_sys::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
-    GetSystemMetrics, GetWindowRect, RegisterClassW, SetWindowPos, ShowWindow, CS_DROPSHADOW,
-    CS_HREDRAW, CS_VREDRAW, GUITHREADINFO, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE,
-    SWP_SHOWWINDOW, SW_HIDE, WM_ERASEBKGND, WM_LBUTTONUP, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow,
+    GetGUIThreadInfo, GetMessageW, GetSystemMetrics, GetWindowRect, PostMessageW, RegisterClassW,
+    SetWindowPos, ShowWindow, TranslateMessage, CS_DROPSHADOW, CS_HREDRAW, CS_VREDRAW,
+    GUITHREADINFO, HWND_TOPMOST, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+    SW_HIDE, WM_ERASEBKGND, WM_LBUTTONUP, WM_PAINT, WM_USER, WNDCLASSW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
+
+const WM_CANDIDATE_SHOW: u32 = WM_USER + 111;
+const WM_CANDIDATE_HIDE: u32 = WM_USER + 112;
 
 #[derive(Clone, Default)]
 pub struct CandidateData {
@@ -342,7 +346,8 @@ unsafe impl Sync for CandidateWindow {}
 
 impl CandidateWindow {
     pub fn new() -> Option<Self> {
-        unsafe {
+        let (tx, rx) = std::sync::mpsc::channel::<Option<usize>>();
+        std::thread::spawn(move || unsafe {
             use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
             let hmod = GetModuleHandleW(std::ptr::null());
 
@@ -377,14 +382,24 @@ impl CandidateWindow {
             );
 
             if hwnd == 0 as _ {
-                return None;
+                let _ = tx.send(None);
+                return;
             }
 
             apply_dwm_modern_styling(hwnd, is_windows_dark_mode());
-
             *CANDIDATE_HWND.lock().unwrap_or_else(|e| e.into_inner()) = Some(hwnd as usize);
-            Some(Self { hwnd })
-        }
+            let _ = tx.send(Some(hwnd as usize));
+
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, 0 as _, 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        });
+
+        rx.recv().ok().flatten().map(|hwnd_val| Self {
+            hwnd: hwnd_val as HWND,
+        })
     }
 
     pub fn is_visible(&self) -> bool {
@@ -766,31 +781,7 @@ impl CandidateWindow {
                 });
             }
 
-            let has_dwm_corners = apply_dwm_modern_styling(self.hwnd, is_windows_dark_mode());
-
-            SetWindowPos(
-                self.hwnd,
-                HWND_TOPMOST,
-                pt.x,
-                pt.y,
-                total_width,
-                height,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-
-            // On Windows 11, DWM renders hardware anti-aliased corners and fluid drop shadows.
-            // Calling SetWindowRgn disables DWM window composition; only fall back to SetWindowRgn on Windows 10/7.
-            if !has_dwm_corners {
-                let corner_r = (10.0 * scale).round() as i32;
-                let rgn = CreateRoundRectRgn(0, 0, total_width + 1, height + 1, corner_r, corner_r);
-                if rgn != 0 as _ {
-                    SetWindowRgn(self.hwnd, rgn, 1);
-                }
-            } else {
-                SetWindowRgn(self.hwnd, 0 as _, 1);
-            }
-
-            InvalidateRect(self.hwnd, std::ptr::null(), 1);
+            PostMessageW(self.hwnd, WM_CANDIDATE_SHOW, 0, 0);
         }
     }
 
@@ -800,7 +791,7 @@ impl CandidateWindow {
             *data = None;
         }
         unsafe {
-            ShowWindow(self.hwnd, SW_HIDE);
+            PostMessageW(self.hwnd, WM_CANDIDATE_HIDE, 0, 0);
         }
     }
 }
@@ -860,15 +851,15 @@ fn hit_test_data(data: &CandidateData, screen_x: i32, screen_y: i32) -> Option<u
 
 #[allow(dead_code)]
 pub fn hide_candidate_window() {
+    if let Ok(mut data) = CANDIDATE_DATA.lock() {
+        *data = None;
+    }
     if let Ok(guard) = CANDIDATE_HWND.lock() {
         if let Some(hwnd) = *guard {
             unsafe {
-                ShowWindow(hwnd as HWND, SW_HIDE);
+                PostMessageW(hwnd as HWND, WM_CANDIDATE_HIDE, 0, 0);
             }
         }
-    }
-    if let Ok(mut data) = CANDIDATE_DATA.lock() {
-        *data = None;
     }
 }
 
@@ -879,6 +870,42 @@ unsafe extern "system" fn candidate_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_CANDIDATE_SHOW => {
+            let snapshot = {
+                let guard = CANDIDATE_DATA.lock().unwrap_or_else(|e| e.into_inner());
+                guard
+                    .as_ref()
+                    .map(|d| (d.screen_pos, d.total_width, d.height, d.scale))
+            };
+            if let Some(((x, y), total_width, height, scale)) = snapshot {
+                let has_dwm_corners = apply_dwm_modern_styling(hwnd, is_windows_dark_mode());
+                SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    x,
+                    y,
+                    total_width,
+                    height,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+                if !has_dwm_corners {
+                    let corner_r = (10.0 * scale).round() as i32;
+                    let rgn =
+                        CreateRoundRectRgn(0, 0, total_width + 1, height + 1, corner_r, corner_r);
+                    if rgn != 0 as _ {
+                        SetWindowRgn(hwnd, rgn, 1);
+                    }
+                } else {
+                    SetWindowRgn(hwnd, 0 as _, 1);
+                }
+                InvalidateRect(hwnd, std::ptr::null(), 1);
+            }
+            0
+        }
+        WM_CANDIDATE_HIDE => {
+            ShowWindow(hwnd, SW_HIDE);
+            0
+        }
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
@@ -939,6 +966,7 @@ unsafe fn is_windows_dark_mode() -> bool {
 
 unsafe fn apply_dwm_modern_styling(hwnd: HWND, dark: bool) -> bool {
     let mut has_dwm_corners = false;
+    use windows_sys::Win32::Foundation::FreeLibrary;
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
     let lib = LoadLibraryA(c"dwmapi.dll".as_ptr() as *const u8);
     if lib != 0 as _ {
@@ -978,6 +1006,7 @@ unsafe fn apply_dwm_modern_styling(hwnd: HWND, dark: bool) -> bool {
                 std::mem::size_of::<u32>() as u32,
             );
         }
+        FreeLibrary(lib);
     }
     has_dwm_corners
 }

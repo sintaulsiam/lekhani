@@ -12,14 +12,17 @@ use windows_sys::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, PAINTSTRUCT, TRANSPARENT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetForegroundWindow, GetSystemMetrics, KillTimer,
-    RegisterClassW, SetTimer, SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST,
-    SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WM_ERASEBKGND, WM_PAINT,
-    WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW,
+    GetSystemMetrics, KillTimer, PostMessageW, RegisterClassW, SetTimer, SetWindowPos, ShowWindow,
+    TranslateMessage, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, MSG, SM_CXSCREEN, SM_CYSCREEN,
+    SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WM_ERASEBKGND, WM_PAINT, WM_TIMER, WM_USER, WNDCLASSW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const OSD_TIMER_ID: usize = 0x105D;
 const OSD_DURATION_MS: u32 = 850;
+const WM_OSD_SHOW: u32 = WM_USER + 101;
+const WM_OSD_HIDE: u32 = WM_USER + 102;
 
 #[derive(Clone, Default)]
 struct OsdData {
@@ -57,6 +60,7 @@ unsafe fn get_osd_dpi(hwnd: HWND) -> u32 {
 }
 
 unsafe fn apply_dwm_osd_styling(hwnd: HWND) {
+    use windows_sys::Win32::Foundation::FreeLibrary;
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
     let lib = LoadLibraryA(c"dwmapi.dll".as_ptr() as *const u8);
     if lib != 0 as _ {
@@ -84,12 +88,14 @@ unsafe fn apply_dwm_osd_styling(hwnd: HWND) {
                 std::mem::size_of::<u32>() as u32,
             );
         }
+        FreeLibrary(lib);
     }
 }
 
 impl OsdWindow {
     pub fn new() -> Option<Self> {
-        unsafe {
+        let (tx, rx) = std::sync::mpsc::channel::<Option<usize>>();
+        std::thread::spawn(move || unsafe {
             use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
             let hmod = GetModuleHandleW(std::ptr::null());
 
@@ -124,15 +130,27 @@ impl OsdWindow {
             );
 
             if hwnd == 0 as _ {
-                return None;
+                let _ = tx.send(None);
+                return;
             }
 
+            apply_dwm_osd_styling(hwnd);
             *OSD_HWND.lock().unwrap_or_else(|e| e.into_inner()) = Some(hwnd as usize);
-            Some(Self { hwnd })
-        }
+            let _ = tx.send(Some(hwnd as usize));
+
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, 0 as _, 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        });
+
+        rx.recv().ok().flatten().map(|hwnd_val| Self {
+            hwnd: hwnd_val as HWND,
+        })
     }
 
-    /// Show the mode-switch OSD HUD with the given layout title and language state
+    /// Show the mode-switch OSD HUD with the given layout title and language state (non-blocking)
     pub fn show(&self, title: &str, subtitle: &str, is_bengali: bool) {
         {
             let mut data = OSD_DATA.lock().unwrap_or_else(|e| e.into_inner());
@@ -142,65 +160,8 @@ impl OsdWindow {
                 is_bengali,
             });
         }
-
         unsafe {
-            let scale = (get_osd_dpi(self.hwnd) as f32 / 96.0).max(1.0);
-            let width = (240.0 * scale).round() as i32;
-            let height = (54.0 * scale).round() as i32;
-
-            // Target the active monitor where the foreground window is located
-            let fg_hwnd = GetForegroundWindow();
-            let mut monitor_info: MONITORINFO = std::mem::zeroed();
-            monitor_info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-
-            let h_monitor = if fg_hwnd != 0 as _ {
-                MonitorFromWindow(fg_hwnd, MONITOR_DEFAULTTONEAREST)
-            } else {
-                let pt = POINT { x: 0, y: 0 };
-                MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY)
-            };
-
-            let (work_left, work_top, work_right, work_bottom) =
-                if h_monitor != 0 as _ && GetMonitorInfoW(h_monitor, &mut monitor_info) != 0 {
-                    (
-                        monitor_info.rcWork.left,
-                        monitor_info.rcWork.top,
-                        monitor_info.rcWork.right,
-                        monitor_info.rcWork.bottom,
-                    )
-                } else {
-                    (
-                        0,
-                        0,
-                        GetSystemMetrics(SM_CXSCREEN),
-                        GetSystemMetrics(SM_CYSCREEN),
-                    )
-                };
-
-            let work_w = work_right - work_left;
-            let work_h = work_bottom - work_top;
-
-            // Centered horizontally, positioned ~15% from the bottom of the active monitor
-            let pos_x = work_left + (work_w - width) / 2;
-            let pos_y = work_bottom - (work_h / 5) - height;
-
-            apply_dwm_osd_styling(self.hwnd);
-
-            SetWindowPos(
-                self.hwnd,
-                HWND_TOPMOST,
-                pos_x,
-                pos_y,
-                width,
-                height,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-
-            InvalidateRect(self.hwnd, std::ptr::null(), 1);
-
-            // Reset auto-hide timer
-            KillTimer(self.hwnd, OSD_TIMER_ID);
-            SetTimer(self.hwnd, OSD_TIMER_ID, OSD_DURATION_MS, None);
+            PostMessageW(self.hwnd, WM_OSD_SHOW, 0, 0);
         }
     }
 
@@ -211,10 +172,69 @@ impl OsdWindow {
             *data = None;
         }
         unsafe {
-            KillTimer(self.hwnd, OSD_TIMER_ID);
-            ShowWindow(self.hwnd, SW_HIDE);
+            PostMessageW(self.hwnd, WM_OSD_HIDE, 0, 0);
         }
     }
+}
+
+unsafe fn perform_osd_show(hwnd: HWND) {
+    let scale = (get_osd_dpi(hwnd) as f32 / 96.0).max(1.0);
+    let width = (240.0 * scale).round() as i32;
+    let height = (54.0 * scale).round() as i32;
+
+    // Target the active monitor where the foreground window is located
+    let fg_hwnd = GetForegroundWindow();
+    let mut monitor_info: MONITORINFO = std::mem::zeroed();
+    monitor_info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+
+    let h_monitor = if fg_hwnd != 0 as _ {
+        MonitorFromWindow(fg_hwnd, MONITOR_DEFAULTTONEAREST)
+    } else {
+        let pt = POINT { x: 0, y: 0 };
+        MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY)
+    };
+
+    let (work_left, work_top, work_right, work_bottom) =
+        if h_monitor != 0 as _ && GetMonitorInfoW(h_monitor, &mut monitor_info) != 0 {
+            (
+                monitor_info.rcWork.left,
+                monitor_info.rcWork.top,
+                monitor_info.rcWork.right,
+                monitor_info.rcWork.bottom,
+            )
+        } else {
+            (
+                0,
+                0,
+                GetSystemMetrics(SM_CXSCREEN),
+                GetSystemMetrics(SM_CYSCREEN),
+            )
+        };
+
+    let work_w = work_right - work_left;
+    let work_h = work_bottom - work_top;
+
+    // Centered horizontally, positioned ~15% from the bottom of the active monitor
+    let pos_x = work_left + (work_w - width) / 2;
+    let pos_y = work_bottom - (work_h / 5) - height;
+
+    apply_dwm_osd_styling(hwnd);
+
+    SetWindowPos(
+        hwnd,
+        HWND_TOPMOST,
+        pos_x,
+        pos_y,
+        width,
+        height,
+        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+    );
+
+    InvalidateRect(hwnd, std::ptr::null(), 1);
+
+    // Reset auto-hide timer
+    KillTimer(hwnd, OSD_TIMER_ID);
+    SetTimer(hwnd, OSD_TIMER_ID, OSD_DURATION_MS, None);
 }
 
 #[allow(dead_code)]
@@ -234,6 +254,15 @@ unsafe extern "system" fn osd_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_OSD_SHOW => {
+            perform_osd_show(hwnd);
+            0
+        }
+        WM_OSD_HIDE => {
+            KillTimer(hwnd, OSD_TIMER_ID);
+            ShowWindow(hwnd, SW_HIDE);
+            0
+        }
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);

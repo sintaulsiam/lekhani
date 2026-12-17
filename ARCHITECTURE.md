@@ -1,6 +1,6 @@
 # 🏛️ Lekhani (লেখনী) - Architecture & Features Specification
 
-> **Version:** 1.0.0  
+> **Version:** 1.2.0  
 > **Status:** Production / Stable  
 > **Language:** 100% Pure Rust (C++ C-ABI bridge for native Fcitx5 plugin)  
 > **License:** GPL-3.0-or-later  
@@ -28,8 +28,8 @@ Lekhani (লেখনী) is a modern, ultra-fast, memory-safe, and offline-firs
    - [5.3 Semantic Emojis, Bengali Shortcodes & Custom Macros](#53-semantic-emojis-bengali-shortcodes--custom-macros)
    - [5.4 Bidirectional Bijoy (ANSI) ⇄ Unicode Converter](#54-bidirectional-bijoy-ansi--unicode-converter)
 6. [Fixed Layout Engine & Typing Automations](#6-fixed-layout-engine--typing-automations)
-7. [Desktop GUI Suite (Slint) & System Tray](#7-desktop-gui-suite-slint--system-tray)
-8. [Windows Native Input Subsystem & Global Hook](#8-windows-native-input-subsystem--global-hook)
+7. [Desktop GUI Suite (Iced Settings App & Native Tray / Topbar)](#7-desktop-gui-suite-iced-settings-app--native-tray--topbar)
+8. [Windows Native Input Subsystem (TSF, Global Hook & Floating Popups)](#8-windows-native-input-subsystem-tsf-global-hook--floating-popups)
 9. [CLI, Data Backup, Sync & Telemetry](#9-cli-data-backup-sync--telemetry)
 10. [Lifecycle of a Keystroke (Data Flow)](#10-lifecycle-of-a-keystroke-data-flow)
 
@@ -65,8 +65,10 @@ flowchart TD
     subgraph Frontends ["Input Framework Interfaces"]
         Fcitx5["fcitx5-lekhani (C++ Addon)"]
         IBus["ibus-lekhani (Pure Rust DBus Daemon)"]
-        WinGUI["lekhani-gui (Slint Desktop TopBar & WinHook)"]
-        CLI["lekhani-cli (CLI Tool, Converter, Benchmark)"]
+        WinTSF["lekhani-tsf (Windows TSF COM TIP)"]
+        WinGUI["lekhani-gui (Win32 Topbar/Tray/Hook & Linux zbus Tray)"]
+        SettingsApp["lekhani-settings (Iced Settings & Layout Viewer)"]
+        CLI["lekhani-cli (CLI Tool, Converter, Dev Eval)"]
     end
 
     subgraph FFI ["FFI & IPC Boundary"]
@@ -74,7 +76,7 @@ flowchart TD
         ZBus["zbus DBus IPC (/org/freedesktop/IBus/Engine)"]
     end
 
-    subgraph CoreEngine ["crates/lekhani-core (Core Engine)"]
+    subgraph CoreEngine ["lekhani-engine (lekhani-core / lekhani-parser / lekhani-ai)"]
         Session["InputSession (State Coordinator)"]
         Phonetic["PhoneticMethod"]
         Fixed["FixedMethod"]
@@ -105,6 +107,8 @@ flowchart TD
     X11 --> IBus
 
     WinApps -- Physical Keystrokes --> WinHook
+    WinApps -- TSF Text Input --> WinTSF
+    WinTSF --> Session
     WinHook --> WinGUI
     WinGUI --> WinInject
     WinInject -- Injected Unicode --> WinApps
@@ -144,18 +148,19 @@ The project is structured as a modular Cargo workspace:
 ```
 lekhani/
 ├── crates/
-│   ├── lekhani-core/         # Core phonetic & fixed engines, trie, fuzzy matcher, morphology
-│   ├── lekhani-settings/     # XDG config, backup bundle, layout discovery, user stats
+│   ├── lekhani-settings/     # XDG/Windows config, backup bundle, canonical layout discovery
+│   ├── lekhani-settings-app/ # Standalone Iced desktop Settings, Layout Viewer & Tools app
 │   ├── lekhani-ffi/          # C-compatible FFI layer for Fcitx5 and native integrations
 │   ├── lekhani-fcitx5/       # Native C++ Fcitx5 shared library plugin (fcitx5-lekhani.so)
 │   ├── lekhani-ibus/         # Standalone pure-Rust IBus DBus service daemon
-│   ├── lekhani-gui/          # Slint desktop GUI (TopBar, layout viewer, autocorrect manager)
-│   └── lekhani-cli/          # Command-line utility, converter, backup sync, typing dashboard
+│   ├── lekhani-gui/          # Native Win32/DWM Topbar, Tray, OSD, Candidate, Hook & Linux zbus Tray
+│   ├── lekhani-tsf/          # Windows Text Services Framework (TSF) COM Text Input Processor
+│   └── lekhani-cli/          # Command-line utility, converter, backup sync, and `dev` tools
 ├── data/
-│   ├── dictionaries/         # Flat binary dictionary and root unigrams
-│   ├── layouts/              # Avro Phonetic, Probhat, Jatiya, Munir, Borno, Easy
-│   └── icons/                # Vector SVG and HiDPI PNG application icons
-├── packaging/                # Arch PKGBUILD, Fedora RPM spec, Debian debian/ rules
+│   ├── dictionaries/         # Flat binary dictionary, n-gram language models, and overrides
+│   ├── layouts/              # LPS, Avro Phonetic, Lekhani Probaho, Jatiya, Probhat, UniJoy, etc.
+│   └── icons/                # Vector SVG, ICO, and HiDPI PNG application icons
+├── packaging/                # Windows Inno Setup (.iss), Arch PKGBUILD, Fedora RPM, Debian rules
 └── install.sh                # Interactive automated installer script
 ```
 
@@ -254,15 +259,17 @@ lekhani/
 
 ### 5.4 Bidirectional Bijoy (ANSI) ⇄ Unicode Converter
 - Lossless conversion between legacy ANSI Bijoy (SutonnyMJ) encoded strings and standard Unicode Bengali.
-- Available in CLI (`lekhani bijoy-to-unicode` / `lekhani unicode-to-bijoy`) and inside the Slint GUI converter tab.
+- Available in CLI (`lekhani bijoy-to-unicode` / `lekhani unicode-to-bijoy`) and inside the `lekhani-settings` Tools & Conjuncts tab.
 
 ---
 
 ## 6. Fixed Layout Engine & Typing Automations
 
 Lekhani includes built-in support for all standard physical Bengali keyboard layouts:
-- **Probhat (প্রভাত)**
+- **Lekhani Probaho (প্রবাহ)**
 - **National / Jatiya (জাতীয়)**
+- **Probhat (প্রভাত)**
+- **UniJoy (ইউনিজয়)**
 - **Munir Optima (মুনীর অপটিমা)**
 - **Borno (বর্ণ)**
 - **Avro Easy (সহজ)**
@@ -276,35 +283,28 @@ Lekhani includes built-in support for all standard physical Bengali keyboard lay
 
 ---
 
-## 7. Desktop GUI Suite (Slint) & System Tray
+## 7. Desktop GUI Suite (Iced Settings App & Native Tray / Topbar)
 
-Built using the hardware-accelerated **Slint** UI framework:
-- **Floating TopBar (`TopBarWindow`):** Frameless, sleek, draggable top bar with quick layout switching and dark/light modes.
-- **Interactive Layout Viewer:** Live on-screen keyboard viewer with key-press lighting up and AltGr (Level 3 shift) toggling.
-- **AutoCorrect & Dictionary Manager:** Live search, insert, and deletion of custom user autocorrect entries.
-- **Bijoy Converter Utility:** Live bidirectional text box for pasting and converting legacy documents.
-- **Desktop System Tray:** Implemented with `ksni` (StatusNotifierItem DBus standard) for seamless integration with KDE Plasma, GNOME, and XFCE system trays.
+- **Settings App (`lekhani-settings-app`):** Built in pure Rust with **Iced** (`windows_subsystem = "windows"` on Windows) providing Home (with live Banglish test typing), Layouts & Fixed (with per-layout overrides), interactive Layout Viewer (Normal / Shift / AltGr), Tools & Conjuncts (Bijoy converter + conjunct search), Personal Dictionary, Preferences, and Backup & About.
+- **Linux System Tray (`lekhani-gui/src/tray.rs`):** Pure-Rust `zbus` StatusNotifierItem + DBusMenu integration for KDE Plasma, GNOME, and XFCE system trays.
+- **Windows Floating Topbar (`lekhani-gui/src/win_topbar.rs`):** Double-buffered Win32/DWM non-activating pill (`[ ⋮⋮ | বাংলা / EN | Active Layout ▾ | AI / Classic | ⌨ | ••• ]`) with persisted drag position, dynamic layout menu, Smart AI/Classic toggle, Layout Viewer shortcut, and dark/light theme support.
 
 ---
 
-## 8. Windows Native Input Subsystem & Global Hook
+## 8. Windows Native Input Subsystem (TSF, Global Hook & Floating Popups)
 
-On Windows 10 & 11, Lekhani provides a native typing engine inspired by the classic Avro Keyboard system-hook architecture:
+On Windows 10 & 11, Lekhani provides both a native Text Services Framework COM TIP (`lekhani-tsf`) and a universal global hook fallback (`lekhani-gui`):
 
+- **Dedicated Message-Pumping UI Threads:**
+  - `win_topbar`, `win_tray`, `win_osd`, and `win_candidate` each own their HWNDs on threads running a live Win32 `GetMessageW` / `DispatchMessageW` loop and communicate cross-thread updates asynchronously via `PostMessageW`, preventing cross-thread `SetWindowPos` deadlocks.
 - **Global Low-Level Keyboard Hook (`WH_KEYBOARD_LL`):**
   - Intercepts physical keystrokes system-wide before they reach the focused target application.
-  - Checks `KBDLLHOOKSTRUCT.flags & 0x10` (`LLKHF_INJECTED`) to safely filter synthetic events and avoid recursive re-hook loops.
-  - Global <kbd>F12</kbd> hotkey provides instant toggling between English and Bengali typing modes.
+  - Checks `KBDLLHOOKSTRUCT.flags & 0x10` (`LLKHF_INJECTED`) and `LEKHANI_EXTRA_INFO` to safely filter synthetic events and avoid recursive re-hook loops.
+  - Global <kbd>F12</kbd> (or configured shortcut) toggles English/Bengali; <kbd>Ctrl+F12</kbd> cycles layouts.
 - **Smart Preedit Buffer & Dynamic Unicode Injection (`SendInput`):**
-  - As the user types Latin phonetic letters, the engine buffers keycodes in `InputSession`.
-  - Upon candidate change: calculates the previous uncommitted UTF-16 code unit count, emits simulated backspaces (`VK_BACK`), and injects the new candidate via `SendInput` with `KEYEVENTF_UNICODE`.
-  - Commits on <kbd>Space</kbd>, <kbd>Enter</kbd>, or punctuation and seamlessly passes through native shortcuts (<kbd>Ctrl+C</kbd>, <kbd>Alt+Tab</kbd>, etc.).
+  - Buffers keycodes in `InputSession`, calculates uncommitted UTF-16 code units, emits `VK_BACK` + `SendInput` (`KEYEVENTF_UNICODE`), and renders the DPI-aware candidate popup near the active caret (via `GetGUIThreadInfo`, MSAA `OBJID_CARET`, or UIA `TextPattern2`).
 - **Windows Taskbar System Tray (`win_tray.rs`):**
-  - Registered via Win32 `Shell_NotifyIconW`.
-  - Provides a dynamic tooltip reflecting current mode (`Lekhani [বাংলা - Avro Phonetic]`).
-  - Right-click context menu enables quick mode toggling, settings access, and application exit.
-- **Console UTF-8 Initialization:**
-  - Automatic `SetConsoleOutputCP(CP_UTF8)` configuration ensuring Bengali glyphs render cleanly in PowerShell and Windows Terminal.
+  - Registered via Win32 `Shell_NotifyIconW` with dynamic `বা` / `En` badge icons, discovered layout submenu, Layout Viewer/Tools shortcuts, and clean shutdown.
 
 ---
 

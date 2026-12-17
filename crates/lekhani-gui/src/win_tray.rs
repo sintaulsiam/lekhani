@@ -33,12 +33,13 @@ const ID_TRAY_SWITCH_TOPBAR: usize = 1000;
 const ID_TRAY_TOGGLE: usize = 1001;
 const ID_TRAY_SETTINGS: usize = 1002;
 const ID_TRAY_EXIT: usize = 1003;
+const ID_TRAY_VIEWER: usize = 1004;
+const ID_TRAY_TOOLS: usize = 1005;
 
-const ID_LAYOUT_AVRO: usize = 1100;
-const ID_LAYOUT_LPS: usize = 1104;
-const ID_LAYOUT_PROBAHO: usize = 1101;
-const ID_LAYOUT_NATIONAL: usize = 1102;
-const ID_LAYOUT_PROBHAT: usize = 1103;
+const ID_LAYOUT_BASE: usize = 1100;
+const ID_LAYOUT_MAX: usize = 1199;
+
+static DISCOVERED_LAYOUTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 static IS_BENGALI: AtomicBool = AtomicBool::new(false);
 static TRAY_VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -419,16 +420,70 @@ pub fn set_tray_visible(visible: bool) {
     }
 }
 
-pub fn open_settings() {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let settings_exe = dir.join("lekhani-settings.exe");
-            if settings_exe.exists() && std::process::Command::new(settings_exe).spawn().is_ok() {
-                return;
+pub fn discover_available_layouts() -> Vec<String> {
+    let cfg_mgr = lekhani_settings::ConfigManager::new();
+    let mut layout_mgr = lekhani_settings::LayoutManager::new();
+    layout_mgr.discover_layouts(
+        lekhani_settings::ConfigManager::get_system_layout_dir(),
+        cfg_mgr.get_user_layout_dir(),
+    );
+    let mut list = layout_mgr.get_layout_list();
+    if list.is_empty() {
+        list = lekhani_settings::LayoutManager::canonical_fallback_layouts();
+    }
+    list
+}
+
+pub fn remove_tray_icon() {
+    if let Ok(guard) = TRAY_HWND.lock() {
+        if let Some(hwnd_val) = *guard {
+            unsafe {
+                let nid = NOTIFYICONDATAW {
+                    cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                    hWnd: hwnd_val as HWND,
+                    uID: 1,
+                    uFlags: 0,
+                    uCallbackMessage: 0,
+                    hIcon: 0 as _,
+                    szTip: [0; 128],
+                    dwState: 0,
+                    dwStateMask: 0,
+                    szInfo: [0; 256],
+                    Anonymous: std::mem::zeroed(),
+                    szInfoTitle: [0; 64],
+                    dwInfoFlags: 0,
+                    guidItem: std::mem::zeroed(),
+                    hBalloonIcon: 0 as _,
+                };
+                Shell_NotifyIconW(NIM_DELETE, &nid);
             }
         }
     }
-    let _ = std::process::Command::new("lekhani-settings").spawn();
+}
+
+pub fn open_settings() {
+    open_settings_tab(None);
+}
+
+pub fn open_settings_tab(tab: Option<&str>) {
+    let mut cmd = if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let settings_exe = dir.join("lekhani-settings.exe");
+            if settings_exe.exists() {
+                std::process::Command::new(settings_exe)
+            } else {
+                std::process::Command::new("lekhani-settings")
+            }
+        } else {
+            std::process::Command::new("lekhani-settings")
+        }
+    } else {
+        std::process::Command::new("lekhani-settings")
+    };
+    if let Some(t) = tab {
+        cmd.env("LEKHANI_TAB", t);
+    }
+    let _ = cmd.spawn();
 }
 
 unsafe fn update_tray_tooltip(hwnd: HWND, active: bool, layout_name: &str) {
@@ -490,6 +545,8 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     } else {
         "Switch to Bengali (F12)\0".encode_utf16().collect()
     };
+    let viewer_label: Vec<u16> = "Layout Viewer...\0".encode_utf16().collect();
+    let tools_label: Vec<u16> = "Tools & Conjuncts...\0".encode_utf16().collect();
     let settings_label: Vec<u16> = "Settings...\0".encode_utf16().collect();
     let exit_label: Vec<u16> = "Exit Lekhani\0".encode_utf16().collect();
 
@@ -502,60 +559,29 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(hmenu, MF_STRING, ID_TRAY_TOGGLE, toggle_label.as_ptr());
 
-    // Layout submenu
+    // Layout submenu (dynamically discovered)
     let hsub_layout = CreatePopupMenu();
     let cur_layout = ACTIVE_LAYOUT
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
 
-    let is_avro = cur_layout == "Avro Phonetic" || cur_layout.is_empty();
-    let is_lps = lekhani_settings::AppConfig::is_lps_layout(&cur_layout);
-    let is_probaho = cur_layout.contains("Flow") || cur_layout.contains("প্রবাহ");
-    let is_national = cur_layout.contains("National") || cur_layout.contains("জাতীয়");
-    let is_probhat = cur_layout.contains("Probhat") || cur_layout.contains("प्रभात");
+    let layouts = discover_available_layouts();
+    *DISCOVERED_LAYOUTS.lock().unwrap_or_else(|e| e.into_inner()) = layouts.clone();
 
-    let avro_label: Vec<u16> = "Avro Phonetic\0".encode_utf16().collect();
-    let lps_label: Vec<u16> = "Lekhani Phonetic (LPS)\0".encode_utf16().collect();
-    let probaho_label: Vec<u16> = "Lekhani প্রবাহ (Flow)\0".encode_utf16().collect();
-    let national_label: Vec<u16> = "জাতীয় (National)\0".encode_utf16().collect();
-    let probhat_label: Vec<u16> = "Probhat (प्रभात)\0".encode_utf16().collect();
-
-    AppendMenuW(
-        hsub_layout,
-        MF_STRING | if is_avro { MF_CHECKED } else { MF_UNCHECKED },
-        ID_LAYOUT_AVRO,
-        avro_label.as_ptr(),
-    );
-    AppendMenuW(
-        hsub_layout,
-        MF_STRING | if is_lps { MF_CHECKED } else { MF_UNCHECKED },
-        ID_LAYOUT_LPS,
-        lps_label.as_ptr(),
-    );
-    AppendMenuW(
-        hsub_layout,
-        MF_STRING | if is_probaho { MF_CHECKED } else { MF_UNCHECKED },
-        ID_LAYOUT_PROBAHO,
-        probaho_label.as_ptr(),
-    );
-    AppendMenuW(
-        hsub_layout,
-        MF_STRING
-            | if is_national {
-                MF_CHECKED
-            } else {
-                MF_UNCHECKED
-            },
-        ID_LAYOUT_NATIONAL,
-        national_label.as_ptr(),
-    );
-    AppendMenuW(
-        hsub_layout,
-        MF_STRING | if is_probhat { MF_CHECKED } else { MF_UNCHECKED },
-        ID_LAYOUT_PROBHAT,
-        probhat_label.as_ptr(),
-    );
+    for (idx, name) in layouts.iter().enumerate() {
+        if ID_LAYOUT_BASE + idx > ID_LAYOUT_MAX {
+            break;
+        }
+        let is_active = lekhani_settings::layouts_match(name, &cur_layout);
+        let label: Vec<u16> = format!("{name}\0").encode_utf16().collect();
+        AppendMenuW(
+            hsub_layout,
+            MF_STRING | if is_active { MF_CHECKED } else { MF_UNCHECKED },
+            ID_LAYOUT_BASE + idx,
+            label.as_ptr(),
+        );
+    }
 
     let layout_sub_title: Vec<u16> = "Keyboard Layout (Ctrl+F12)\0".encode_utf16().collect();
     AppendMenuW(
@@ -566,6 +592,8 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     );
 
     AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
+    AppendMenuW(hmenu, MF_STRING, ID_TRAY_VIEWER, viewer_label.as_ptr());
+    AppendMenuW(hmenu, MF_STRING, ID_TRAY_TOOLS, tools_label.as_ptr());
     AppendMenuW(hmenu, MF_STRING, ID_TRAY_SETTINGS, settings_label.as_ptr());
     AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(hmenu, MF_STRING, ID_TRAY_EXIT, exit_label.as_ptr());
@@ -713,27 +741,28 @@ unsafe extern "system" fn tray_wnd_proc(
                 ID_TRAY_TOGGLE => {
                     crate::win_hook::toggle_bengali_mode();
                 }
-                ID_LAYOUT_AVRO => {
-                    switch_layout_from_tray(hwnd, "Avro Phonetic");
+                id if (ID_LAYOUT_BASE..=ID_LAYOUT_MAX).contains(&id) => {
+                    let idx = id - ID_LAYOUT_BASE;
+                    let selected = DISCOVERED_LAYOUTS
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(idx)
+                        .cloned();
+                    if let Some(name) = selected {
+                        switch_layout_from_tray(hwnd, &name);
+                    }
                 }
-                ID_LAYOUT_LPS => {
-                    switch_layout_from_tray(hwnd, "Lekhani Phonetic (LPS)");
+                ID_TRAY_VIEWER => {
+                    open_settings_tab(Some("viewer"));
                 }
-                ID_LAYOUT_PROBAHO => {
-                    switch_layout_from_tray(hwnd, "Lekhani প্রবাহ (Flow)");
-                }
-                ID_LAYOUT_NATIONAL => {
-                    switch_layout_from_tray(hwnd, "জাতীয় (National)");
-                }
-                ID_LAYOUT_PROBHAT => {
-                    switch_layout_from_tray(hwnd, "Probhat (प्रभात)");
+                ID_TRAY_TOOLS => {
+                    open_settings_tab(Some("tools"));
                 }
                 ID_TRAY_SETTINGS => {
                     open_settings();
                 }
                 ID_TRAY_EXIT => {
-                    PostQuitMessage(0);
-                    std::process::exit(0);
+                    crate::request_windows_exit();
                 }
                 _ => {}
             }

@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 #![allow(clippy::collapsible_if)]
 
 #[cfg(unix)]
@@ -60,19 +60,12 @@ fn cycle_layout(config_mgr: &mut ConfigManager, dir: i32) -> String {
     );
     let mut list = layout_mgr.get_layout_list();
     if list.is_empty() {
-        list = vec![
-            "Lekhani Phonetic (LPS)".to_string(),
-            "Avro Phonetic".to_string(),
-            "Lekhani Probaho".to_string(),
-            "National (Jatiya)".to_string(),
-            "Probhat".to_string(),
-            "UniJoy".to_string(),
-        ];
+        list = LayoutManager::canonical_fallback_layouts();
     }
     let cur = &config_mgr.config.general.active_layout;
     let idx = list
         .iter()
-        .position(|n| n.eq_ignore_ascii_case(cur))
+        .position(|n| lekhani_settings::layouts_match(n, cur))
         .unwrap_or(0);
     let len = list.len() as isize;
     let next_idx = ((idx as isize + dir as isize).rem_euclid(len)) as usize;
@@ -142,6 +135,18 @@ fn run_linux_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std::e
 }
 
 #[cfg(windows)]
+static WINDOWS_EXIT_REQUESTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(windows)]
+pub fn request_windows_exit() {
+    WINDOWS_EXIT_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    win_hook::flush_and_shutdown();
+    win_tray::remove_tray_icon();
+    win_topbar::close_topbar();
+}
+
+#[cfg(windows)]
 pub fn switch_windows_indicator_mode(mode: lekhani_settings::WindowsIndicatorMode) {
     let mut cfg_mgr = ConfigManager::new();
     cfg_mgr.config.platform.windows.indicator_mode = mode;
@@ -154,6 +159,7 @@ pub fn switch_windows_indicator_mode(mode: lekhani_settings::WindowsIndicatorMod
 #[cfg(windows)]
 fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std::error::Error>> {
     use lekhani_settings::WindowsIndicatorMode;
+    use std::sync::atomic::Ordering;
 
     let current_layout = config_mgr.config.general.active_layout.clone();
     let desired_autostart = config_mgr.config.platform.windows.start_with_windows;
@@ -167,25 +173,43 @@ fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std:
     win_topbar::spawn_windows_topbar(current_layout.clone(), mode == WindowsIndicatorMode::Topbar);
     win_hook::spawn_windows_hook(current_layout.clone(), win_tray_handle.clone());
 
-    if let Some(ref tray) = win_tray_handle {
-        let tray_for_cb = tray.clone();
-        win_hook::set_mode_change_callback(std::sync::Arc::new(move |active, layout_name| {
-            tray_for_cb.update_status(active, &layout_name);
-            win_topbar::update_topbar_status(active, &layout_name);
-        }));
-    }
+    let tray_for_cb = win_tray_handle.clone();
+    win_hook::set_mode_change_callback(std::sync::Arc::new(move |active, layout_name| {
+        if let Some(ref tray) = tray_for_cb {
+            tray.update_status(active, layout_name);
+        }
+        win_topbar::update_topbar_status(active, layout_name);
+    }));
 
-    loop {
+    while !WINDOWS_EXIT_REQUESTED.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(250));
+        if WINDOWS_EXIT_REQUESTED.load(Ordering::SeqCst) {
+            break;
+        }
         if config_mgr.check_and_reload() {
+            let desired_auto = config_mgr.config.platform.windows.start_with_windows;
+            if win_autostart::is_autostart_enabled() != desired_auto {
+                let _ = win_autostart::set_autostart(desired_auto);
+            }
             win_hook::reload_config();
             win_hook::update_active_layout(&config_mgr.config.general.active_layout);
             let mode = config_mgr.config.platform.windows.indicator_mode;
             win_tray::set_tray_visible(mode == WindowsIndicatorMode::Tray);
             win_topbar::set_topbar_visible(mode == WindowsIndicatorMode::Topbar);
             win_topbar::update_topbar_layout(&config_mgr.config.general.active_layout);
+            if let Some(ref tray) = win_tray_handle {
+                tray.update_status(
+                    win_hook::is_bengali_active(),
+                    &config_mgr.config.general.active_layout,
+                );
+            }
         }
     }
+
+    win_hook::flush_and_shutdown();
+    win_tray::remove_tray_icon();
+    win_topbar::close_topbar();
+    Ok(())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -6,7 +6,9 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub use layout::{get_layout_rows, LayoutInfo, LayoutManager};
+pub use layout::{
+    get_layout_rows, layouts_match, short_layout_label, LayoutInfo, LayoutManager, FLAGSHIP_LAYOUTS,
+};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LayoutOverride {
@@ -738,7 +740,7 @@ impl ConfigManager {
     pub fn get_system_layout_dir() -> PathBuf {
         let mut candidates = Vec::new();
 
-        // 1. Check relative to current executable
+        // 1. Check relative to current executable (installed bundle or target/debug|release)
         if let Ok(exe) = std::env::current_exe() {
             if let Some(exe_dir) = exe.parent() {
                 candidates.push(exe_dir.join("data").join("layouts"));
@@ -746,11 +748,23 @@ impl ConfigManager {
                 if let Some(parent) = exe_dir.parent() {
                     candidates.push(parent.join("data").join("layouts"));
                     candidates.push(parent.join("layouts"));
+                    if let Some(grandparent) = parent.parent() {
+                        candidates.push(grandparent.join("data").join("layouts"));
+                    }
                 }
             }
         }
 
-        // 2. Windows specific system/app paths
+        // 2. Local/relative development paths
+        candidates.push(PathBuf::from("./data/layouts"));
+        candidates.push(PathBuf::from("../data/layouts"));
+        candidates.push(PathBuf::from("../../data/layouts"));
+
+        // 3. Linux system paths
+        candidates.push(PathBuf::from("/usr/share/lekhani/layouts"));
+        candidates.push(PathBuf::from("/usr/local/share/lekhani/layouts"));
+
+        // 4. Windows system/legacy app paths (fallback if not bundled next to exe)
         if let Some(progdata) = std::env::var_os("ProgramData") {
             candidates.push(PathBuf::from(progdata).join("Lekhani").join("layouts"));
         }
@@ -761,14 +775,12 @@ impl ConfigManager {
             candidates.push(PathBuf::from(appdata).join("Lekhani").join("layouts"));
         }
 
-        // 3. Local/relative development paths
-        candidates.push(PathBuf::from("./data/layouts"));
-        candidates.push(PathBuf::from("../data/layouts"));
-        candidates.push(PathBuf::from("../../data/layouts"));
-
-        // 4. Linux system paths
-        candidates.push(PathBuf::from("/usr/share/lekhani/layouts"));
-        candidates.push(PathBuf::from("/usr/local/share/lekhani/layouts"));
+        // Prefer complete modern layout sets (containing lekhani_phonetic.json)
+        for c in &candidates {
+            if c.exists() && c.join("lekhani_phonetic.json").exists() {
+                return c.clone();
+            }
+        }
 
         for c in &candidates {
             if c.exists()
@@ -790,7 +802,7 @@ impl ConfigManager {
     pub fn get_system_data_dir() -> PathBuf {
         let mut candidates = Vec::new();
 
-        // 1. Check relative to current executable
+        // 1. Check relative to current executable (installed bundle or target/debug|release)
         if let Ok(exe) = std::env::current_exe() {
             if let Some(exe_dir) = exe.parent() {
                 candidates.push(exe_dir.join("data").join("dictionaries"));
@@ -799,28 +811,29 @@ impl ConfigManager {
                 if let Some(parent) = exe_dir.parent() {
                     candidates.push(parent.join("data").join("dictionaries"));
                     candidates.push(parent.join("data"));
+                    if let Some(grandparent) = parent.parent() {
+                        candidates.push(grandparent.join("data").join("dictionaries"));
+                        candidates.push(grandparent.join("data"));
+                    }
                 }
             }
         }
 
-        // 2. Windows specific system/app paths
-        if let Some(progdata) = std::env::var_os("ProgramData") {
-            let p = PathBuf::from(progdata).join("Lekhani");
-            candidates.push(p.join("data"));
-            candidates.push(p.join("dictionaries"));
-        }
-        if let Some(localapp) = std::env::var_os("LOCALAPPDATA") {
-            let p = PathBuf::from(localapp).join("Lekhani");
-            candidates.push(p.join("data"));
-            candidates.push(p.join("dictionaries"));
-        }
-        if let Some(appdata) = std::env::var_os("APPDATA") {
-            let p = PathBuf::from(appdata).join("Lekhani");
-            candidates.push(p.join("data"));
-            candidates.push(p.join("dictionaries"));
-        }
+        // 2. Local/relative development paths
+        candidates.push(PathBuf::from("./data/dictionaries"));
+        candidates.push(PathBuf::from("./data"));
+        candidates.push(PathBuf::from("../data/dictionaries"));
+        candidates.push(PathBuf::from("../data"));
+        candidates.push(PathBuf::from("../../data/dictionaries"));
+        candidates.push(PathBuf::from("../../data"));
 
-        // 3. User local share
+        // 3. Linux system paths
+        candidates.push(PathBuf::from("/usr/share/lekhani/data"));
+        candidates.push(PathBuf::from("/usr/share/lekhani"));
+        candidates.push(PathBuf::from("/usr/local/share/lekhani/data"));
+        candidates.push(PathBuf::from("/usr/local/share/lekhani"));
+
+        // 4. User local share
         if let Some(home) = std::env::var_os("HOME") {
             let u_data = PathBuf::from(&home).join(".local/share/lekhani/data");
             if u_data.exists()
@@ -840,19 +853,22 @@ impl ConfigManager {
             }
         }
 
-        // 4. Local/relative development paths
-        candidates.push(PathBuf::from("./data/dictionaries"));
-        candidates.push(PathBuf::from("./data"));
-        candidates.push(PathBuf::from("../data/dictionaries"));
-        candidates.push(PathBuf::from("../data"));
-        candidates.push(PathBuf::from("../../data/dictionaries"));
-        candidates.push(PathBuf::from("../../data"));
-
-        // 5. Linux system paths
-        candidates.push(PathBuf::from("/usr/share/lekhani/data"));
-        candidates.push(PathBuf::from("/usr/share/lekhani"));
-        candidates.push(PathBuf::from("/usr/local/share/lekhani/data"));
-        candidates.push(PathBuf::from("/usr/local/share/lekhani"));
+        // 5. Windows system/legacy app paths
+        if let Some(progdata) = std::env::var_os("ProgramData") {
+            let p = PathBuf::from(progdata).join("Lekhani");
+            candidates.push(p.join("data"));
+            candidates.push(p.join("dictionaries"));
+        }
+        if let Some(localapp) = std::env::var_os("LOCALAPPDATA") {
+            let p = PathBuf::from(localapp).join("Lekhani");
+            candidates.push(p.join("data"));
+            candidates.push(p.join("dictionaries"));
+        }
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            let p = PathBuf::from(appdata).join("Lekhani");
+            candidates.push(p.join("data"));
+            candidates.push(p.join("dictionaries"));
+        }
 
         for c in &candidates {
             if c.exists()

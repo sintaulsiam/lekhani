@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 mod theme;
 mod views;
 mod widgets;
@@ -661,9 +663,14 @@ impl LekhaniSettingsApp {
                 #[cfg(target_os = "linux")]
                 let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
                 #[cfg(target_os = "windows")]
-                let _ = std::process::Command::new("cmd")
-                    .args(["/C", "start", "", &url])
-                    .spawn();
+                {
+                    use std::os::windows::process::CommandExt;
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    let _ = std::process::Command::new("cmd")
+                        .args(["/C", "start", "", &url])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .spawn();
+                }
             }
             Message::SetViewerLayout(name) => {
                 self.viewer_layout = name;
