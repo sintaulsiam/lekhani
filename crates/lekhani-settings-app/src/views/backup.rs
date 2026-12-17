@@ -36,19 +36,47 @@ impl LekhaniSettingsApp {
                 column![
                     row![
                         text("Clear Learned Typing Memory").size(14).width(Length::Fill),
-                        button(text("Reset Memory").size(12))
-                            .padding([6, 12])
-                            .style(theme::danger_button_style(dark))
-                            .on_press(Message::ResetLearnedMemory),
+                        if self.confirm_reset_memory {
+                            row![
+                                button(text("Cancel").size(12))
+                                    .padding([6, 10])
+                                    .style(theme::pill_button_style(dark, false))
+                                    .on_press(Message::CancelDangerConfirm),
+                                button(text("Confirm Reset").size(12))
+                                    .padding([6, 12])
+                                    .style(theme::danger_button_style(dark))
+                                    .on_press(Message::ResetLearnedMemory),
+                            ]
+                            .spacing(6)
+                        } else {
+                            row![button(text("Reset Memory").size(12))
+                                .padding([6, 12])
+                                .style(theme::danger_button_style(dark))
+                                .on_press(Message::RequestResetMemory)]
+                        },
                     ]
                     .align_y(Alignment::Center),
                     hairline_rule(dark),
                     row![
                         text("Restore Default Settings").size(14).width(Length::Fill),
-                        button(text("Restore Defaults").size(12))
-                            .padding([6, 12])
-                            .style(theme::danger_button_style(dark))
-                            .on_press(Message::RestoreDefaults),
+                        if self.confirm_restore_defaults {
+                            row![
+                                button(text("Cancel").size(12))
+                                    .padding([6, 10])
+                                    .style(theme::pill_button_style(dark, false))
+                                    .on_press(Message::CancelDangerConfirm),
+                                button(text("Confirm Restore").size(12))
+                                    .padding([6, 12])
+                                    .style(theme::danger_button_style(dark))
+                                    .on_press(Message::RestoreDefaults),
+                            ]
+                            .spacing(6)
+                        } else {
+                            row![button(text("Restore Defaults").size(12))
+                                .padding([6, 12])
+                                .style(theme::danger_button_style(dark))
+                                .on_press(Message::RequestRestoreDefaults)]
+                        },
                     ]
                     .align_y(Alignment::Center),
                 ]
@@ -58,7 +86,9 @@ impl LekhaniSettingsApp {
                 dark,
                 column![
                     text("Lekhani Desktop").size(16),
-                    text("Version 1.2.0 • Bengali Keyboard").size(13).color(muted),
+                    text(concat!("Version ", env!("CARGO_PKG_VERSION"), " • Bengali Keyboard"))
+                        .size(13)
+                        .color(muted),
                 ]
                 .spacing(4)
             ),

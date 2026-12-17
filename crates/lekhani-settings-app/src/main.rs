@@ -112,7 +112,11 @@ enum Message {
     ExportBackup,
     ImportBackup,
     ResetLearnedMemory,
+    RequestResetMemory,
     RestoreDefaults,
+    RequestRestoreDefaults,
+    CancelDangerConfirm,
+    PrefSearchChanged(String),
 }
 
 struct LekhaniSettingsApp {
@@ -127,6 +131,9 @@ struct LekhaniSettingsApp {
     bijoy_output: String,
     conjunct_query: String,
     conjunct_results: Vec<ConjunctInfo>,
+    pub pref_search: String,
+    pub confirm_reset_memory: bool,
+    pub confirm_restore_defaults: bool,
     learned_words_count: usize,
     learned_bigrams_count: usize,
     platform_diag: PlatformDiagnostics,
@@ -177,6 +184,9 @@ impl LekhaniSettingsApp {
                 conjunct_results: ConjunctCatalog::all(),
                 learned_words_count,
                 learned_bigrams_count,
+                pref_search: String::new(),
+                confirm_reset_memory: false,
+                confirm_restore_defaults: false,
                 platform_diag,
                 status_note: String::new(),
                 tab_anim: 1.0,
@@ -553,7 +563,23 @@ impl LekhaniSettingsApp {
                     }
                 }
             }
+            Message::RequestResetMemory => {
+                self.confirm_reset_memory = true;
+                self.confirm_restore_defaults = false;
+            }
+            Message::RequestRestoreDefaults => {
+                self.confirm_restore_defaults = true;
+                self.confirm_reset_memory = false;
+            }
+            Message::CancelDangerConfirm => {
+                self.confirm_reset_memory = false;
+                self.confirm_restore_defaults = false;
+            }
+            Message::PrefSearchChanged(s) => {
+                self.pref_search = s;
+            }
             Message::ResetLearnedMemory => {
+                self.confirm_reset_memory = false;
                 if let Ok(mut l) = self
                     .session
                     .phonetic
@@ -569,6 +595,7 @@ impl LekhaniSettingsApp {
                 self.status_note = "Cleared learned typing memory".to_string();
             }
             Message::RestoreDefaults => {
+                self.confirm_restore_defaults = false;
                 self.config_mgr.config = AppConfig::default();
                 self.save_and_sync();
                 self.status_note = "Restored default settings".to_string();
@@ -607,7 +634,7 @@ impl LekhaniSettingsApp {
             self.nav_btn("Backup & About", Tab::Backup, r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>"#),
             Space::with_height(Length::Fill),
             text(if self.status_note.is_empty() {
-                "Version 1.2.0"
+                concat!("Version ", env!("CARGO_PKG_VERSION"))
             } else {
                 &self.status_note
             })
@@ -632,16 +659,23 @@ impl LekhaniSettingsApp {
         };
 
         let glide_offset = (1.0 - ease_out_cubic(self.tab_anim)) * 12.0;
-        let animated_body = column![Space::with_height(glide_offset), body];
+        let animated_body = container(column![Space::with_height(glide_offset), body])
+            .max_width(720)
+            .width(Length::Fill);
 
         row![
             container(nav)
                 .height(Length::Fill)
                 .style(theme::sidebar_style(dark)),
             vertical_rule(1),
-            container(scrollable(container(animated_body).padding(24)))
-                .width(Length::Fill)
-                .height(Length::Fill),
+            container(scrollable(
+                container(animated_body)
+                    .padding(24)
+                    .width(Length::Fill)
+                    .align_x(Alignment::Center)
+            ))
+            .width(Length::Fill)
+            .height(Length::Fill),
         ]
         .into()
     }

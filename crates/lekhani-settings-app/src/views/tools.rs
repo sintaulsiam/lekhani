@@ -10,20 +10,29 @@ impl LekhaniSettingsApp {
         let muted = theme::muted_text(dark);
 
         let mut conj_col = column![].spacing(8);
-        for c in self.conjunct_results.iter().take(40) {
+        if self.conjunct_results.is_empty() {
             conj_col = conj_col.push(card(
                 dark,
-                row![
-                    text(&c.conjunct).size(22).width(44),
-                    column![
-                        text(format!("{}   •   {}", c.breakdown, c.phonetic)).size(13),
-                        text(&c.examples).size(12).color(muted),
-                    ]
-                    .spacing(2)
-                    .width(Length::Fill),
-                ]
-                .align_y(Alignment::Center),
+                text("No matching conjuncts found. Try searching by Bengali character or phonetic key (e.g. kkh, nd, tr).")
+                    .size(13)
+                    .color(muted),
             ));
+        } else {
+            for c in self.conjunct_results.iter().take(40) {
+                conj_col = conj_col.push(card(
+                    dark,
+                    row![
+                        text(&c.conjunct).size(22).width(44),
+                        column![
+                            text(format!("{}   •   {}", c.breakdown, c.phonetic)).size(13),
+                            text(&c.examples).size(12).color(muted),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                    ]
+                    .align_y(Alignment::Center),
+                ));
+            }
         }
 
         column![
@@ -107,24 +116,38 @@ impl LekhaniSettingsApp {
         ]
         .spacing(10);
 
-        for (k, v) in self
+        let filtered: Vec<&(String, String)> = self
             .user_dict
             .iter()
             .filter(|(k, v)| query.is_empty() || k.to_lowercase().contains(&query) || v.contains(&query))
             .take(50)
-        {
-            let key_owned = k.clone();
+            .collect();
+
+        if filtered.is_empty() {
+            let msg = if self.user_dict.is_empty() {
+                "No custom shortcuts yet. Add a Banglish trigger and Bengali word above."
+            } else {
+                "No shortcuts match your search."
+            };
             col = col.push(card(
                 dark,
-                row![
-                    text(format!("{k}   ->   {v}")).size(14).width(Length::Fill),
-                    button(text("Remove").size(12))
-                        .padding([5, 10])
-                        .style(theme::danger_button_style(dark))
-                        .on_press(Message::RemoveDictEntry(key_owned)),
-                ]
-                .align_y(Alignment::Center),
+                text(msg).size(13).color(theme::muted_text(dark)),
             ));
+        } else {
+            for (k, v) in filtered {
+                let key_owned = k.clone();
+                col = col.push(card(
+                    dark,
+                    row![
+                        text(format!("{k}   ->   {v}")).size(14).width(Length::Fill),
+                        button(text("Remove").size(12))
+                            .padding([5, 10])
+                            .style(theme::danger_button_style(dark))
+                            .on_press(Message::RemoveDictEntry(key_owned)),
+                    ]
+                    .align_y(Alignment::Center),
+                ));
+            }
         }
         col.into()
     }

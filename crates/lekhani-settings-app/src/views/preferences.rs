@@ -1,4 +1,4 @@
-use iced::widget::{button, column, row, text};
+use iced::widget::{button, column, row, text, text_input};
 use iced::{Alignment, Element, Length};
 #[cfg(target_os = "linux")]
 use lekhani_settings::{LinuxImeBackend, LinuxWaylandCsd};
@@ -9,51 +9,119 @@ use crate::{theme, LekhaniSettingsApp, Message};
 impl LekhaniSettingsApp {
     pub fn view_preferences(&self) -> Element<'_, Message> {
         let dark = self.dark();
+        let muted = theme::muted_text(dark);
         let cfg = &self.config_mgr.config;
-        column![
+        let q = self.pref_search.trim().to_lowercase();
+        let matches = |text_val: &str| q.is_empty() || text_val.to_lowercase().contains(&q);
+
+        let mut engine_items: Vec<Element<'_, Message>> = Vec::new();
+        if matches("classic mode zero ai") {
+            engine_items.push(toggle_inline(dark, "Classic Mode (Zero AI)", self.is_classic(), Message::SetClassicMode));
+        }
+        if matches("use dictionary") {
+            engine_items.push(toggle_inline(dark, "Use Dictionary", cfg.phonetic.use_dictionary, Message::ToggleUseDict));
+        }
+        if matches("include english suggestions") {
+            engine_items.push(toggle_inline(dark, "Include English Suggestions", cfg.phonetic.include_english, Message::ToggleIncludeEng));
+        }
+        if matches("suggest next words") {
+            engine_items.push(toggle_inline(dark, "Suggest Next Words", cfg.phonetic.enable_predictive_next_words, Message::TogglePredictiveNext));
+        }
+        if matches("common phrase completion") {
+            engine_items.push(toggle_inline(dark, "Common Phrase Completion", cfg.phonetic.enable_phrase_prediction, Message::TogglePhrasePrediction));
+        }
+        if matches("repeated words") {
+            engine_items.push(toggle_inline(dark, "Repeated Words (দ্বিরুক্ত)", cfg.phonetic.enable_reduplication, Message::ToggleReduplication));
+        }
+        if matches("quick math date tools") {
+            engine_items.push(toggle_inline(dark, "Quick Math & Date Tools", cfg.phonetic.enable_dynamic_macros, Message::ToggleDynamicMacros));
+        }
+
+        let mut assist_items: Vec<Element<'_, Message>> = Vec::new();
+        if matches("code url shield") {
+            assist_items.push(toggle_inline(dark, "Code & URL Shield", cfg.phonetic.enable_code_shield, Message::ToggleCodeShield));
+        }
+        if matches("auto-separate joined words") {
+            assist_items.push(toggle_inline(dark, "Auto-Separate Joined Words", cfg.phonetic.enable_word_segmentation, Message::ToggleWordSegmentation));
+        }
+        if matches("colloquial dialects") {
+            assist_items.push(toggle_inline(dark, "Colloquial & Dialects", cfg.phonetic.enable_colloquial_dialects, Message::ToggleColloquialDialects));
+        }
+        if matches("chat shortcuts") {
+            assist_items.push(toggle_inline(dark, "Chat Shortcuts", cfg.phonetic.enable_banglish_shorthand, Message::ToggleBanglishShorthand));
+        }
+        if matches("auto dari") {
+            assist_items.push(toggle_inline(dark, "Auto Dari (.)", cfg.general.auto_dari, Message::ToggleAutoDari));
+        }
+        if matches("enter closes candidate window") {
+            assist_items.push(toggle_inline(dark, "Enter Closes Candidate Window", cfg.phonetic.enter_key_closes_candidate_window, Message::ToggleEnterCloses));
+        }
+
+        let mut sys_items: Vec<Element<'_, Message>> = Vec::new();
+        if matches("horizontal candidate strip") {
+            sys_items.push(toggle_inline(dark, "Horizontal Candidate Strip", cfg.ui.horizontal_candidates, Message::ToggleHorizontalCandidates));
+        }
+        if matches("show on-screen indicator osd") {
+            sys_items.push(toggle_inline(dark, "Show On-Screen Indicator (OSD)", cfg.general.show_osd, Message::ToggleShowOsd));
+        }
+        if matches("check for updates") {
+            sys_items.push(toggle_inline(dark, "Check for Updates", cfg.general.check_updates, Message::ToggleCheckUpdates));
+        }
+        if matches("dark mode theme") {
+            sys_items.push(toggle_inline(dark, "Dark Mode", cfg.ui.dark_mode, Message::ToggleDarkMode));
+        }
+
+        let show_platform = q.is_empty()
+            || matches("linux fcitx5 ibus wayland autostart windows tsf tray topbar");
+
+        let mut col = column![
             text("Preferences").size(22),
-            section_label(dark, "GLOBAL ENGINE DEFAULTS"),
-            card(
-                dark,
-                column![
-                    toggle_inline(dark, "Classic Mode (Zero AI)", self.is_classic(), Message::SetClassicMode),
-                    toggle_inline(dark, "Use Dictionary", cfg.phonetic.use_dictionary, Message::ToggleUseDict),
-                    toggle_inline(dark, "Include English Suggestions", cfg.phonetic.include_english, Message::ToggleIncludeEng),
-                    toggle_inline(dark, "Suggest Next Words", cfg.phonetic.enable_predictive_next_words, Message::TogglePredictiveNext),
-                    toggle_inline(dark, "Common Phrase Completion", cfg.phonetic.enable_phrase_prediction, Message::TogglePhrasePrediction),
-                    toggle_inline(dark, "Repeated Words (দ্বিরুক্ত)", cfg.phonetic.enable_reduplication, Message::ToggleReduplication),
-                    toggle_inline(dark, "Quick Math & Date Tools", cfg.phonetic.enable_dynamic_macros, Message::ToggleDynamicMacros),
-                ]
-                .spacing(10)
-            ),
-            section_label(dark, "SMART ASSISTANCE"),
-            card(
-                dark,
-                column![
-                    toggle_inline(dark, "Code & URL Shield", cfg.phonetic.enable_code_shield, Message::ToggleCodeShield),
-                    toggle_inline(dark, "Auto-Separate Joined Words", cfg.phonetic.enable_word_segmentation, Message::ToggleWordSegmentation),
-                    toggle_inline(dark, "Colloquial & Dialects", cfg.phonetic.enable_colloquial_dialects, Message::ToggleColloquialDialects),
-                    toggle_inline(dark, "Chat Shortcuts", cfg.phonetic.enable_banglish_shorthand, Message::ToggleBanglishShorthand),
-                    toggle_inline(dark, "Auto Dari (.)", cfg.general.auto_dari, Message::ToggleAutoDari),
-                    toggle_inline(dark, "Enter Closes Candidate Window", cfg.phonetic.enter_key_closes_candidate_window, Message::ToggleEnterCloses),
-                ]
-                .spacing(10)
-            ),
-            section_label(dark, "APPEARANCE & SYSTEM"),
-            card(
-                dark,
-                column![
-                    toggle_inline(dark, "Horizontal Candidate Strip", cfg.ui.horizontal_candidates, Message::ToggleHorizontalCandidates),
-                    toggle_inline(dark, "Show On-Screen Indicator (OSD)", cfg.general.show_osd, Message::ToggleShowOsd),
-                    toggle_inline(dark, "Check for Updates", cfg.general.check_updates, Message::ToggleCheckUpdates),
-                    toggle_inline(dark, "Dark Mode", cfg.ui.dark_mode, Message::ToggleDarkMode),
-                ]
-                .spacing(10)
-            ),
-            self.view_platform_settings(),
+            text_input("Filter preferences...", &self.pref_search)
+                .style(theme::input_style(dark))
+                .on_input(Message::PrefSearchChanged)
+                .padding(9),
         ]
-        .spacing(10)
-        .into()
+        .spacing(10);
+
+        let any_matched = !engine_items.is_empty()
+            || !assist_items.is_empty()
+            || !sys_items.is_empty()
+            || show_platform;
+
+        if !engine_items.is_empty() {
+            col = col.push(section_label(dark, "GLOBAL ENGINE DEFAULTS"));
+            col = col.push(card(dark, column(engine_items).spacing(10)));
+        }
+        if !assist_items.is_empty() {
+            col = col.push(section_label(dark, "SMART ASSISTANCE"));
+            col = col.push(card(dark, column(assist_items).spacing(10)));
+        }
+        if !sys_items.is_empty() {
+            col = col.push(section_label(dark, "APPEARANCE & SYSTEM"));
+            col = col.push(card(dark, column(sys_items).spacing(10)));
+        }
+        if show_platform {
+            col = col.push(self.view_platform_settings());
+        }
+        if q.is_empty() || any_matched {
+            col.into()
+        } else {
+            col.push(card(
+                dark,
+                row![
+                    text("No preferences match your filter.")
+                        .size(13)
+                        .color(muted)
+                        .width(Length::Fill),
+                    button(text("Clear").size(12))
+                        .padding([5, 10])
+                        .style(theme::pill_button_style(dark, false))
+                        .on_press(Message::PrefSearchChanged(String::new())),
+                ]
+                .align_y(Alignment::Center),
+            ))
+            .into()
+        }
     }
 
     fn view_platform_settings(&self) -> Element<'_, Message> {
