@@ -1,4 +1,4 @@
-use iced::widget::{button, column, container, row, text};
+use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length};
 
 use crate::widgets::{card, hairline_rule, section_label};
@@ -73,6 +73,29 @@ impl LekhaniSettingsApp {
                     .color(muted),
                 ]
                 .spacing(12)
+            ),
+            section_label(dark, "TRY TYPING"),
+            card(
+                dark,
+                column![
+                    text_input("Type Banglish here (e.g. amar sonar bangla)...", &self.test_input)
+                        .style(theme::input_style(dark))
+                        .on_input(Message::TestInputChanged)
+                        .padding(9),
+                    if self.test_output.is_empty() {
+                        text("Live Bengali preview will appear here.").size(13).color(muted)
+                    } else {
+                        text(self.test_output.clone()).size(16)
+                    },
+                    if self.test_candidates.is_empty() {
+                        text("").size(11).color(muted)
+                    } else {
+                        text(format!("Suggestions: {}", self.test_candidates.join("  •  ")))
+                            .size(12)
+                            .color(muted)
+                    },
+                ]
+                .spacing(8)
             ),
             section_label(dark, "QUICK ACCESS"),
             card(

@@ -117,6 +117,7 @@ enum Message {
     RequestRestoreDefaults,
     CancelDangerConfirm,
     PrefSearchChanged(String),
+    TestInputChanged(String),
 }
 
 struct LekhaniSettingsApp {
@@ -132,6 +133,9 @@ struct LekhaniSettingsApp {
     conjunct_query: String,
     conjunct_results: Vec<ConjunctInfo>,
     pub pref_search: String,
+    pub test_input: String,
+    pub test_output: String,
+    pub test_candidates: Vec<String>,
     pub confirm_reset_memory: bool,
     pub confirm_restore_defaults: bool,
     learned_words_count: usize,
@@ -185,6 +189,9 @@ impl LekhaniSettingsApp {
                 learned_words_count,
                 learned_bigrams_count,
                 pref_search: String::new(),
+                test_input: String::new(),
+                test_output: String::new(),
+                test_candidates: Vec::new(),
                 confirm_reset_memory: false,
                 confirm_restore_defaults: false,
                 platform_diag,
@@ -577,6 +584,34 @@ impl LekhaniSettingsApp {
             }
             Message::PrefSearchChanged(s) => {
                 self.pref_search = s;
+            }
+            Message::TestInputChanged(s) => {
+                self.test_input = s;
+                let trimmed = self.test_input.trim();
+                if trimmed.is_empty() {
+                    self.test_output.clear();
+                    self.test_candidates.clear();
+                } else {
+                    let words: Vec<String> = trimmed
+                        .split_whitespace()
+                        .map(|w| self.session.phonetic.suggestion_engine.convert_phonetic(w))
+                        .collect();
+                    self.test_output = words.join(" ");
+                    let last_word = trimmed.split_whitespace().last().unwrap_or("");
+                    if last_word.is_empty() {
+                        self.test_candidates.clear();
+                    } else {
+                        let active = self.config_mgr.config.general.active_layout.clone();
+                        let include_eng = self.config_mgr.config.effective_include_english(&active);
+                        let use_dict = self.config_mgr.config.effective_use_dictionary(&active);
+                        let (cands, _) = self
+                            .session
+                            .phonetic
+                            .suggestion_engine
+                            .suggest(last_word, include_eng, use_dict, &Default::default());
+                        self.test_candidates = cands.into_iter().take(5).collect();
+                    }
+                }
             }
             Message::ResetLearnedMemory => {
                 self.confirm_reset_memory = false;

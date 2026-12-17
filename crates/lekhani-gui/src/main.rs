@@ -122,12 +122,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         app.set_is_bengali_mode(is_fcitx5_active);
 
-        // Detect if desktop environment lacks Server-Side Decorations (e.g. GNOME on Wayland)
+        // Respect user's Wayland CSD preference, or auto-detect GNOME on Wayland
         let is_gnome_wayland = std::env::var("XDG_CURRENT_DESKTOP")
             .map(|d| d.to_lowercase().contains("gnome"))
             .unwrap_or(false)
             && std::env::var("WAYLAND_DISPLAY").is_ok();
-        standalone.set_needs_client_decorations(is_gnome_wayland);
+        let needs_csd = match config_mgr.config.platform.linux.wayland_csd {
+            lekhani_settings::LinuxWaylandCsd::Auto => is_gnome_wayland,
+            lekhani_settings::LinuxWaylandCsd::System => false,
+            lekhani_settings::LinuxWaylandCsd::ClientSide => true,
+        };
+        standalone.set_needs_client_decorations(needs_csd);
     }
     let layout_mgr_rc = std::rc::Rc::new(std::cell::RefCell::new(layout_mgr));
     let layouts = layout_mgr_rc.borrow().get_layout_list();
