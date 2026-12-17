@@ -81,7 +81,7 @@ clean_user_stale_binaries() {
     fi
     for d in "${dirs[@]}"; do
         if [ -d "$d" ]; then
-            rm -f "$d/lekhani-gui" "$d/lekhani" "$d/ibus-lekhani" "$d/fcitx5-lekhani" 2>/dev/null || true
+            rm -f "$d/lekhani-gui" "$d/lekhani" "$d/lekhani-settings" "$d/ibus-lekhani" "$d/fcitx5-lekhani" 2>/dev/null || true
         fi
     done
 
@@ -114,23 +114,24 @@ uninstall_lekhani() {
     
     echo "--> Terminating running Lekhani processes..."
     pkill -f lekhani-gui 2>/dev/null || true
+    pkill -f lekhani-settings 2>/dev/null || true
     pkill -f ibus-lekhani 2>/dev/null || true
     pkill -x lekhani 2>/dev/null || true
 
     echo "--> Removing core binaries..."
-    sudo rm -f /usr/bin/lekhani-gui /usr/bin/lekhani /usr/bin/ibus-lekhani /usr/bin/fcitx5-lekhani
+    sudo rm -f /usr/bin/lekhani-gui /usr/bin/lekhani /usr/bin/lekhani-settings /usr/bin/ibus-lekhani /usr/bin/fcitx5-lekhani
     clean_user_stale_binaries
 
     echo "--> Removing system shared data assets and layouts..."
     sudo rm -rf /usr/share/lekhani
 
     echo "--> Removing desktop applications and AppStream metadata..."
-    sudo rm -f /usr/share/applications/io.github.lekhani.keyboard.desktop
+    sudo rm -f /usr/share/applications/io.github.lekhani.keyboard.desktop /usr/share/applications/io.github.lekhani.settings.desktop
     sudo rm -f /usr/share/metainfo/io.github.lekhani.keyboard.metainfo.xml
-    rm -f "$ACTUAL_HOME/.local/share/applications/io.github.lekhani.keyboard.desktop" 2>/dev/null || true
+    rm -f "$ACTUAL_HOME/.local/share/applications/io.github.lekhani.keyboard.desktop" "$ACTUAL_HOME/.local/share/applications/io.github.lekhani.settings.desktop" 2>/dev/null || true
     rm -f "$ACTUAL_HOME/.local/share/metainfo/io.github.lekhani.keyboard.metainfo.xml" 2>/dev/null || true
     if [ "$HOME" != "$ACTUAL_HOME" ]; then
-        rm -f "$HOME/.local/share/applications/io.github.lekhani.keyboard.desktop" 2>/dev/null || true
+        rm -f "$HOME/.local/share/applications/io.github.lekhani.keyboard.desktop" "$HOME/.local/share/applications/io.github.lekhani.settings.desktop" 2>/dev/null || true
         rm -f "$HOME/.local/share/metainfo/io.github.lekhani.keyboard.metainfo.xml" 2>/dev/null || true
     fi
 
@@ -257,6 +258,7 @@ fi
 # Terminate running instances before updating binaries to avoid running stale memory images
 echo "--> Terminating running Lekhani processes before update..."
 pkill -f lekhani-gui 2>/dev/null || true
+pkill -f lekhani-settings 2>/dev/null || true
 pkill -f ibus-lekhani 2>/dev/null || true
 pkill -x lekhani 2>/dev/null || true
 clean_user_stale_binaries
@@ -267,6 +269,7 @@ if [ -f "bin/lekhani-gui" ] && [ -f "bin/lekhani" ] && [ -f "bin/ibus-lekhani" ]
     GUI_BIN="bin/lekhani-gui"
     CLI_BIN="bin/lekhani"
     IBUS_BIN="bin/ibus-lekhani"
+    SETTINGS_BIN="bin/lekhani-settings"
 else
     # Auto-detect cargo in user directory if invoked via sudo
     if ! command -v cargo &>/dev/null; then
@@ -285,11 +288,15 @@ else
     GUI_BIN="target/release/lekhani-gui"
     CLI_BIN="target/release/lekhani"
     IBUS_BIN="target/release/ibus-lekhani"
+    SETTINGS_BIN="target/release/lekhani-settings"
 fi
 
 echo "=== Installing Lekhani Core Binaries & Desktop GUI ==="
 sudo install -Dm755 "$GUI_BIN" /usr/bin/lekhani-gui
 sudo install -Dm755 "$CLI_BIN" /usr/bin/lekhani
+if [ -f "$SETTINGS_BIN" ]; then
+    sudo install -Dm755 "$SETTINGS_BIN" /usr/bin/lekhani-settings
+fi
 # Clean up any stale/legacy binaries in ~/.cargo/bin and ~/.local/bin to prevent $PATH shadowing
 clean_user_stale_binaries
 
@@ -321,8 +328,14 @@ sudo install -Dm644 data/icons/128.png /usr/share/lekhani/icons/lekhani.png
 
 echo "=== Installing Desktop Entry & AppStream Metadata ==="
 sudo install -Dm644 data/io.github.lekhani.keyboard.desktop /usr/share/applications/io.github.lekhani.keyboard.desktop
+if [ -f "data/io.github.lekhani.settings.desktop" ]; then
+    sudo install -Dm644 data/io.github.lekhani.settings.desktop /usr/share/applications/io.github.lekhani.settings.desktop
+fi
 if [ -d "$ACTUAL_HOME" ]; then
     install_user_file 644 data/io.github.lekhani.keyboard.desktop "$ACTUAL_HOME/.local/share/applications/io.github.lekhani.keyboard.desktop"
+    if [ -f "data/io.github.lekhani.settings.desktop" ]; then
+        install_user_file 644 data/io.github.lekhani.settings.desktop "$ACTUAL_HOME/.local/share/applications/io.github.lekhani.settings.desktop"
+    fi
 fi
 sudo install -Dm644 data/io.github.lekhani.keyboard.metainfo.xml /usr/share/metainfo/io.github.lekhani.keyboard.metainfo.xml
 
