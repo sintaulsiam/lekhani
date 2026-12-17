@@ -612,6 +612,8 @@ unsafe extern "system" fn win_event_foreground_proc(
                 .windows
                 .remember_window_mode
                 && is_external_hwnd(hwnd)
+                && !(PREFER_TSF.load(Ordering::Relaxed)
+                    && hwnd as usize == TSF_ACTIVE_HWND.load(Ordering::Relaxed))
             {
                 let target_active = *state.window_modes.get(&(hwnd as usize)).unwrap_or(&false);
                 if target_active != BENGALI_ACTIVE.load(Ordering::SeqCst) {
