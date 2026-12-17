@@ -7,7 +7,7 @@
 
 use lekhani_settings::{layouts_match, short_layout_label};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Mutex;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -25,13 +25,13 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos,
     GetMessageW, GetSystemMetrics, GetWindowRect, KillTimer, LoadCursorW, PostMessageW,
-    PostQuitMessage, RegisterClassW, SetCursor, SetTimer, SetWindowPos, ShowWindow,
-    TranslateMessage, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZEALL, MSG,
-    SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SW_HIDE, SW_SHOWNOACTIVATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WM_USER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    PostQuitMessage, RegisterClassW, SetCursor, SetLayeredWindowAttributes, SetTimer, SetWindowPos,
+    ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, IDC_ARROW, IDC_HAND,
+    IDC_SIZEALL, LWA_ALPHA, MSG, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
+    WM_USER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const WM_MOUSELEAVE_EVT: u32 = 0x02A3;
@@ -42,6 +42,22 @@ const WM_DROPDOWN_HIDE: u32 = WM_USER + 204;
 
 const TOOLTIP_TIMER_ID: usize = 0x2001;
 const TOOLTIP_DELAY_MS: u32 = 300;
+const IDLE_DIM_TIMER_ID: usize = 0x2002;
+const IDLE_DIM_DELAY_MS: u32 = 4500;
+const TOPBAR_ALPHA_ACTIVE: u8 = 255;
+const TOPBAR_ALPHA_DIMMED: u8 = 175;
+static LAST_TOPBAR_ALPHA: AtomicU8 = AtomicU8::new(TOPBAR_ALPHA_ACTIVE);
+
+unsafe fn apply_topbar_alpha(hwnd: HWND, alpha: u8) {
+    if LAST_TOPBAR_ALPHA.swap(alpha, Ordering::Relaxed) != alpha {
+        SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+    }
+}
+
+unsafe fn wake_topbar_opacity(hwnd: HWND) {
+    apply_topbar_alpha(hwnd, TOPBAR_ALPHA_ACTIVE);
+    SetTimer(hwnd, IDLE_DIM_TIMER_ID, IDLE_DIM_DELAY_MS, None);
+}
 
 // Embedded vector SVGs (pure paths/shapes, rasterized cleanly at exact DPI)
 const SVG_LOGO: &[u8] = include_bytes!("../../../data/icons/lekhani.svg");
@@ -855,14 +871,23 @@ unsafe fn show_tooltip_for_zone(topbar_hwnd: HWND, zone: TopbarZone) {
 }
 
 unsafe fn hide_dropdown_now() {
-    {
+    let was_visible = {
         let mut dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = dd.visible;
         dd.visible = false;
         dd.hover_idx = None;
-    }
+        prev
+    };
     if let Ok(guard) = DROPDOWN_HWND.lock() {
         if let Some(hwnd_val) = *guard {
             ShowWindow(hwnd_val as HWND, SW_HIDE);
+        }
+    }
+    if was_visible && TOPBAR_VISIBLE.load(Ordering::SeqCst) {
+        if let Ok(guard) = TOPBAR_HWND.lock() {
+            if let Some(tb) = *guard {
+                SetTimer(tb as HWND, IDLE_DIM_TIMER_ID, IDLE_DIM_DELAY_MS, None);
+            }
         }
     }
 }
@@ -2140,6 +2165,13 @@ unsafe extern "system" fn dropdown_wnd_proc(
         WM_ERASEBKGND => 1,
         WM_DROPDOWN_HIDE => {
             ShowWindow(hwnd, SW_HIDE);
+            if TOPBAR_VISIBLE.load(Ordering::SeqCst) {
+                if let Ok(guard) = TOPBAR_HWND.lock() {
+                    if let Some(tb) = *guard {
+                        wake_topbar_opacity(tb as HWND);
+                    }
+                }
+            }
             0
         }
         WM_SETCURSOR => {
@@ -2266,6 +2298,9 @@ unsafe extern "system" fn topbar_wnd_proc(
             let scale = (get_dpi(hwnd) as f32 / 96.0).max(1.0);
             let rects = compute_zone_rects(&state, scale);
             update_window_size_and_region(hwnd, &rects, scale);
+            if TOPBAR_VISIBLE.load(Ordering::SeqCst) {
+                wake_topbar_opacity(hwnd);
+            }
             InvalidateRect(hwnd, std::ptr::null(), 0);
             0
         }
@@ -2288,8 +2323,11 @@ unsafe extern "system" fn topbar_wnd_proc(
                     0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
+                wake_topbar_opacity(hwnd);
                 InvalidateRect(hwnd, std::ptr::null(), 0);
             } else {
+                KillTimer(hwnd, TOOLTIP_TIMER_ID);
+                KillTimer(hwnd, IDLE_DIM_TIMER_ID);
                 hide_tooltip();
                 hide_dropdown_now();
                 ShowWindow(hwnd, SW_HIDE);
@@ -2362,10 +2400,20 @@ unsafe extern "system" fn topbar_wnd_proc(
                 if hover != TopbarZone::None {
                     show_tooltip_for_zone(hwnd, hover);
                 }
+            } else if wparam == IDLE_DIM_TIMER_ID {
+                KillTimer(hwnd, IDLE_DIM_TIMER_ID);
+                let (dragging, hovering) = {
+                    let st = TOPBAR_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                    (st.dragging, st.hover != TopbarZone::None)
+                };
+                if !dragging && !hovering && !is_dropdown_visible() {
+                    apply_topbar_alpha(hwnd, TOPBAR_ALPHA_DIMMED);
+                }
             }
             0
         }
         WM_MOUSEMOVE => {
+            wake_topbar_opacity(hwnd);
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
 
@@ -2471,9 +2519,13 @@ unsafe extern "system" fn topbar_wnd_proc(
             if need_paint {
                 InvalidateRect(hwnd, std::ptr::null(), 0);
             }
+            if TOPBAR_VISIBLE.load(Ordering::SeqCst) {
+                SetTimer(hwnd, IDLE_DIM_TIMER_ID, IDLE_DIM_DELAY_MS, None);
+            }
             0
         }
         WM_LBUTTONDOWN => {
+            wake_topbar_opacity(hwnd);
             KillTimer(hwnd, TOOLTIP_TIMER_ID);
             hide_tooltip();
             let x = (lparam & 0xFFFF) as i16 as i32;
@@ -2554,6 +2606,7 @@ unsafe extern "system" fn topbar_wnd_proc(
             };
             if was_dragging.0 {
                 ReleaseCapture();
+                wake_topbar_opacity(hwnd);
                 if was_dragging.1 {
                     let mut rc = RECT {
                         left: 0,
@@ -2569,6 +2622,7 @@ unsafe extern "system" fn topbar_wnd_proc(
             0
         }
         WM_RBUTTONUP => {
+            wake_topbar_opacity(hwnd);
             let x = (lparam & 0xFFFF) as i16 as i32;
             open_styled_dropdown(hwnd, DropdownKind::Options, x);
             0
@@ -2581,6 +2635,8 @@ unsafe extern "system" fn topbar_wnd_proc(
             0
         }
         WM_DESTROY => {
+            KillTimer(hwnd, TOOLTIP_TIMER_ID);
+            KillTimer(hwnd, IDLE_DIM_TIMER_ID);
             PostQuitMessage(0);
             0
         }
@@ -2655,7 +2711,7 @@ pub fn spawn_windows_topbar(initial_layout: String, initial_visible: bool) {
         let (x, y) = resolve_initial_position(rects.width, rects.height);
 
         let hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
             class_name.as_ptr(),
             std::ptr::null(),
             WS_POPUP,
@@ -2671,6 +2727,8 @@ pub fn spawn_windows_topbar(initial_layout: String, initial_visible: bool) {
         if hwnd == 0 as _ {
             return;
         }
+        SetLayeredWindowAttributes(hwnd, 0, TOPBAR_ALPHA_ACTIVE, LWA_ALPHA);
+        LAST_TOPBAR_ALPHA.store(TOPBAR_ALPHA_ACTIVE, Ordering::Relaxed);
 
         let dd_hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -2737,6 +2795,7 @@ pub fn spawn_windows_topbar(initial_layout: String, initial_visible: bool) {
 
         if TOPBAR_VISIBLE.load(Ordering::SeqCst) {
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            SetTimer(hwnd, IDLE_DIM_TIMER_ID, IDLE_DIM_DELAY_MS, None);
         }
 
         let mut msg: MSG = std::mem::zeroed();
