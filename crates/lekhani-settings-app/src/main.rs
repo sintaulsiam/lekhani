@@ -24,7 +24,9 @@ pub fn main() -> iced::Result {
     .theme(LekhaniSettingsApp::theme)
     .subscription(LekhaniSettingsApp::subscription)
     .window(window::Settings {
-        size: iced::Size::new(760.0, 520.0),
+        size: iced::Size::new(920.0, 640.0),
+        min_size: Some(iced::Size::new(720.0, 500.0)),
+        resizable: true,
         transparent: false,
         icon: window::icon::from_file_data(include_bytes!("../../../data/icons/128.png"), None)
             .ok(),
@@ -727,12 +729,12 @@ impl LekhaniSettingsApp {
             container(nav)
                 .height(Length::Fill)
                 .style(theme::sidebar_style(dark)),
-            container(scrollable(
+            scrollable(
                 container(animated_body)
                     .padding(24)
                     .width(Length::Fill)
                     .align_x(Alignment::Center)
-            ))
+            )
             .width(Length::Fill)
             .height(Length::Fill),
         ]
