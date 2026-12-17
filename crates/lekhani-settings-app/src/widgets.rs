@@ -61,10 +61,7 @@ pub fn layout_group_view<'a>(
 }
 
 pub fn section_label<'a>(dark: bool, label: &'a str) -> Element<'a, Message> {
-    text(label)
-        .size(13)
-        .color(theme::muted_text(dark))
-        .into()
+    text(label).size(13).color(theme::muted_text(dark)).into()
 }
 
 pub fn toggle_inline<'a>(
@@ -86,10 +83,22 @@ pub fn toggle_inline<'a>(
 pub fn layout_reference_view<'a>(layout_name: &'a str, muted: iced::Color) -> Element<'a, Message> {
     let lines: &[(&str, &str)] = if layout_name.contains("LPS") {
         &[
-            ("o  vs  w / O", "o = অ (mon -> মন),  w / O = ো (twmar -> তোমার)"),
-            ("y  (য-ফলা)", "byapar -> ব্যাপার  (Smart Mode also recovers bapar)"),
-            ("-  and  +", "t-a -> তআ (separate vowels),  k+ -> ক্ (hasanta)"),
-            ("^  and  Shift", "^ -> ঁ (chandrabindu),  T/D/N/S/R -> ট/ড/ণ/শ/ড়"),
+            (
+                "o  vs  w / O",
+                "o = অ (mon -> মন),  w / O = ো (twmar -> তোমার)",
+            ),
+            (
+                "y  (য-ফলা)",
+                "byapar -> ব্যাপার  (Smart Mode also recovers bapar)",
+            ),
+            (
+                "-  and  +",
+                "t-a -> তআ (separate vowels),  k+ -> ক্ (hasanta)",
+            ),
+            (
+                "^  and  Shift",
+                "^ -> ঁ (chandrabindu),  T/D/N/S/R -> ট/ড/ণ/শ/ড়",
+            ),
             ("Alt+1 / Alt+2", "Swap active letter chip mid-word on PC"),
         ]
     } else if layout_name.contains("Avro") {
@@ -101,9 +110,18 @@ pub fn layout_reference_view<'a>(layout_name: &'a str, muted: iced::Color) -> El
         ]
     } else {
         &[
-            ("Shift layer", "Use Shift for aspirated consonants & long vowels"),
-            ("Hasanta link", "Join consonants with the Hasanta / link key"),
-            ("Switch shortcut", "Use your configured Switch Shortcut to cycle layouts"),
+            (
+                "Shift layer",
+                "Use Shift for aspirated consonants & long vowels",
+            ),
+            (
+                "Hasanta link",
+                "Join consonants with the Hasanta / link key",
+            ),
+            (
+                "Switch shortcut",
+                "Use your configured Switch Shortcut to cycle layouts",
+            ),
         ]
     };
 

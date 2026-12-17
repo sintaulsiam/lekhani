@@ -178,7 +178,9 @@ impl WindowsTray {
                 // Shell_NotifyIconW(NIM_ADD) must NOT include NIF_INFO on Windows 7/10/11!
                 let mut ok = Shell_NotifyIconW(NIM_ADD, &nid);
                 if ok == 0 {
-                    tracing::warn!("First NIM_ADD failed, retrying with default application icon...");
+                    tracing::warn!(
+                        "First NIM_ADD failed, retrying with default application icon..."
+                    );
                     nid.hIcon = hicon_default;
                     ok = Shell_NotifyIconW(NIM_ADD, &nid);
                 }
@@ -491,7 +493,12 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     let settings_label: Vec<u16> = "Settings...\0".encode_utf16().collect();
     let exit_label: Vec<u16> = "Exit Lekhani\0".encode_utf16().collect();
 
-    AppendMenuW(hmenu, MF_STRING, ID_TRAY_SWITCH_TOPBAR, switch_topbar_label.as_ptr());
+    AppendMenuW(
+        hmenu,
+        MF_STRING,
+        ID_TRAY_SWITCH_TOPBAR,
+        switch_topbar_label.as_ptr(),
+    );
     AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(hmenu, MF_STRING, ID_TRAY_TOGGLE, toggle_label.as_ptr());
 
@@ -641,9 +648,15 @@ unsafe extern "system" fn tray_wnd_proc(
                 .unwrap_or_else(|e| e.into_inner())
                 .clone();
             let icon = if is_bn {
-                ICON_BN.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or(0) as HICON
+                ICON_BN
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .unwrap_or(0) as HICON
             } else {
-                ICON_EN.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or(0) as HICON
+                ICON_EN
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .unwrap_or(0) as HICON
             };
             let mut nid = NOTIFYICONDATAW {
                 cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
@@ -662,7 +675,11 @@ unsafe extern "system" fn tray_wnd_proc(
                 guidItem: std::mem::zeroed(),
                 hBalloonIcon: 0 as _,
             };
-            let mode_str = if is_bn { "বাংলা (Active)" } else { "English" };
+            let mode_str = if is_bn {
+                "বাংলা (Active)"
+            } else {
+                "English"
+            };
             let tip = format!("Lekhani [{} - {}]\0", mode_str, cur_layout);
             for (i, c) in tip.encode_utf16().enumerate() {
                 if i < 127 {
@@ -678,8 +695,7 @@ unsafe extern "system" fn tray_wnd_proc(
         }
         WM_TRAYICON => {
             let event = (lparam as u32) & 0xFFFF;
-            if event == WM_RBUTTONUP || event == 0x007B || event == WM_LBUTTONUP
-            {
+            if event == WM_RBUTTONUP || event == 0x007B || event == WM_LBUTTONUP {
                 show_tray_menu(hwnd);
             } else if event == WM_LBUTTONDBLCLK {
                 open_settings();
@@ -731,7 +747,10 @@ unsafe extern "system" fn tray_wnd_proc(
     }
 }
 
-pub fn spawn_windows_tray(active_layout: String, initial_visible: bool) -> Option<Arc<WindowsTray>> {
+pub fn spawn_windows_tray(
+    active_layout: String,
+    initial_visible: bool,
+) -> Option<Arc<WindowsTray>> {
     let (tx, rx) = std::sync::mpsc::channel();
     let initial_layout = active_layout.clone();
 

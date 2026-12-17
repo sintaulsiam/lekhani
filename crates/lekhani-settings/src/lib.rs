@@ -491,10 +491,7 @@ impl AppConfig {
     }
 
     pub fn set_layout_override<F: FnOnce(&mut LayoutOverride)>(&mut self, layout: &str, f: F) {
-        let entry = self
-            .layout_overrides
-            .entry(layout.to_string())
-            .or_default();
+        let entry = self.layout_overrides.entry(layout.to_string()).or_default();
         f(entry);
         if entry.is_empty() {
             self.layout_overrides.remove(layout);

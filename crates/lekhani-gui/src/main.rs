@@ -164,10 +164,7 @@ fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std:
     let mode = config_mgr.config.platform.windows.indicator_mode;
     let win_tray_handle =
         win_tray::spawn_windows_tray(current_layout.clone(), mode == WindowsIndicatorMode::Tray);
-    win_topbar::spawn_windows_topbar(
-        current_layout.clone(),
-        mode == WindowsIndicatorMode::Topbar,
-    );
+    win_topbar::spawn_windows_topbar(current_layout.clone(), mode == WindowsIndicatorMode::Topbar);
     win_hook::spawn_windows_hook(current_layout.clone(), win_tray_handle.clone());
 
     if let Some(ref tray) = win_tray_handle {

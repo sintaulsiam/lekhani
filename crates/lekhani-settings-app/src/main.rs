@@ -2,25 +2,22 @@ mod theme;
 mod views;
 mod widgets;
 
-use iced::widget::{
-    button, column, container, row, scrollable, svg, text, Space,
-};
-use widgets::{ease_out_cubic, read_sorted_user_dict};
+use iced::widget::{button, column, container, row, scrollable, svg, text, Space};
 use iced::{window, Alignment, Element, Length, Task, Theme};
 use lekhani_core::conjuncts::{ConjunctCatalog, ConjunctInfo};
 use lekhani_core::converter::bijoy::{bijoy_to_unicode, unicode_to_bijoy};
 use lekhani_core::session::InputSession;
-#[cfg(target_os = "linux")]
-use lekhani_settings::{
-    reload_linux_ime, set_linux_tray_autostart, toggle_linux_tray, LinuxImeBackend,
-    LinuxWaylandCsd,
-};
 #[cfg(target_os = "windows")]
 use lekhani_settings::WindowsIndicatorMode;
 use lekhani_settings::{
     detect_platform_diagnostics, AiProfile, AppConfig, ConfigManager, LayoutManager,
     PlatformDiagnostics,
 };
+#[cfg(target_os = "linux")]
+use lekhani_settings::{
+    reload_linux_ime, set_linux_tray_autostart, toggle_linux_tray, LinuxImeBackend, LinuxWaylandCsd,
+};
+use widgets::{ease_out_cubic, read_sorted_user_dict};
 
 pub fn main() -> iced::Result {
     iced::application(
@@ -364,7 +361,11 @@ impl LekhaniSettingsApp {
             }
             Message::OverrideEnterCloses(v) => {
                 let active = self.config_mgr.config.general.active_layout.clone();
-                let global = self.config_mgr.config.phonetic.enter_key_closes_candidate_window;
+                let global = self
+                    .config_mgr
+                    .config
+                    .phonetic
+                    .enter_key_closes_candidate_window;
                 self.config_mgr.config.set_layout_override(&active, |o| {
                     o.enter_key_closes_candidate_window = if v == global { None } else { Some(v) };
                 });
@@ -692,11 +693,12 @@ impl LekhaniSettingsApp {
                         let active = self.config_mgr.config.general.active_layout.clone();
                         let include_eng = self.config_mgr.config.effective_include_english(&active);
                         let use_dict = self.config_mgr.config.effective_use_dictionary(&active);
-                        let (cands, _) = self
-                            .session
-                            .phonetic
-                            .suggestion_engine
-                            .suggest(last_word, include_eng, use_dict, &Default::default());
+                        let (cands, _) = self.session.phonetic.suggestion_engine.suggest(
+                            last_word,
+                            include_eng,
+                            use_dict,
+                            &Default::default(),
+                        );
                         self.test_candidates = cands.into_iter().take(5).collect();
                     }
                 }
@@ -839,8 +841,8 @@ impl LekhaniSettingsApp {
         };
         let eased = ease_out_cubic(self.tab_anim);
         let ind_height = if active { 4.0 + 12.0 * eased } else { 16.0 };
-        let indicator = container(Space::new(3, ind_height))
-            .style(theme::nav_indicator_style(active, eased));
+        let indicator =
+            container(Space::new(3, ind_height)).style(theme::nav_indicator_style(active, eased));
         button(
             row![
                 indicator,
@@ -856,5 +858,4 @@ impl LekhaniSettingsApp {
         .on_press(Message::SelectTab(tab))
         .into()
     }
-
 }

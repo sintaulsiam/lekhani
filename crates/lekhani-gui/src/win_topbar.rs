@@ -20,8 +20,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, CS_HREDRAW, CS_VREDRAW, HTCAPTION, HWND_TOPMOST, MF_SEPARATOR, MF_STRING,
     MSG, SM_CXSCREEN, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
     TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_NCLBUTTONDOWN,
-    WM_PAINT, WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    WM_PAINT, WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 const WM_TOPBAR_UPDATE: u32 = WM_USER + 201;
@@ -179,11 +179,26 @@ unsafe extern "system" fn topbar_wnd_proc(
             let exit_label: Vec<u16> = "Exit Lekhani\0".encode_utf16().collect();
 
             let hmenu = CreatePopupMenu();
-            AppendMenuW(hmenu, MF_STRING, ID_TOPBAR_TOGGLE_MODE, toggle_label.as_ptr());
-            AppendMenuW(hmenu, MF_STRING, ID_TOPBAR_SWITCH_TRAY, switch_tray_label.as_ptr());
+            AppendMenuW(
+                hmenu,
+                MF_STRING,
+                ID_TOPBAR_TOGGLE_MODE,
+                toggle_label.as_ptr(),
+            );
+            AppendMenuW(
+                hmenu,
+                MF_STRING,
+                ID_TOPBAR_SWITCH_TRAY,
+                switch_tray_label.as_ptr(),
+            );
             AppendMenuW(hmenu, MF_STRING, ID_TOPBAR_HIDE, hide_label.as_ptr());
             AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
-            AppendMenuW(hmenu, MF_STRING, ID_TOPBAR_SETTINGS, settings_label.as_ptr());
+            AppendMenuW(
+                hmenu,
+                MF_STRING,
+                ID_TOPBAR_SETTINGS,
+                settings_label.as_ptr(),
+            );
             AppendMenuW(hmenu, MF_STRING, ID_TOPBAR_EXIT, exit_label.as_ptr());
 
             let mut pt = POINT { x: 0, y: 0 };
@@ -270,15 +285,7 @@ unsafe extern "system" fn topbar_wnd_proc(
             let mode_pen = CreatePen(PS_SOLID as i32, 1, mode_color);
             let old_brush = SelectObject(hdc, mode_brush as _);
             let old_pen = SelectObject(hdc, mode_pen as _);
-            RoundRect(
-                hdc,
-                pad,
-                pad,
-                pad + mode_w,
-                rc.bottom - pad,
-                radius,
-                radius,
-            );
+            RoundRect(hdc, pad, pad, pad + mode_w, rc.bottom - pad, radius, radius);
             SelectObject(hdc, old_brush);
             SelectObject(hdc, old_pen);
             DeleteObject(mode_brush as _);

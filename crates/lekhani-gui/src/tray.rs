@@ -95,7 +95,10 @@ fn build_menu_item(id: i32, active_layout: &str) -> MenuItemTuple {
             let is_active = name.eq_ignore_ascii_case(active_layout);
             props.insert("label".to_string(), owned_str(name));
             props.insert("toggle-type".to_string(), owned_str("radio"));
-            props.insert("toggle-state".to_string(), owned_i32(if is_active { 1 } else { 0 }));
+            props.insert(
+                "toggle-state".to_string(),
+                owned_i32(if is_active { 1 } else { 0 }),
+            );
             props.insert("enabled".to_string(), owned_bool(true));
         }
         ID_OPEN_VIEWER => {
@@ -186,7 +189,9 @@ impl LekhaniDbusMenu {
             }
             id if (ID_LAYOUT_BASE..ID_LAYOUT_BASE + LAYOUT_OPTIONS.len() as i32).contains(&id) => {
                 let name = LAYOUT_OPTIONS[(id - ID_LAYOUT_BASE) as usize];
-                let _ = self.action_tx.send(TrayAction::SelectLayout(name.to_string()));
+                let _ = self
+                    .action_tx
+                    .send(TrayAction::SelectLayout(name.to_string()));
             }
             ID_OPEN_VIEWER => {
                 let _ = self.action_tx.send(TrayAction::OpenViewer);

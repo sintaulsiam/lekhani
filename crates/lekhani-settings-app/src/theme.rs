@@ -34,7 +34,6 @@ pub fn accent() -> Color {
     Color::from_rgb8(0x10, 0xB9, 0x81)
 }
 
-
 pub fn group_surface(dark: bool) -> Color {
     if dark {
         Color::from_rgb8(0x17, 0x1B, 0x24)
@@ -105,7 +104,11 @@ pub fn nav_indicator_style(active: bool, progress: f32) -> impl Fn(&Theme) -> co
         let mut c = accent();
         c.a = progress.clamp(0.0, 1.0);
         container::Style {
-            background: Some(Background::Color(if active { c } else { Color::TRANSPARENT })),
+            background: Some(Background::Color(if active {
+                c
+            } else {
+                Color::TRANSPARENT
+            })),
             border: Border {
                 radius: 2.0.into(),
                 ..Default::default()
@@ -115,8 +118,10 @@ pub fn nav_indicator_style(active: bool, progress: f32) -> impl Fn(&Theme) -> co
     }
 }
 
-
-pub fn nav_button_style(dark: bool, active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+pub fn nav_button_style(
+    dark: bool,
+    active: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let bg = if active {
@@ -261,7 +266,11 @@ pub fn input_style(dark: bool) -> impl Fn(&Theme, text_input::Status) -> text_in
                 Color::from_rgb8(0xF4, 0xF5, 0xF7)
             }),
             border: Border {
-                color: if focused { accent() } else { Color::TRANSPARENT },
+                color: if focused {
+                    accent()
+                } else {
+                    Color::TRANSPARENT
+                },
                 width: if focused { 1.5 } else { 0.0 },
                 radius: 8.0.into(),
             },
@@ -318,7 +327,13 @@ pub fn selectable_tile_style(
             },
             border: Border {
                 color: border_color,
-                width: if active { 1.5 } else if hovered { 1.0 } else { 0.0 },
+                width: if active {
+                    1.5
+                } else if hovered {
+                    1.0
+                } else {
+                    0.0
+                },
                 radius: 12.0.into(),
             },
             ..Default::default()

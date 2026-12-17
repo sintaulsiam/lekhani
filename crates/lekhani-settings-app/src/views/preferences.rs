@@ -1,9 +1,9 @@
 use iced::widget::{button, column, row, text, text_input};
 use iced::{Alignment, Element, Length};
-#[cfg(target_os = "linux")]
-use lekhani_settings::{is_linux_tray_running, LinuxImeBackend, LinuxWaylandCsd};
 #[cfg(target_os = "windows")]
 use lekhani_settings::WindowsIndicatorMode;
+#[cfg(target_os = "linux")]
+use lekhani_settings::{is_linux_tray_running, LinuxImeBackend, LinuxWaylandCsd};
 
 use crate::widgets::{card, section_label, toggle_inline};
 use crate::{theme, LekhaniSettingsApp, Message};
@@ -18,63 +18,148 @@ impl LekhaniSettingsApp {
 
         let mut engine_items: Vec<Element<'_, Message>> = Vec::new();
         if matches("classic mode zero ai") {
-            engine_items.push(toggle_inline(dark, "Classic Mode (Zero AI)", self.is_classic(), Message::SetClassicMode));
+            engine_items.push(toggle_inline(
+                dark,
+                "Classic Mode (Zero AI)",
+                self.is_classic(),
+                Message::SetClassicMode,
+            ));
         }
         if matches("use dictionary") {
-            engine_items.push(toggle_inline(dark, "Use Dictionary", cfg.phonetic.use_dictionary, Message::ToggleUseDict));
+            engine_items.push(toggle_inline(
+                dark,
+                "Use Dictionary",
+                cfg.phonetic.use_dictionary,
+                Message::ToggleUseDict,
+            ));
         }
         if matches("include english suggestions") {
-            engine_items.push(toggle_inline(dark, "Include English Suggestions", cfg.phonetic.include_english, Message::ToggleIncludeEng));
+            engine_items.push(toggle_inline(
+                dark,
+                "Include English Suggestions",
+                cfg.phonetic.include_english,
+                Message::ToggleIncludeEng,
+            ));
         }
         if matches("suggest next words") {
-            engine_items.push(toggle_inline(dark, "Suggest Next Words", cfg.phonetic.enable_predictive_next_words, Message::TogglePredictiveNext));
+            engine_items.push(toggle_inline(
+                dark,
+                "Suggest Next Words",
+                cfg.phonetic.enable_predictive_next_words,
+                Message::TogglePredictiveNext,
+            ));
         }
         if matches("common phrase completion") {
-            engine_items.push(toggle_inline(dark, "Common Phrase Completion", cfg.phonetic.enable_phrase_prediction, Message::TogglePhrasePrediction));
+            engine_items.push(toggle_inline(
+                dark,
+                "Common Phrase Completion",
+                cfg.phonetic.enable_phrase_prediction,
+                Message::TogglePhrasePrediction,
+            ));
         }
         if matches("repeated words") {
-            engine_items.push(toggle_inline(dark, "Repeated Words (দ্বিরুক্ত)", cfg.phonetic.enable_reduplication, Message::ToggleReduplication));
+            engine_items.push(toggle_inline(
+                dark,
+                "Repeated Words (দ্বিরুক্ত)",
+                cfg.phonetic.enable_reduplication,
+                Message::ToggleReduplication,
+            ));
         }
         if matches("quick math date tools") {
-            engine_items.push(toggle_inline(dark, "Quick Math & Date Tools", cfg.phonetic.enable_dynamic_macros, Message::ToggleDynamicMacros));
+            engine_items.push(toggle_inline(
+                dark,
+                "Quick Math & Date Tools",
+                cfg.phonetic.enable_dynamic_macros,
+                Message::ToggleDynamicMacros,
+            ));
         }
 
         let mut assist_items: Vec<Element<'_, Message>> = Vec::new();
         if matches("code url shield") {
-            assist_items.push(toggle_inline(dark, "Code & URL Shield", cfg.phonetic.enable_code_shield, Message::ToggleCodeShield));
+            assist_items.push(toggle_inline(
+                dark,
+                "Code & URL Shield",
+                cfg.phonetic.enable_code_shield,
+                Message::ToggleCodeShield,
+            ));
         }
         if matches("auto-separate joined words") {
-            assist_items.push(toggle_inline(dark, "Auto-Separate Joined Words", cfg.phonetic.enable_word_segmentation, Message::ToggleWordSegmentation));
+            assist_items.push(toggle_inline(
+                dark,
+                "Auto-Separate Joined Words",
+                cfg.phonetic.enable_word_segmentation,
+                Message::ToggleWordSegmentation,
+            ));
         }
         if matches("colloquial dialects") {
-            assist_items.push(toggle_inline(dark, "Colloquial & Dialects", cfg.phonetic.enable_colloquial_dialects, Message::ToggleColloquialDialects));
+            assist_items.push(toggle_inline(
+                dark,
+                "Colloquial & Dialects",
+                cfg.phonetic.enable_colloquial_dialects,
+                Message::ToggleColloquialDialects,
+            ));
         }
         if matches("chat shortcuts") {
-            assist_items.push(toggle_inline(dark, "Chat Shortcuts", cfg.phonetic.enable_banglish_shorthand, Message::ToggleBanglishShorthand));
+            assist_items.push(toggle_inline(
+                dark,
+                "Chat Shortcuts",
+                cfg.phonetic.enable_banglish_shorthand,
+                Message::ToggleBanglishShorthand,
+            ));
         }
         if matches("auto dari") {
-            assist_items.push(toggle_inline(dark, "Auto Dari (.)", cfg.general.auto_dari, Message::ToggleAutoDari));
+            assist_items.push(toggle_inline(
+                dark,
+                "Auto Dari (.)",
+                cfg.general.auto_dari,
+                Message::ToggleAutoDari,
+            ));
         }
         if matches("enter closes candidate window") {
-            assist_items.push(toggle_inline(dark, "Enter Closes Candidate Window", cfg.phonetic.enter_key_closes_candidate_window, Message::ToggleEnterCloses));
+            assist_items.push(toggle_inline(
+                dark,
+                "Enter Closes Candidate Window",
+                cfg.phonetic.enter_key_closes_candidate_window,
+                Message::ToggleEnterCloses,
+            ));
         }
 
         let mut sys_items: Vec<Element<'_, Message>> = Vec::new();
         if matches("horizontal candidate strip") {
-            sys_items.push(toggle_inline(dark, "Horizontal Candidate Strip", cfg.ui.horizontal_candidates, Message::ToggleHorizontalCandidates));
+            sys_items.push(toggle_inline(
+                dark,
+                "Horizontal Candidate Strip",
+                cfg.ui.horizontal_candidates,
+                Message::ToggleHorizontalCandidates,
+            ));
         }
         if matches("show on-screen indicator osd") {
-            sys_items.push(toggle_inline(dark, "Show On-Screen Indicator (OSD)", cfg.general.show_osd, Message::ToggleShowOsd));
+            sys_items.push(toggle_inline(
+                dark,
+                "Show On-Screen Indicator (OSD)",
+                cfg.general.show_osd,
+                Message::ToggleShowOsd,
+            ));
         }
         if matches("check for updates") {
-            sys_items.push(toggle_inline(dark, "Check for Updates", cfg.general.check_updates, Message::ToggleCheckUpdates));
+            sys_items.push(toggle_inline(
+                dark,
+                "Check for Updates",
+                cfg.general.check_updates,
+                Message::ToggleCheckUpdates,
+            ));
         }
         if matches("dark mode theme") {
-            sys_items.push(toggle_inline(dark, "Dark Mode", cfg.ui.dark_mode, Message::ToggleDarkMode));
+            sys_items.push(toggle_inline(
+                dark,
+                "Dark Mode",
+                cfg.ui.dark_mode,
+                Message::ToggleDarkMode,
+            ));
         }
 
-        let show_platform = q.is_empty()
-            || matches("linux fcitx5 ibus wayland autostart windows tsf tray topbar");
+        let show_platform =
+            q.is_empty() || matches("linux fcitx5 ibus wayland autostart windows tsf tray topbar");
 
         let mut col = column![
             text("Preferences").size(22),
@@ -177,7 +262,8 @@ impl LekhaniSettingsApp {
                     column![
                         row![
                             column![
-                                text(format!("Display: {}", self.platform_diag.display_server)).size(13),
+                                text(format!("Display: {}", self.platform_diag.display_server))
+                                    .size(13),
                                 text(format!("IME Daemon: {}", self.platform_diag.active_ime))
                                     .size(12)
                                     .color(muted),
@@ -200,45 +286,76 @@ impl LekhaniSettingsApp {
                             row![
                                 button(text("Auto").size(12))
                                     .padding([5, 10])
-                                    .style(theme::pill_button_style(dark, backend == LinuxImeBackend::Auto))
+                                    .style(theme::pill_button_style(
+                                        dark,
+                                        backend == LinuxImeBackend::Auto
+                                    ))
                                     .on_press(Message::SetLinuxImeBackend(LinuxImeBackend::Auto)),
                                 button(text("Fcitx5").size(12))
                                     .padding([5, 10])
-                                    .style(theme::pill_button_style(dark, backend == LinuxImeBackend::Fcitx5))
+                                    .style(theme::pill_button_style(
+                                        dark,
+                                        backend == LinuxImeBackend::Fcitx5
+                                    ))
                                     .on_press(Message::SetLinuxImeBackend(LinuxImeBackend::Fcitx5)),
                                 button(text("IBus").size(12))
                                     .padding([5, 10])
-                                    .style(theme::pill_button_style(dark, backend == LinuxImeBackend::IBus))
+                                    .style(theme::pill_button_style(
+                                        dark,
+                                        backend == LinuxImeBackend::IBus
+                                    ))
                                     .on_press(Message::SetLinuxImeBackend(LinuxImeBackend::IBus)),
                             ]
                             .spacing(6),
                         ]
                         .align_y(Alignment::Center),
                         row![
-                            text("Window Decorations (Wayland)").size(13).width(Length::Fill),
+                            text("Window Decorations (Wayland)")
+                                .size(13)
+                                .width(Length::Fill),
                             row![
                                 button(text("Auto").size(12))
                                     .padding([5, 10])
-                                    .style(theme::pill_button_style(dark, csd == LinuxWaylandCsd::Auto))
+                                    .style(theme::pill_button_style(
+                                        dark,
+                                        csd == LinuxWaylandCsd::Auto
+                                    ))
                                     .on_press(Message::SetLinuxWaylandCsd(LinuxWaylandCsd::Auto)),
                                 button(text("System").size(12))
                                     .padding([5, 10])
-                                    .style(theme::pill_button_style(dark, csd == LinuxWaylandCsd::System))
+                                    .style(theme::pill_button_style(
+                                        dark,
+                                        csd == LinuxWaylandCsd::System
+                                    ))
                                     .on_press(Message::SetLinuxWaylandCsd(LinuxWaylandCsd::System)),
                                 button(text("Client").size(12))
                                     .padding([5, 10])
-                                    .style(theme::pill_button_style(dark, csd == LinuxWaylandCsd::ClientSide))
-                                    .on_press(Message::SetLinuxWaylandCsd(LinuxWaylandCsd::ClientSide)),
+                                    .style(theme::pill_button_style(
+                                        dark,
+                                        csd == LinuxWaylandCsd::ClientSide
+                                    ))
+                                    .on_press(Message::SetLinuxWaylandCsd(
+                                        LinuxWaylandCsd::ClientSide
+                                    )),
                             ]
                             .spacing(6),
                         ]
                         .align_y(Alignment::Center),
                         row![
-                            text("Start Lekhani Tray on Login").size(14).width(Length::Fill),
-                            button(text(if is_linux_tray_running() { "Stop Tray" } else { "Launch Tray" }).size(12))
-                                .padding([5, 10])
-                                .style(theme::pill_button_style(dark, false))
-                                .on_press(Message::ToggleLinuxTrayNow),
+                            text("Start Lekhani Tray on Login")
+                                .size(14)
+                                .width(Length::Fill),
+                            button(
+                                text(if is_linux_tray_running() {
+                                    "Stop Tray"
+                                } else {
+                                    "Launch Tray"
+                                })
+                                .size(12)
+                            )
+                            .padding([5, 10])
+                            .style(theme::pill_button_style(dark, false))
+                            .on_press(Message::ToggleLinuxTrayNow),
                             iced::widget::toggler(cfg.platform.linux.autostart)
                                 .style(theme::toggler_style(dark))
                                 .on_toggle(Message::ToggleLinuxAutostart),

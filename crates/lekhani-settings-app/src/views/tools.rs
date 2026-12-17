@@ -145,7 +145,9 @@ impl LekhaniSettingsApp {
         let filtered: Vec<&(String, String)> = self
             .user_dict
             .iter()
-            .filter(|(k, v)| query.is_empty() || k.to_lowercase().contains(&query) || v.contains(&query))
+            .filter(|(k, v)| {
+                query.is_empty() || k.to_lowercase().contains(&query) || v.contains(&query)
+            })
             .take(50)
             .collect();
 

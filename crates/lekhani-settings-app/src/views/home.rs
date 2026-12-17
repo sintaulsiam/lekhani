@@ -26,12 +26,13 @@ impl LekhaniSettingsApp {
         .padding(3)
         .style(theme::segmented_track_style(dark));
 
-        let mut try_typing_col = column![
-            text_input("Type Banglish here (e.g. amar sonar bangla)...", &self.test_input)
-                .style(theme::input_style(dark))
-                .on_input(Message::TestInputChanged)
-                .padding(9),
-        ]
+        let mut try_typing_col = column![text_input(
+            "Type Banglish here (e.g. amar sonar bangla)...",
+            &self.test_input
+        )
+        .style(theme::input_style(dark))
+        .on_input(Message::TestInputChanged)
+        .padding(9),]
         .spacing(8);
 
         if self.test_output.is_empty() {
@@ -46,9 +47,12 @@ impl LekhaniSettingsApp {
 
         if !self.test_candidates.is_empty() {
             try_typing_col = try_typing_col.push(
-                text(format!("Suggestions: {}", self.test_candidates.join("  •  ")))
-                    .size(12)
-                    .color(muted),
+                text(format!(
+                    "Suggestions: {}",
+                    self.test_candidates.join("  •  ")
+                ))
+                .size(12)
+                .color(muted),
             );
         }
 
@@ -76,11 +80,14 @@ impl LekhaniSettingsApp {
                             #[cfg(target_os = "linux")]
                             {
                                 row![
-                                    button(text(if lekhani_settings::is_linux_tray_running() {
-                                        "Stop Tray"
-                                    } else {
-                                        "Launch Tray"
-                                    }).size(12))
+                                    button(
+                                        text(if lekhani_settings::is_linux_tray_running() {
+                                            "Stop Tray"
+                                        } else {
+                                            "Launch Tray"
+                                        })
+                                        .size(12)
+                                    )
                                     .padding([6, 12])
                                     .style(theme::pill_button_style(dark, false))
                                     .on_press(Message::ToggleLinuxTrayNow),

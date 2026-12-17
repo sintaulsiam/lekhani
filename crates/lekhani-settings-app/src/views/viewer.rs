@@ -65,14 +65,22 @@ impl LekhaniSettingsApp {
             get_layout_rows(&self.layout_mgr, &resolved_viewer, self.viewer_mode);
 
         let q1: &[&str] = if self.viewer_mode == 1 {
-            &["~", "!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+"]
+            &[
+                "~", "!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+",
+            ]
         } else {
-            &["`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="]
+            &[
+                "`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=",
+            ]
         };
         let q2: &[&str] = if self.viewer_mode == 1 {
-            &["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "{", "}", "|"]
+            &[
+                "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "{", "}", "|",
+            ]
         } else {
-            &["q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]", "\\"]
+            &[
+                "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]", "\\",
+            ]
         };
         let q3: &[&str] = if self.viewer_mode == 1 {
             &["A", "S", "D", "F", "G", "H", "J", "K", "L", ":", "\""]
@@ -90,12 +98,9 @@ impl LekhaniSettingsApp {
             for (k, &lbl) in keys.into_iter().zip(labels.iter()) {
                 r = r.push(
                     container(
-                        column![
-                            text(lbl).size(9).color(muted),
-                            text(k).size(14),
-                        ]
-                        .spacing(1)
-                        .align_x(Alignment::Center),
+                        column![text(lbl).size(9).color(muted), text(k).size(14),]
+                            .spacing(1)
+                            .align_x(Alignment::Center),
                     )
                     .padding([6, 4])
                     .width(Length::Fill)

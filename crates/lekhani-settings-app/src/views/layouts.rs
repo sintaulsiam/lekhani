@@ -2,8 +2,7 @@ use iced::widget::{button, column, row, text};
 use iced::{Alignment, Element, Length};
 
 use crate::widgets::{
-    card, ease_out_cubic, layout_group_view, layout_reference_view, section_label,
-    toggle_inline,
+    card, ease_out_cubic, layout_group_view, layout_reference_view, section_label, toggle_inline,
 };
 use crate::{theme, LekhaniSettingsApp, Message};
 
@@ -12,7 +11,10 @@ impl LekhaniSettingsApp {
         let dark = self.dark();
         let muted = theme::muted_text(dark);
         let phonetic_layouts = [
-            ("Lekhani Phonetic (LPS)", "Zero-case mobile/PC phonetic with letter chips"),
+            (
+                "Lekhani Phonetic (LPS)",
+                "Zero-case mobile/PC phonetic with letter chips",
+            ),
             ("Avro Phonetic", "Classic Avro Phonetic muscle memory"),
         ];
         let fixed_layouts = [
@@ -170,7 +172,12 @@ impl LekhaniSettingsApp {
                         fixed.traditional_kar,
                         Message::ToggleFixedTraditionalKar,
                     ),
-                    toggle_inline(dark, "Old Reph", fixed.old_reph, Message::ToggleFixedOldReph),
+                    toggle_inline(
+                        dark,
+                        "Old Reph",
+                        fixed.old_reph,
+                        Message::ToggleFixedOldReph
+                    ),
                     toggle_inline(
                         dark,
                         "Bengali Numberpad",
