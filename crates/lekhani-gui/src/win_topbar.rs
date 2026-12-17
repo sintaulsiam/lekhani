@@ -838,10 +838,10 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
     let dot_pen = CreatePen(PS_SOLID, 1, grip_col);
     let ob = SelectObject(mem_dc, dot_brush as _);
     let op = SelectObject(mem_dc, dot_pen as _);
-    let dot_r = s(1.6).max(1);
+    let dot_r = s(1.2).max(1);
     let gx_center = (rects.grip.left + rects.grip.right) / 2;
     let gy_center = (rects.grip.top + rects.grip.bottom) / 2;
-    for dx in [-s(2.5), s(2.5)] {
+    for dx in [-s(3.0), s(3.0)] {
         for dy in [-s(5.0), 0, s(5.0)] {
             let cx = gx_center + dx;
             let cy = gy_center + dy;
@@ -935,7 +935,7 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         1,
         0,
         0,
-        5,
+        4, // ANTIALIASED_QUALITY (zero ClearType RGB fringing on dark/colored pills)
         0,
         en_face.as_ptr(),
     );
@@ -951,23 +951,23 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         1,
         0,
         0,
-        5,
+        4,
         0,
         en_face.as_ptr(),
     );
     let small_font = CreateFontW(
-        -s(11.0),
+        -s(12.0),
         0,
         0,
         0,
-        700,
+        600,
         0,
         0,
         0,
         1,
         0,
         0,
-        5,
+        4,
         0,
         en_face.as_ptr(),
     );
@@ -1049,7 +1049,7 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
                 0x00E8_F1FD
             },
             if dark { 0x0075_4E22 } else { 0x00B8_D4F6 },
-            if dark { 0x00FA_BA60 } else { 0x009C_5410 },
+            if dark { 0x00FF_DDA8 } else { 0x008A_460C },
             "AI\0",
         )
     };
@@ -1121,8 +1121,8 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
     let op_m = SelectObject(mem_dc, m_pn as _);
     let mx_c = (rects.menu.left + rects.menu.right) / 2;
     let my_c = (rects.menu.top + rects.menu.bottom) / 2;
-    let mdot_r = s(1.5).max(1);
-    for dx in [-s(4.5), 0, s(4.5)] {
+    let mdot_r = s(1.2).max(1);
+    for dx in [-s(5.0), 0, s(5.0)] {
         Ellipse(
             mem_dc,
             mx_c + dx - mdot_r,
