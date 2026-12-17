@@ -264,9 +264,8 @@ pkill -x lekhani 2>/dev/null || true
 clean_user_stale_binaries
 
 # Check for pre-compiled binaries (e.g. inside portable release tarball in bin/)
-if [ -f "bin/lekhani-gui" ] && [ -f "bin/lekhani" ] && [ -f "bin/ibus-lekhani" ]; then
+if [ -f "bin/lekhani" ] && [ -f "bin/lekhani-settings" ]; then
     echo "=== Using Pre-Compiled Lekhani Binaries from bin/ ==="
-    GUI_BIN="bin/lekhani-gui"
     CLI_BIN="bin/lekhani"
     IBUS_BIN="bin/ibus-lekhani"
     SETTINGS_BIN="bin/lekhani-settings"
@@ -284,19 +283,16 @@ else
     fi
 
     echo "=== Building Lekhani (লেখনী) Pure Rust Input Method ==="
-    cargo build --workspace --release
-    GUI_BIN="target/release/lekhani-gui"
+    cargo build --release -p lekhani-cli -p lekhani-settings-app -p lekhani-ibus -p lekhani-ffi
     CLI_BIN="target/release/lekhani"
     IBUS_BIN="target/release/ibus-lekhani"
     SETTINGS_BIN="target/release/lekhani-settings"
 fi
 
-echo "=== Installing Lekhani Core Binaries & Desktop GUI ==="
-sudo install -Dm755 "$GUI_BIN" /usr/bin/lekhani-gui
+echo "=== Installing Lekhani Core Binaries & Settings App ==="
+sudo rm -f /usr/bin/lekhani-gui
 sudo install -Dm755 "$CLI_BIN" /usr/bin/lekhani
-if [ -f "$SETTINGS_BIN" ]; then
-    sudo install -Dm755 "$SETTINGS_BIN" /usr/bin/lekhani-settings
-fi
+sudo install -Dm755 "$SETTINGS_BIN" /usr/bin/lekhani-settings
 # Clean up any stale/legacy binaries in ~/.cargo/bin and ~/.local/bin to prevent $PATH shadowing
 clean_user_stale_binaries
 
@@ -347,14 +343,12 @@ update-desktop-database -q "$ACTUAL_HOME/.local/share/applications" 2>/dev/null 
 kbuildsycoca6 --noincremental 2>/dev/null || kbuildsycoca5 --noincremental 2>/dev/null || true
 
 echo "=== Installing Systemd User Services ==="
-if [ -d "data/systemd" ]; then
+if [ -d "data/systemd" ] && { [ "$CHOICE" = "--ibus" ] || [ "$CHOICE" = "ibus" ] || [ "$CHOICE" = "--all" ] || [ "$CHOICE" = "all" ]; }; then
     sudo install -d /usr/lib/systemd/user
-    sudo install -Dm644 data/systemd/*.service /usr/lib/systemd/user/ 2>/dev/null || true
+    sudo install -Dm644 data/systemd/ibus-lekhani.service /usr/lib/systemd/user/ibus-lekhani.service 2>/dev/null || true
     if [ -d "$ACTUAL_HOME" ]; then
         install_user_dir "$ACTUAL_HOME/.config/systemd/user"
-        for svc in data/systemd/*.service; do
-            [ -f "$svc" ] && install_user_file 644 "$svc" "$ACTUAL_HOME/.config/systemd/user/$(basename "$svc")"
-        done
+        install_user_file 644 data/systemd/ibus-lekhani.service "$ACTUAL_HOME/.config/systemd/user/ibus-lekhani.service"
     fi
     run_as_actual_user systemctl --user daemon-reload 2>/dev/null || true
 fi

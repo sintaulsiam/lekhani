@@ -14,11 +14,16 @@ mod win_osd;
 #[cfg(windows)]
 mod win_tray;
 
-use lekhani_settings::ConfigManager;
+use lekhani_settings::{ConfigManager, LayoutManager};
 use std::time::Duration;
 
 #[cfg(unix)]
-fn launch_settings_app(tab: Option<&str>) {
+fn launch_settings_app(settings_child: &mut Option<std::process::Child>, tab: Option<&str>) {
+    if let Some(child) = settings_child.as_mut() {
+        if matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+    }
     let mut cmd = if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let sibling = dir.join("lekhani-settings");
@@ -36,9 +41,44 @@ fn launch_settings_app(tab: Option<&str>) {
     if let Some(t) = tab {
         cmd.env("LEKHANI_TAB", t);
     }
-    if let Err(e) = cmd.spawn() {
-        tracing::warn!("Failed to launch lekhani-settings: {e}");
+    match cmd.spawn() {
+        Ok(child) => *settings_child = Some(child),
+        Err(e) => tracing::warn!("Failed to launch lekhani-settings: {e}"),
     }
+}
+
+#[cfg(unix)]
+fn cycle_layout(config_mgr: &mut ConfigManager, dir: i32) -> String {
+    let mut layout_mgr = LayoutManager::new();
+    layout_mgr.discover_layouts(
+        ConfigManager::get_system_layout_dir(),
+        config_mgr.get_user_layout_dir(),
+    );
+    let mut list = layout_mgr.get_layout_list();
+    if list.is_empty() {
+        list = vec![
+            "Lekhani Phonetic (LPS)".to_string(),
+            "Avro Phonetic".to_string(),
+            "Lekhani Probaho".to_string(),
+            "National (Jatiya)".to_string(),
+            "Probhat".to_string(),
+            "UniJoy".to_string(),
+        ];
+    }
+    let cur = &config_mgr.config.general.active_layout;
+    let idx = list
+        .iter()
+        .position(|n| n.eq_ignore_ascii_case(cur))
+        .unwrap_or(0);
+    let len = list.len() as isize;
+    let next_idx = ((idx as isize + dir as isize).rem_euclid(len)) as usize;
+    let next = list[next_idx].clone();
+    config_mgr.config.general.active_layout = next.clone();
+    config_mgr.save();
+    let _ = std::process::Command::new("notify-send")
+        .args(["-a", "Lekhani", "-t", "1500", "Lekhani Layout", &next])
+        .spawn();
+    next
 }
 
 #[cfg(unix)]
@@ -48,6 +88,7 @@ fn run_linux_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std::e
     let (action_tx, mut action_rx) = tokio::sync::mpsc::unbounded_channel::<TrayAction>();
     let current_layout = config_mgr.config.general.active_layout.clone();
     let tray_handle = tray::spawn_tray(current_layout.clone(), action_tx);
+    let mut settings_child: Option<std::process::Child> = None;
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -59,11 +100,27 @@ fn run_linux_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std::e
             tokio::select! {
                 Some(action) = action_rx.recv() => {
                     match action {
-                        TrayAction::OpenSettings => launch_settings_app(None),
-                        TrayAction::OpenViewer => launch_settings_app(Some("viewer")),
+                        TrayAction::CycleLayout(dir) => {
+                            let next = cycle_layout(&mut config_mgr, dir);
+                            if let Some(ref tray) = tray_handle {
+                                tray.update_layout(&next);
+                            }
+                        }
+                        TrayAction::SelectLayout(name) => {
+                            config_mgr.config.general.active_layout = name.clone();
+                            config_mgr.save();
+                            if let Some(ref tray) = tray_handle {
+                                tray.update_layout(&name);
+                            }
+                        }
+                        TrayAction::OpenSettings => launch_settings_app(&mut settings_child, None),
+                        TrayAction::OpenViewer => {
+                            launch_settings_app(&mut settings_child, Some("viewer"))
+                        }
                         TrayAction::ToggleMode => {
                             let _ = std::process::Command::new("fcitx5-remote").arg("-t").spawn();
                         }
+                        TrayAction::Quit => break,
                     }
                 }
                 _ = interval.tick() => {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <fcitx/action.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addoninstance.h>
 #include <fcitx/addonmanager.h>
@@ -9,7 +10,10 @@
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/inputpanel.h>
 #include <fcitx/instance.h>
+#include <fcitx/menu.h>
 #include <fcitx/text.h>
+#include <array>
+#include <memory>
 
 #include "lekhani_ffi.h"
 
@@ -48,8 +52,15 @@ public:
     FactoryFor<LekhaniState> &factory() { return factory_; }
 
 private:
+    void syncLayoutMenuChecked(InputContext *ic, const std::string &active);
+
     Instance *instance_;
     FactoryFor<LekhaniState> factory_;
+    SimpleAction layoutMenuAction_;
+    Menu layoutMenu_;
+    std::array<std::unique_ptr<SimpleAction>, 6> layoutActions_;
+    SimpleAction viewerAction_;
+    SimpleAction settingsAction_;
 };
 
 class LekhaniEngineFactory : public AddonFactory {

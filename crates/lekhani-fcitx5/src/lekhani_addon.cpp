@@ -3,7 +3,43 @@
 #include <fcitx-utils/log.h>
 #include <fcitx/candidatelist.h>
 #include <fcitx/inputpanel.h>
+#include <fcitx/statusarea.h>
+#include <fcitx/userinterfacemanager.h>
+#include <cstdlib>
 #include <string>
+#include <unistd.h>
+
+namespace {
+constexpr const char *kLayoutNames[6] = {
+    "Lekhani Phonetic (LPS)",
+    "Avro Phonetic",
+    "Lekhani Probaho",
+    "National (Jatiya)",
+    "Probhat",
+    "UniJoy",
+};
+constexpr const char *kLayoutIds[6] = {
+    "lekhani-layout-lps",
+    "lekhani-layout-avro",
+    "lekhani-layout-probaho",
+    "lekhani-layout-national",
+    "lekhani-layout-probhat",
+    "lekhani-layout-unijoy",
+};
+
+void spawnSettings(const char *tab) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        if (tab && tab[0] != '\0') {
+            setenv("LEKHANI_TAB", tab, 1);
+        }
+        const char *argv[] = {"lekhani-settings", nullptr};
+        execvp("lekhani-settings", const_cast<char *const *>(argv));
+        _exit(127);
+    }
+}
+} // namespace
 
 namespace fcitx {
 
@@ -176,10 +212,69 @@ LekhaniAddon::LekhaniAddon(Instance *instance)
           return new LekhaniState(&ic, this);
       }) {
     instance_->inputContextManager().registerProperty("lekhaniState", &factory_);
+
+    layoutMenuAction_.setShortText("Layout");
+    layoutMenuAction_.setLongText("Switch Lekhani Layout");
+    layoutMenuAction_.setIcon("input-keyboard");
+    layoutMenuAction_.setMenu(&layoutMenu_);
+    instance_->userInterfaceManager().registerAction("lekhani-layout-menu", &layoutMenuAction_);
+
+    for (size_t i = 0; i < layoutActions_.size(); ++i) {
+        auto act = std::make_unique<SimpleAction>();
+        act->setShortText(kLayoutNames[i]);
+        act->setCheckable(true);
+        const char *layoutName = kLayoutNames[i];
+        act->connect<SimpleAction::Activated>([this, layoutName](InputContext *ic) {
+            if (!ic) {
+                return;
+            }
+            auto *state = ic->propertyFor(&factory_);
+            if (state && state->engine()) {
+                lekhani_engine_set_layout(state->engine(), layoutName);
+                state->reset();
+                syncLayoutMenuChecked(ic, layoutName);
+            }
+        });
+        instance_->userInterfaceManager().registerAction(kLayoutIds[i], act.get());
+        layoutMenu_.addAction(act.get());
+        layoutActions_[i] = std::move(act);
+    }
+
+    viewerAction_.setShortText("Layout Viewer");
+    viewerAction_.setLongText("Open Keyboard Layout Viewer");
+    viewerAction_.setIcon("input-keyboard");
+    viewerAction_.connect<SimpleAction::Activated>([](InputContext *) {
+        spawnSettings("viewer");
+    });
+    instance_->userInterfaceManager().registerAction("lekhani-viewer", &viewerAction_);
+
+    settingsAction_.setShortText("Lekhani Settings");
+    settingsAction_.setLongText("Open Lekhani Keyboard Settings");
+    settingsAction_.setIcon("lekhani");
+    settingsAction_.connect<SimpleAction::Activated>([](InputContext *) {
+        spawnSettings(nullptr);
+    });
+    instance_->userInterfaceManager().registerAction("lekhani-settings", &settingsAction_);
+}
+
+void LekhaniAddon::syncLayoutMenuChecked(InputContext *ic, const std::string &active) {
+    for (size_t i = 0; i < layoutActions_.size(); ++i) {
+        if (layoutActions_[i]) {
+            layoutActions_[i]->setChecked(active == kLayoutNames[i]);
+            layoutActions_[i]->update(ic);
+        }
+    }
+    layoutMenuAction_.update(ic);
+    ic->updateUserInterface(UserInterfaceComponent::StatusArea);
 }
 
 void LekhaniAddon::activate(const InputMethodEntry &entry, InputContextEvent &event) {
-    auto *state = event.inputContext()->propertyFor(&factory_);
+    auto *ic = event.inputContext();
+    ic->statusArea().addAction(StatusGroup::InputMethod, &layoutMenuAction_);
+    ic->statusArea().addAction(StatusGroup::InputMethod, &viewerAction_);
+    ic->statusArea().addAction(StatusGroup::InputMethod, &settingsAction_);
+    ic->updateUserInterface(UserInterfaceComponent::StatusArea);
+    auto *state = ic->propertyFor(&factory_);
     if (state && state->engine()) {
         lekhani_engine_reload_config(state->engine());
         std::string_view name = entry.uniqueName();

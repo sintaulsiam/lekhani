@@ -1,21 +1,217 @@
-//! Native Linux System Tray Icon (StatusNotifierItem via pure Rust zbus)
+//! Native Linux System Tray Icon (StatusNotifierItem + DBusMenu via pure Rust zbus)
 
+use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use zbus::connection::Builder;
 use zbus::interface;
+use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
 pub enum TrayCommand {
     UpdateLayout(String),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum TrayAction {
+    CycleLayout(i32),
+    SelectLayout(String),
     OpenSettings,
     OpenViewer,
     ToggleMode,
+    Quit,
 }
 
 pub type ToolTipData = (String, Vec<(i32, i32, Vec<u8>)>, String, String);
+pub type MenuItemTuple = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+
+const LAYOUT_OPTIONS: &[&str] = &[
+    "Lekhani Phonetic (LPS)",
+    "Avro Phonetic",
+    "Lekhani Probaho",
+    "National (Jatiya)",
+    "Probhat",
+    "UniJoy",
+];
+
+// Menu IDs
+const ID_ROOT: i32 = 0;
+const ID_TOGGLE_MODE: i32 = 1;
+const ID_SEP_1: i32 = 2;
+const ID_LAYOUT_BASE: i32 = 10; // 10..15
+const ID_SEP_2: i32 = 20;
+const ID_OPEN_VIEWER: i32 = 21;
+const ID_OPEN_SETTINGS: i32 = 22;
+const ID_SEP_3: i32 = 23;
+const ID_QUIT: i32 = 24;
+
+fn owned_str(s: &str) -> OwnedValue {
+    Value::from(s).try_into().unwrap()
+}
+
+fn owned_bool(b: bool) -> OwnedValue {
+    Value::from(b).try_into().unwrap()
+}
+
+fn owned_i32(i: i32) -> OwnedValue {
+    Value::from(i).try_into().unwrap()
+}
+
+fn build_menu_item(id: i32, active_layout: &str) -> MenuItemTuple {
+    let mut props: HashMap<String, OwnedValue> = HashMap::new();
+    match id {
+        ID_ROOT => {
+            props.insert("children-display".to_string(), owned_str("submenu"));
+            let mut children = Vec::new();
+            for cid in [
+                ID_TOGGLE_MODE,
+                ID_SEP_1,
+                ID_LAYOUT_BASE,
+                ID_LAYOUT_BASE + 1,
+                ID_LAYOUT_BASE + 2,
+                ID_LAYOUT_BASE + 3,
+                ID_LAYOUT_BASE + 4,
+                ID_LAYOUT_BASE + 5,
+                ID_SEP_2,
+                ID_OPEN_VIEWER,
+                ID_OPEN_SETTINGS,
+                ID_SEP_3,
+                ID_QUIT,
+            ] {
+                let child_tuple = build_menu_item(cid, active_layout);
+                if let Ok(ov) = OwnedValue::try_from(Value::from(child_tuple)) {
+                    children.push(ov);
+                }
+            }
+            return (ID_ROOT, props, children);
+        }
+        ID_TOGGLE_MODE => {
+            props.insert("label".to_string(), owned_str("Toggle Bengali / English"));
+            props.insert("enabled".to_string(), owned_bool(true));
+        }
+        ID_SEP_1 | ID_SEP_2 | ID_SEP_3 => {
+            props.insert("type".to_string(), owned_str("separator"));
+        }
+        id if (ID_LAYOUT_BASE..ID_LAYOUT_BASE + LAYOUT_OPTIONS.len() as i32).contains(&id) => {
+            let name = LAYOUT_OPTIONS[(id - ID_LAYOUT_BASE) as usize];
+            let is_active = name.eq_ignore_ascii_case(active_layout);
+            props.insert("label".to_string(), owned_str(name));
+            props.insert("toggle-type".to_string(), owned_str("radio"));
+            props.insert("toggle-state".to_string(), owned_i32(if is_active { 1 } else { 0 }));
+            props.insert("enabled".to_string(), owned_bool(true));
+        }
+        ID_OPEN_VIEWER => {
+            props.insert("label".to_string(), owned_str("Layout Viewer"));
+            props.insert("enabled".to_string(), owned_bool(true));
+        }
+        ID_OPEN_SETTINGS => {
+            props.insert("label".to_string(), owned_str("Settings..."));
+            props.insert("enabled".to_string(), owned_bool(true));
+        }
+        ID_QUIT => {
+            props.insert("label".to_string(), owned_str("Quit Lekhani"));
+            props.insert("enabled".to_string(), owned_bool(true));
+        }
+        _ => {}
+    }
+    (id, props, Vec::new())
+}
+
+pub struct LekhaniDbusMenu {
+    pub active_layout: Arc<RwLock<String>>,
+    pub action_tx: tokio::sync::mpsc::UnboundedSender<TrayAction>,
+    pub revision: std::sync::atomic::AtomicU32,
+}
+
+#[interface(name = "com.canonical.dbusmenu")]
+impl LekhaniDbusMenu {
+    #[zbus(property)]
+    fn version(&self) -> u32 {
+        3
+    }
+
+    #[zbus(property)]
+    fn text_direction(&self) -> &str {
+        "ltr"
+    }
+
+    #[zbus(property)]
+    fn status(&self) -> &str {
+        "normal"
+    }
+
+    #[zbus(property)]
+    fn icon_theme_path(&self) -> Vec<String> {
+        vec!["/usr/share/icons/hicolor".to_string()]
+    }
+
+    fn get_layout(
+        &self,
+        parent_id: i32,
+        _recursion_depth: i32,
+        _property_names: Vec<String>,
+    ) -> (u32, MenuItemTuple) {
+        let rev = self.revision.load(std::sync::atomic::Ordering::Relaxed);
+        let layout = self.active_layout.read().unwrap().clone();
+        (rev, build_menu_item(parent_id, &layout))
+    }
+
+    fn get_group_properties(
+        &self,
+        ids: Vec<i32>,
+        _property_names: Vec<String>,
+    ) -> Vec<(i32, HashMap<String, OwnedValue>)> {
+        let layout = self.active_layout.read().unwrap().clone();
+        ids.into_iter()
+            .map(|id| {
+                let (_, props, _) = build_menu_item(id, &layout);
+                (id, props)
+            })
+            .collect()
+    }
+
+    fn get_property(&self, id: i32, name: &str) -> zbus::fdo::Result<OwnedValue> {
+        let layout = self.active_layout.read().unwrap().clone();
+        let (_, mut props, _) = build_menu_item(id, &layout);
+        props
+            .remove(name)
+            .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("Unknown property: {name}")))
+    }
+
+    fn event(&self, id: i32, event_id: &str, _data: OwnedValue, _timestamp: u32) {
+        if event_id != "clicked" {
+            return;
+        }
+        match id {
+            ID_TOGGLE_MODE => {
+                let _ = self.action_tx.send(TrayAction::ToggleMode);
+            }
+            id if (ID_LAYOUT_BASE..ID_LAYOUT_BASE + LAYOUT_OPTIONS.len() as i32).contains(&id) => {
+                let name = LAYOUT_OPTIONS[(id - ID_LAYOUT_BASE) as usize];
+                let _ = self.action_tx.send(TrayAction::SelectLayout(name.to_string()));
+            }
+            ID_OPEN_VIEWER => {
+                let _ = self.action_tx.send(TrayAction::OpenViewer);
+            }
+            ID_OPEN_SETTINGS => {
+                let _ = self.action_tx.send(TrayAction::OpenSettings);
+            }
+            ID_QUIT => {
+                let _ = self.action_tx.send(TrayAction::Quit);
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_show(&self, _id: i32) -> bool {
+        true
+    }
+
+    #[zbus(signal)]
+    pub async fn layout_updated(
+        emitter: &zbus::object_server::SignalContext<'_>,
+        revision: u32,
+        parent: i32,
+    ) -> zbus::Result<()>;
+}
 
 pub struct LekhaniTray {
     pub active_layout: Arc<RwLock<String>>,
@@ -70,23 +266,28 @@ impl LekhaniTray {
         false
     }
 
+    #[zbus(property)]
+    fn menu(&self) -> ObjectPath<'_> {
+        ObjectPath::from_static_str_unchecked("/MenuBar")
+    }
+
     fn activate(&self, _x: i32, _y: i32) {
-        tracing::info!("Tray: Activate triggered - opening settings");
-        let _ = self.action_tx.send(TrayAction::OpenSettings);
+        let _ = self.action_tx.send(TrayAction::CycleLayout(1));
     }
 
     fn secondary_activate(&self, _x: i32, _y: i32) {
-        tracing::info!("Tray: SecondaryActivate triggered - toggling layout mode");
         let _ = self.action_tx.send(TrayAction::ToggleMode);
     }
 
     fn scroll(&self, delta: i32, _orientation: &str) {
-        tracing::info!("Tray: Scroll triggered: {}", delta);
+        if delta != 0 {
+            let dir = if delta > 0 { 1 } else { -1 };
+            let _ = self.action_tx.send(TrayAction::CycleLayout(dir));
+        }
     }
 
     fn context_menu(&self, _x: i32, _y: i32) {
-        tracing::info!("Tray: ContextMenu triggered - opening layout viewer");
-        let _ = self.action_tx.send(TrayAction::OpenViewer);
+        let _ = self.action_tx.send(TrayAction::OpenSettings);
     }
 
     #[allow(clippy::type_complexity)]
@@ -146,13 +347,17 @@ pub fn spawn_tray(
         rt.block_on(async move {
             let item = LekhaniTray {
                 active_layout: layout_for_thread.clone(),
+                action_tx: action_tx.clone(),
+            };
+            let menu = LekhaniDbusMenu {
+                active_layout: layout_for_thread.clone(),
                 action_tx,
+                revision: std::sync::atomic::AtomicU32::new(1),
             };
             let pid = std::process::id();
             let service_name = format!("org.kde.StatusNotifierItem-{}-1", pid);
 
-            let conn_res = Builder::session();
-            let b = match conn_res {
+            let b = match Builder::session() {
                 Ok(b) => b,
                 Err(e) => {
                     tracing::warn!("Failed to connect to session DBus for tray: {}", e);
@@ -168,7 +373,10 @@ pub fn spawn_tray(
                 }
             };
 
-            let conn = match b.serve_at("/StatusNotifierItem", item) {
+            let conn = match b
+                .serve_at("/StatusNotifierItem", item)
+                .and_then(|b| b.serve_at("/MenuBar", menu))
+            {
                 Ok(b) => match b.build().await {
                     Ok(c) => c,
                     Err(e) => {
@@ -177,7 +385,7 @@ pub fn spawn_tray(
                     }
                 },
                 Err(e) => {
-                    tracing::warn!("Failed to serve StatusNotifierItem: {}", e);
+                    tracing::warn!("Failed to serve StatusNotifierItem/MenuBar: {}", e);
                     return;
                 }
             };
@@ -193,26 +401,34 @@ pub fn spawn_tray(
                 )
                 .await;
 
-            tracing::info!(
-                "Lekhani StatusNotifierItem tray running on DBus: {}",
-                service_name
-            );
-
-            // Listen for layout change commands from the GUI
             while let Some(cmd) = rx.recv().await {
                 match cmd {
-                    TrayCommand::UpdateLayout(new_name) => {
-                        {
-                            let mut w = layout_for_thread.write().unwrap();
-                            *w = new_name;
+                    TrayCommand::UpdateLayout(new_layout) => {
+                        if let Ok(mut guard) = layout_for_thread.write() {
+                            *guard = new_layout;
                         }
                         if let Ok(iface_ref) = conn
                             .object_server()
                             .interface::<_, LekhaniTray>("/StatusNotifierItem")
                             .await
                         {
-                            let _ = LekhaniTray::new_title(iface_ref.signal_context()).await;
-                            let _ = LekhaniTray::new_tool_tip(iface_ref.signal_context()).await;
+                            let ctxt = iface_ref.signal_context();
+                            let _ = LekhaniTray::new_title(ctxt).await;
+                            let _ = LekhaniTray::new_tool_tip(ctxt).await;
+                        }
+                        if let Ok(menu_ref) = conn
+                            .object_server()
+                            .interface::<_, LekhaniDbusMenu>("/MenuBar")
+                            .await
+                        {
+                            let rev = menu_ref
+                                .get()
+                                .await
+                                .revision
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                                + 1;
+                            let ctxt = menu_ref.signal_context();
+                            let _ = LekhaniDbusMenu::layout_updated(ctxt, rev, 0).await;
                         }
                     }
                 }
