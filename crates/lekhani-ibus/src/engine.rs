@@ -31,6 +31,13 @@ const IBUS_KEY_KP_1: u32 = 0xffb1;
 const IBUS_KEY_KP_5: u32 = 0xffb5;
 const IBUS_RELEASE_MASK: u32 = 1 << 30;
 
+// IBusInputPurpose / IBusInputHints / IBusCapabilite values
+const IBUS_PURPOSE_URL: u32 = 5;
+const IBUS_PURPOSE_EMAIL: u32 = 6;
+const IBUS_PURPOSE_PASSWORD: u32 = 8;
+const IBUS_PURPOSE_PIN: u32 = 9;
+const IBUS_HINT_PRIVATE: u32 = 1 << 11;
+
 pub struct IBusEngineState {
     pub session: InputSession,
     pub config_mgr: ConfigManager,
@@ -39,9 +46,36 @@ pub struct IBusEngineState {
     pub alt_gr: bool,
     pub active_layout_name: String,
     pub commit_count: usize,
+    pub is_sensitive_field: bool,
+    pub is_private_field: bool,
+    pub client_caps: u32,
 }
 
 impl IBusEngineState {
+    pub fn reload_if_changed(&mut self) {
+        if self.config_mgr.check_and_reload() {
+            let cfg = self.config_mgr.config.clone();
+            cfg.apply_to_session(&mut self.session);
+            let user_ac = self.config_mgr.get_user_autocorrect_path();
+            self.session.load_user_autocorrect(&user_ac);
+            let user_learned = self.config_mgr.get_user_learned_path();
+            if user_learned.exists() {
+                self.session.load_user_learned(&user_learned);
+            }
+
+            let new_layout = self.config_mgr.config.general.active_layout.clone();
+            if new_layout != self.active_layout_name {
+                let system_dir = ConfigManager::get_system_layout_dir();
+                let user_dir = self.config_mgr.get_user_layout_dir();
+                self.layout_mgr.discover_layouts(system_dir, user_dir);
+                self.apply_layout(&new_layout);
+                let cfg = self.config_mgr.config.clone();
+                cfg.apply_to_session(&mut self.session);
+                self.session.reset();
+            }
+        }
+    }
+
     pub fn apply_layout(&mut self, layout_name: &str) {
         self.active_layout_name = layout_name.to_string();
         if let Some(json) = self.layout_mgr.load_layout_json(layout_name) {
@@ -61,8 +95,9 @@ impl IBusEngineState {
 
     pub fn commit(&mut self, idx: usize) -> Option<String> {
         let committed = self.session.commit(idx)?;
-        self.commit_count += 1;
-        if self.commit_count.is_multiple_of(60) {
+        if !self.is_private_field && !self.is_sensitive_field {
+            self.commit_count += 1;
+            if self.commit_count.is_multiple_of(60) {
             let is_dirty = self
                 .session
                 .phonetic
@@ -89,6 +124,7 @@ impl IBusEngineState {
                         let _ = l.save_to_path(&user_learned);
                     }
                 });
+            }
             }
         }
         Some(committed)
@@ -142,6 +178,9 @@ impl LekhaniIBusEngine {
             alt_gr: false,
             active_layout_name: active_name,
             commit_count: 0,
+            is_sensitive_field: false,
+            is_private_field: false,
+            client_caps: 0,
         };
 
         Self {
@@ -249,40 +288,16 @@ impl LekhaniIBusEngine {
         }
 
         // Auto-sync configuration, autocorrect, and layout if modified externally
-        if st.config_mgr.check_and_reload() {
-            let cfg = st.config_mgr.config.clone();
-            cfg.apply_to_session(&mut st.session);
-            let user_ac = st.config_mgr.get_user_autocorrect_path();
-            st.session.load_user_autocorrect(&user_ac);
-            let user_learned = st.config_mgr.get_user_learned_path();
-            if user_learned.exists() {
-                st.session.load_user_learned(&user_learned);
-            }
+        st.reload_if_changed();
 
-            let new_layout = st.config_mgr.config.general.active_layout.clone();
-            if new_layout != st.active_layout_name {
-                let system_dir = ConfigManager::get_system_layout_dir();
-                let user_dir = st.config_mgr.get_user_layout_dir();
-                st.layout_mgr.discover_layouts(system_dir, user_dir);
-
-                if let Some(json) = st.layout_mgr.load_layout_json(&new_layout) {
-                    let layout_type = if st
-                        .layout_mgr
-                        .get_layout(&new_layout)
-                        .map(|i| i.layout_type.as_str())
-                        == Some("fixed")
-                    {
-                        ActiveLayoutType::Fixed
-                    } else {
-                        ActiveLayoutType::Phonetic
-                    };
-                    st.session.set_layout(layout_type, &json);
-                    let cfg = st.config_mgr.config.clone();
-                    cfg.apply_to_session(&mut st.session);
-                    st.active_layout_name = new_layout;
-                    st.session.reset();
-                }
+        // Bypass transliteration completely inside password, PIN, URL, or email fields
+        if st.is_sensitive_field {
+            if st.session.is_active() {
+                st.session.reset();
+                let _ = Self::hide_preedit_text(&emitter).await;
+                sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
             }
+            return Ok(false);
         }
 
         // Pass modifier hotkeys (Ctrl+C, Ctrl+V, Alt+Tab, etc.) through to app
@@ -599,7 +614,8 @@ impl LekhaniIBusEngine {
     ) -> zbus::fdo::Result<()> {
         debug!("IBus Engine Focus In");
         let prop_list = {
-            let st = self.state.lock().await;
+            let mut st = self.state.lock().await;
+            st.reload_if_changed();
             let active = &st.config_mgr.config.general.active_layout;
             let classic = st.config_mgr.config.effective_classic_mode(active);
             build_prop_list(active, classic)
@@ -614,10 +630,139 @@ impl LekhaniIBusEngine {
     ) -> zbus::fdo::Result<()> {
         debug!("IBus Engine Focus Out");
         let mut st = self.state.lock().await;
+        st.is_sensitive_field = false;
+        st.is_private_field = false;
         st.session.reset();
         let _ = Self::hide_preedit_text(&emitter).await;
         let _ = Self::hide_lookup_table(&emitter).await;
         let _ = Self::hide_auxiliary_text(&emitter).await;
+        Ok(())
+    }
+
+    async fn set_content_type(
+        &mut self,
+        #[zbus(signal_context)] emitter: zbus::object_server::SignalContext<'_>,
+        purpose: u32,
+        hints: u32,
+    ) -> zbus::fdo::Result<()> {
+        let sensitive = matches!(
+            purpose,
+            IBUS_PURPOSE_URL | IBUS_PURPOSE_EMAIL | IBUS_PURPOSE_PASSWORD | IBUS_PURPOSE_PIN
+        );
+        let private = sensitive || (hints & IBUS_HINT_PRIVATE) != 0;
+        let mut st = self.state.lock().await;
+        st.is_sensitive_field = sensitive;
+        st.is_private_field = private;
+        if sensitive && st.session.is_active() {
+            st.session.reset();
+            let _ = Self::hide_preedit_text(&emitter).await;
+            sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
+        }
+        Ok(())
+    }
+
+    async fn set_capabilities(&mut self, caps: u32) -> zbus::fdo::Result<()> {
+        let mut st = self.state.lock().await;
+        st.client_caps = caps;
+        Ok(())
+    }
+
+    async fn set_surrounding_text(
+        &mut self,
+        text: Value<'_>,
+        cursor_pos: u32,
+        _anchor_pos: u32,
+    ) -> zbus::fdo::Result<()> {
+        let mut st = self.state.lock().await;
+        if st.is_sensitive_field || st.is_private_field || st.session.is_active() {
+            return Ok(());
+        }
+        if let Some(full) = extract_ibus_text(&text) {
+            let prefix: String = full.chars().take(cursor_pos as usize).collect();
+            let mut words = prefix.split_whitespace().rev();
+            let last = words.next().map(|s| s.to_string());
+            let prev = words.next().map(|s| s.to_string());
+            st.session.phonetic.last_committed_word = last;
+            st.session.phonetic.last_committed_prev_word = prev;
+        }
+        Ok(())
+    }
+
+    async fn candidate_clicked(
+        &mut self,
+        #[zbus(signal_context)] emitter: zbus::object_server::SignalContext<'_>,
+        index: u32,
+        _button: u32,
+        _state: u32,
+    ) -> zbus::fdo::Result<()> {
+        let mut st = self.state.lock().await;
+        if st.session.is_active() || st.session.is_prediction_mode() {
+            if let Some(committed) = st.commit(index as usize) {
+                let _ = Self::commit_text(&emitter, &committed).await;
+                let _ = Self::hide_preedit_text(&emitter).await;
+                sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
+            }
+        }
+        Ok(())
+    }
+
+    async fn cursor_up(
+        &mut self,
+        #[zbus(signal_context)] emitter: zbus::object_server::SignalContext<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let mut st = self.state.lock().await;
+        if st.session.is_active() || st.session.is_prediction_mode() {
+            st.session.select_prev();
+            let cands = st.session.get_candidates();
+            let sel = st.session.get_selected_index() as u32;
+            sync_ibus_lookup_and_aux(&emitter, true, cands, sel, None).await;
+        }
+        Ok(())
+    }
+
+    async fn cursor_down(
+        &mut self,
+        #[zbus(signal_context)] emitter: zbus::object_server::SignalContext<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let mut st = self.state.lock().await;
+        if st.session.is_active() || st.session.is_prediction_mode() {
+            st.session.select_next();
+            let cands = st.session.get_candidates();
+            let sel = st.session.get_selected_index() as u32;
+            sync_ibus_lookup_and_aux(&emitter, true, cands, sel, None).await;
+        }
+        Ok(())
+    }
+
+    async fn page_up(
+        &mut self,
+        #[zbus(signal_context)] emitter: zbus::object_server::SignalContext<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let mut st = self.state.lock().await;
+        if st.session.is_active() || st.session.is_prediction_mode() {
+            for _ in 0..5 {
+                st.session.select_prev();
+            }
+            let cands = st.session.get_candidates();
+            let sel = st.session.get_selected_index() as u32;
+            sync_ibus_lookup_and_aux(&emitter, true, cands, sel, None).await;
+        }
+        Ok(())
+    }
+
+    async fn page_down(
+        &mut self,
+        #[zbus(signal_context)] emitter: zbus::object_server::SignalContext<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let mut st = self.state.lock().await;
+        if st.session.is_active() || st.session.is_prediction_mode() {
+            for _ in 0..5 {
+                st.session.select_next();
+            }
+            let cands = st.session.get_candidates();
+            let sel = st.session.get_selected_index() as u32;
+            sync_ibus_lookup_and_aux(&emitter, true, cands, sel, None).await;
+        }
         Ok(())
     }
 
@@ -717,6 +862,19 @@ impl LekhaniIBusEngine {
         let _ = Self::hide_auxiliary_text(&emitter).await;
         Ok(())
     }
+}
+
+fn extract_ibus_text(value: &Value<'_>) -> Option<String> {
+    if let Value::Structure(s) = value {
+        let fields = s.fields();
+        // IBusText struct layout: ("IBusText", a{sv} attachments, s text, IBusAttrList attrs)
+        if let Some(Value::Str(text)) = fields.get(2) {
+            return Some(text.to_string());
+        }
+    } else if let Value::Str(text) = value {
+        return Some(text.to_string());
+    }
+    None
 }
 
 const IBUS_PROP_TYPE_NORMAL: u32 = 0;
