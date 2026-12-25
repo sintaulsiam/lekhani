@@ -147,33 +147,7 @@ impl LekhaniEngineContext {
         let committed = self.session.commit(idx)?;
         self.commit_count += 1;
         if self.commit_count.is_multiple_of(60) {
-            let is_dirty = self
-                .session
-                .phonetic
-                .suggestion_engine
-                .database
-                .learner
-                .read()
-                .map(|l| l.dirty)
-                .unwrap_or(false);
-            if is_dirty {
-                let user_learned = self.config_mgr.get_user_learned_path();
-                let stats_path = self.config_mgr.get_user_stats_path();
-                let stats_clone = self.session.get_stats();
-                let learner_arc = self
-                    .session
-                    .phonetic
-                    .suggestion_engine
-                    .database
-                    .learner
-                    .clone();
-                std::thread::spawn(move || {
-                    let _ = stats_clone.save_to_path(&stats_path);
-                    if let Ok(mut l) = learner_arc.write() {
-                        let _ = l.save_to_path(&user_learned);
-                    }
-                });
-            }
+            lekhani_settings::flush_learned_async(&self.session, &self.config_mgr);
         }
         Some(committed)
     }

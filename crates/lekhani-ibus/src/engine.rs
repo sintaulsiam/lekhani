@@ -857,10 +857,7 @@ impl LekhaniIBusEngine {
     ) -> zbus::fdo::Result<()> {
         info!("IBus Engine Disabled");
         let mut st = self.state.lock().await;
-        let user_learned = st.config_mgr.get_user_learned_path();
-        let stats_path = st.config_mgr.get_user_stats_path();
-        let _ = st.session.save_user_learned(&user_learned);
-        let _ = st.session.save_stats(&stats_path);
+        lekhani_settings::flush_learned_async(&st.session, &st.config_mgr);
         st.session.reset();
         let _ = Self::hide_preedit_text(&emitter).await;
         let _ = Self::hide_lookup_table(&emitter).await;

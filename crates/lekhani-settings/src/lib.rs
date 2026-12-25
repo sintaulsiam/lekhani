@@ -977,6 +977,38 @@ pub fn load_neural_from_dir<P: AsRef<std::path::Path>>(
     true
 }
 
+/// Dirty-checked background persistence for learned weights and typing stats.
+/// Returns immediately so keystroke/focus handlers never stall on disk I/O or AV scans.
+pub fn flush_learned_async(session: &lekhani_core::InputSession, config_mgr: &ConfigManager) {
+    let is_dirty = session
+        .phonetic
+        .suggestion_engine
+        .database
+        .learner
+        .read()
+        .map(|l| l.dirty)
+        .unwrap_or(false);
+    let stats_clone = session.get_stats();
+    let learner_arc = session
+        .phonetic
+        .suggestion_engine
+        .database
+        .learner
+        .clone();
+    let user_learned = config_mgr.get_user_learned_path();
+    let stats_path = config_mgr.get_user_stats_path();
+    let _ = std::thread::Builder::new()
+        .name("lekhani-persist".to_string())
+        .spawn(move || {
+            let _ = stats_clone.save_to_path(&stats_path);
+            if is_dirty {
+                if let Ok(mut l) = learner_arc.write() {
+                    let _ = l.save_to_path(&user_learned);
+                }
+            }
+        });
+}
+
 /// Shared IME session bootstrap helper for desktop backends (Windows TSF, Windows Hook, etc.).
 /// Loads dictionary, Pragyan unit LM, MicroGRU neural predictor, user autocorrect, user learned
 /// weights, stats, applies config, and sets the active layout.

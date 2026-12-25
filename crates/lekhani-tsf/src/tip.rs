@@ -187,17 +187,21 @@ fn switch_os_to_english() -> bool {
     switched
 }
 
-fn send_tsf_ipc(msg: &TsfIpcMessage) {
+fn send_tsf_ipc_blocking(msg: &TsfIpcMessage, cached_hwnd: &mut isize, title_utf16: &[u16]) {
     let Ok(payload) = serde_json::to_vec(msg) else {
         return;
     };
-    let title: Vec<u16> = lekhani_settings::WINDOWS_TSF_IPC_WINDOW
-        .encode_utf16()
-        .collect();
     unsafe {
-        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
-        if hwnd == 0 as _ {
-            return;
+        extern "system" {
+            fn IsWindow(hwnd: *mut c_void) -> BOOL;
+        }
+        let mut hwnd = *cached_hwnd as *mut c_void;
+        if hwnd.is_null() || IsWindow(hwnd) == 0 {
+            hwnd = FindWindowW(std::ptr::null(), title_utf16.as_ptr());
+            *cached_hwnd = hwnd as isize;
+            if hwnd.is_null() {
+                return;
+            }
         }
         let cds = COPYDATASTRUCT {
             dwData: lekhani_settings::WINDOWS_TSF_IPC_MAGIC,
@@ -205,7 +209,7 @@ fn send_tsf_ipc(msg: &TsfIpcMessage) {
             lpData: payload.as_ptr() as *mut c_void,
         };
         let mut result: usize = 0;
-        SendMessageTimeoutW(
+        if SendMessageTimeoutW(
             hwnd,
             WM_COPYDATA,
             0,
@@ -213,8 +217,46 @@ fn send_tsf_ipc(msg: &TsfIpcMessage) {
             SMTO_ABORTIFHUNG | SMTO_BLOCK,
             30,
             &mut result,
-        );
+        ) == 0
+        {
+            *cached_hwnd = 0;
+        }
     }
+}
+
+fn send_tsf_ipc(msg: TsfIpcMessage) {
+    static IPC_TX: OnceLock<std::sync::mpsc::SyncSender<TsfIpcMessage>> = OnceLock::new();
+    let tx = IPC_TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<TsfIpcMessage>(16);
+        let _ = std::thread::Builder::new()
+            .name("lekhani-tsf-ipc".to_string())
+            .spawn(move || {
+                let title_utf16: Vec<u16> = lekhani_settings::WINDOWS_TSF_IPC_WINDOW
+                    .encode_utf16()
+                    .collect();
+                let mut cached_hwnd: isize = 0;
+                while let Ok(mut first) = rx.recv() {
+                    // Coalesce back-to-back ShowCandidates frames so the GUI only renders the latest.
+                    while let Ok(next) = rx.try_recv() {
+                        if matches!(
+                            (&first, &next),
+                            (
+                                TsfIpcMessage::ShowCandidates { .. },
+                                TsfIpcMessage::ShowCandidates { .. }
+                            )
+                        ) {
+                            first = next;
+                        } else {
+                            send_tsf_ipc_blocking(&first, &mut cached_hwnd, &title_utf16);
+                            first = next;
+                        }
+                    }
+                    send_tsf_ipc_blocking(&first, &mut cached_hwnd, &title_utf16);
+                }
+            });
+        tx
+    });
+    let _ = tx.try_send(msg);
 }
 
 #[repr(C)]
@@ -271,10 +313,7 @@ impl Drop for TipInner {
 
 impl TipInner {
     fn flush_learned(&self) {
-        let learned_path = self.config_mgr.get_user_learned_path();
-        let _ = self.session.save_user_learned(&learned_path);
-        let stats_path = self.config_mgr.get_user_stats_path();
-        let _ = self.session.save_stats(&stats_path);
+        lekhani_settings::flush_learned_async(&self.session, &self.config_mgr);
     }
 
     fn on_commit(&mut self) {
@@ -724,11 +763,11 @@ unsafe extern "system" fn tip_activate_ex(
         }
     };
     if is_fg {
-        send_tsf_ipc(&TsfIpcMessage::TipFocus {
+        send_tsf_ipc(TsfIpcMessage::TipFocus {
             fg_hwnd: fg_now,
             active: true,
         });
-        send_tsf_ipc(&mode_msg);
+        send_tsf_ipc(mode_msg);
     }
 
     tracing::info!("Lekhani TSF TIP Activated with ClientId: {}", tid);
@@ -774,12 +813,12 @@ unsafe extern "system" fn tip_deactivate(this: *mut c_void) -> HRESULT {
     let fg_now = GetForegroundWindow() as usize;
     let is_fg_or_none = fg_now == 0 || fg_belongs_to_current_process(fg_now);
     if is_fg_or_none {
-        send_tsf_ipc(&TsfIpcMessage::TipFocus {
+        send_tsf_ipc(TsfIpcMessage::TipFocus {
             fg_hwnd: 0,
             active: false,
         });
-        send_tsf_ipc(&TsfIpcMessage::HideCandidates);
-        send_tsf_ipc(&TsfIpcMessage::ModeChanged {
+        send_tsf_ipc(TsfIpcMessage::HideCandidates);
+        send_tsf_ipc(TsfIpcMessage::ModeChanged {
             is_bengali: false,
             layout_name,
             show_osd: false,
@@ -834,7 +873,7 @@ unsafe extern "system" fn key_sink_on_set_focus(this: *mut c_void, f_foreground:
         unadvise_layout_sink(base);
     }
 
-    for m in &msgs {
+    for m in msgs {
         send_tsf_ipc(m);
     }
     S_OK
@@ -1947,7 +1986,7 @@ unsafe extern "system" fn key_sink_on_key_down(
         });
     }
 
-    for msg in &ipc_events {
+    for msg in ipc_events {
         send_tsf_ipc(msg);
     }
 
@@ -2053,7 +2092,7 @@ unsafe extern "system" fn layout_sink_on_layout_change(
                 }
             };
             if let Some(msg) = msg_opt {
-                send_tsf_ipc(&msg);
+                send_tsf_ipc(msg);
             }
         }
     }
@@ -2082,7 +2121,7 @@ unsafe extern "system" fn comp_sink_on_composition_terminated(
         }
     }
     if cleared {
-        send_tsf_ipc(&TsfIpcMessage::HideCandidates);
+        send_tsf_ipc(TsfIpcMessage::HideCandidates);
     }
     S_OK
 }

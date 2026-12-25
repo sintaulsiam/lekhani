@@ -448,10 +448,7 @@ impl HookState {
     }
 
     fn flush_learned(&self) {
-        let learned_path = self.config_mgr.get_user_learned_path();
-        let _ = self.session.save_user_learned(&learned_path);
-        let stats_path = self.config_mgr.get_user_stats_path();
-        let _ = self.session.save_stats(&stats_path);
+        lekhani_settings::flush_learned_async(&self.session, &self.config_mgr);
     }
 
     fn clear_uncommitted(&mut self) {
