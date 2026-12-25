@@ -67,25 +67,32 @@ impl LekhaniSettingsApp {
         let home_actions: Element<'_, Message> = {
             #[cfg(target_os = "linux")]
             {
-                row![
-                    button(
-                        text(if lekhani_settings::is_linux_tray_running() {
-                            "Stop Tray"
-                        } else {
-                            "Launch Tray"
-                        })
-                        .size(12)
-                    )
-                    .padding([6, 12])
-                    .style(theme::pill_button_style(dark, false))
-                    .on_press(Message::ToggleLinuxTrayNow),
-                    button(text("Change").size(12))
+                let tray_running = lekhani_settings::is_linux_tray_running();
+                let fcitx_active = self.platform_diag.active_ime.contains("Fcitx5");
+                let mut actions = row![].spacing(8);
+                if tray_running || !fcitx_active {
+                    actions = actions.push(
+                        button(
+                            text(if tray_running {
+                                "Stop Tray"
+                            } else {
+                                "Launch Tray"
+                            })
+                            .size(12),
+                        )
                         .padding([6, 12])
                         .style(theme::pill_button_style(dark, false))
-                        .on_press(Message::SelectTab(Tab::Layouts)),
-                ]
-                .spacing(8)
-                .into()
+                        .on_press(Message::ToggleLinuxTrayNow),
+                    );
+                }
+                actions
+                    .push(
+                        button(text("Change").size(12))
+                            .padding([6, 12])
+                            .style(theme::pill_button_style(dark, false))
+                            .on_press(Message::SelectTab(Tab::Layouts)),
+                    )
+                    .into()
             }
             #[cfg(target_os = "windows")]
             {

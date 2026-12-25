@@ -375,9 +375,14 @@ impl LekhaniSettingsApp {
                         ]
                         .align_y(Alignment::Center),
                         row![
-                            text("Start Lekhani Tray on Login")
-                                .size(14)
-                                .width(Length::Fill),
+                            column![
+                                text("Optional Standalone Tray").size(14),
+                                text("Not needed with Fcitx5 — use the Fcitx5 panel menu.")
+                                    .size(11)
+                                    .color(muted),
+                            ]
+                            .spacing(2)
+                            .width(Length::Fill),
                             button(
                                 text(if is_linux_tray_running() {
                                     "Stop Tray"
