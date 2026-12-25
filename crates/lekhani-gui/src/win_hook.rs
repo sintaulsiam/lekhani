@@ -3,13 +3,14 @@
 
 #![cfg(windows)]
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, GetKeyboardLayout, GetKeyboardState, SendInput, ToUnicodeEx, INPUT, INPUT_0,
-    INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_BACK, VK_CAPITAL,
+    GetKeyState, GetKeyboardLayout, GetKeyboardLayoutList, GetKeyboardState, RegisterHotKey,
+    SendInput, ToUnicodeEx, UnregisterHotKey, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_BACK, VK_CAPITAL,
     VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F12, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU,
     VK_OEM_1, VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_COMMA,
     VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN,
@@ -17,9 +18,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
-    SetWindowsHookExW, UnhookWindowsHookEx, EVENT_SYSTEM_FOREGROUND, HHOOK, KBDLLHOOKSTRUCT, MSG,
-    MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
+    PostMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx,
+    EVENT_SYSTEM_FOREGROUND, HHOOK, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL,
+    WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_HOTKEY, WM_INPUTLANGCHANGEREQUEST, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_USER,
 };
 
 use crate::win_candidate::CandidateWindow;
@@ -30,13 +32,267 @@ use lekhani_settings::{ConfigManager, LayoutManager};
 
 static BENGALI_ACTIVE: AtomicBool = AtomicBool::new(false);
 static HOOK_RUNNING: AtomicBool = AtomicBool::new(false);
+static PURE_TSF_RUNNING: AtomicBool = AtomicBool::new(false);
+static PURE_TSF_THREAD_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static TSF_ACTIVE_HWND: AtomicUsize = AtomicUsize::new(0);
+static LAST_EXTERNAL_HWND: AtomicUsize = AtomicUsize::new(0);
+static LAST_OS_SWITCH_REQUEST_MS: AtomicU64 = AtomicU64::new(0);
 static PREFER_TSF: AtomicBool = AtomicBool::new(true);
 // 0 = F12, 1 = Ctrl+Space, 2 = Shift+Space, 3 = Right Alt / AltGr
 static TOGGLE_KEY_MODE: AtomicU8 = AtomicU8::new(0);
 
+const WM_LEKHANI_REBIND_HOTKEYS: u32 = WM_USER + 77;
+const HOTKEY_ID_TOGGLE: i32 = 1;
+const HOTKEY_ID_CYCLE_CTRL: i32 = 2;
+const HOTKEY_ID_CYCLE_SHIFT: i32 = 3;
+const HOTKEY_ID_TOGGLE_ALT: i32 = 4;
+
+pub fn is_hook_running() -> bool {
+    HOOK_RUNNING.load(Ordering::SeqCst)
+}
+
+/// Commit candidate `idx` (0..5) inside the active TSF composition by sending synthetic `Ctrl+(1+idx)`.
+pub fn send_tsf_candidate_pick(idx: usize) {
+    if idx < 5 {
+        inject_vk_tap(0x31 + idx as u16, true);
+    }
+}
+
+#[inline]
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn find_hkl(want_bengali: bool) -> isize {
+    unsafe {
+        let count = GetKeyboardLayoutList(0, std::ptr::null_mut());
+        if count <= 0 {
+            return if want_bengali { 0x0845_0845 } else { 0x0409_0409 };
+        }
+        let mut hkls = vec![std::ptr::null_mut(); count as usize];
+        let got = GetKeyboardLayoutList(count, hkls.as_mut_ptr());
+        let mut fallback: isize = 0;
+        for hkl in hkls.into_iter().take(got.max(0) as usize) {
+            let val = hkl as isize;
+            let lang = (val as usize) & 0xFFFF;
+            if want_bengali {
+                if lang == 0x0845 {
+                    return val;
+                }
+            } else {
+                if lang == 0x0409 {
+                    return val;
+                }
+                if lang != 0x0845 && fallback == 0 {
+                    fallback = val;
+                }
+            }
+        }
+        if fallback != 0 {
+            fallback
+        } else if want_bengali {
+            0
+        } else {
+            0x0409_0409
+        }
+    }
+}
+
+/// Ask Windows to switch the active OS input language between English and Lekhani (Bangla - BD)
+/// using the same `ITfInputProcessorProfileMgr::ActivateProfile` API that `Win+Space` uses,
+/// falling back to `WM_INPUTLANGCHANGEREQUEST` on the foreground window if COM activation fails.
+pub fn request_os_input_language(want_bengali: bool) -> bool {
+    #[repr(C)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+    impl Guid {
+        const fn from_u128(v: u128) -> Self {
+            Self {
+                data1: (v >> 96) as u32,
+                data2: (v >> 80) as u16,
+                data3: (v >> 64) as u16,
+                data4: (v as u64).to_be_bytes(),
+            }
+        }
+    }
+    #[repr(C)]
+    struct IUnknownVtbl {
+        _qi: usize,
+        _add_ref: usize,
+        release: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32,
+    }
+    #[repr(C)]
+    struct ProfileMgrVtbl {
+        parent: IUnknownVtbl,
+        activate_profile: unsafe extern "system" fn(
+            *mut std::ffi::c_void,
+            u32,
+            u16,
+            *const Guid,
+            *const Guid,
+            isize,
+            u32,
+        ) -> i32,
+    }
+    extern "system" {
+        fn CoInitializeEx(pv_reserved: *mut std::ffi::c_void, dw_co_init: u32) -> i32;
+        fn CoUninitialize();
+        fn CoCreateInstance(
+            rclsid: *const Guid,
+            p_unk_outer: *mut std::ffi::c_void,
+            dw_cls_context: u32,
+            riid: *const Guid,
+            ppv: *mut *mut std::ffi::c_void,
+        ) -> i32;
+    }
+
+    const S_OK: i32 = 0;
+    const S_FALSE: i32 = 1;
+    const COINIT_APARTMENTTHREADED: u32 = 2;
+    const CLSCTX_INPROC_SERVER: u32 = 1;
+    const TF_PROFILETYPE_INPUTPROCESSOR: u32 = 1;
+    const TF_PROFILETYPE_KEYBOARDLAYOUT: u32 = 2;
+    const TF_IPPMF_FORSESSION: u32 = 0x2000_0000;
+    const LANGID_BENGALI_BD: u16 = 0x0845;
+    const CLSID_TF_PROFILES: Guid = Guid::from_u128(0x33c53a50_f456_4884_b049_85fd643ecfed);
+    const IID_ITF_PROFILE_MGR: Guid = Guid::from_u128(0x71c6e74c_0f28_11d8_a82a_00065b84435c);
+    const CLSID_LEKHANI_TIP: Guid = Guid::from_u128(0x7c149b90_d82a_4d7f_8bc2_d9a3e4e81a25);
+    const GUID_LEKHANI_PROFILE: Guid = Guid::from_u128(0x9b24d980_a4d2_475c_9a81_a6b4628df801);
+    const GUID_ZERO: Guid = Guid::from_u128(0);
+
+    let target_hkl = find_hkl(want_bengali);
+    let target_hwnd = unsafe {
+        let fg = GetForegroundWindow();
+        if is_external_hwnd(fg) {
+            LAST_EXTERNAL_HWND.store(fg as usize, Ordering::Relaxed);
+            fg
+        } else {
+            LAST_EXTERNAL_HWND.load(Ordering::Relaxed) as windows_sys::Win32::Foundation::HWND
+        }
+    };
+    LAST_OS_SWITCH_REQUEST_MS.store(now_ms(), Ordering::Relaxed);
+
+    let mut switched = false;
+    unsafe {
+        let hr_init = CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED);
+        let need_uninit = hr_init == S_OK || hr_init == S_FALSE;
+        let mut mgr: *mut std::ffi::c_void = std::ptr::null_mut();
+        if CoCreateInstance(
+            &CLSID_TF_PROFILES,
+            std::ptr::null_mut(),
+            CLSCTX_INPROC_SERVER,
+            &IID_ITF_PROFILE_MGR,
+            &mut mgr,
+        ) == S_OK
+            && !mgr.is_null()
+        {
+            let vtbl = *(mgr as *const *const ProfileMgrVtbl);
+            let hr = if want_bengali {
+                ((*vtbl).activate_profile)(
+                    mgr,
+                    TF_PROFILETYPE_INPUTPROCESSOR,
+                    LANGID_BENGALI_BD,
+                    &CLSID_LEKHANI_TIP,
+                    &GUID_LEKHANI_PROFILE,
+                    0,
+                    TF_IPPMF_FORSESSION,
+                )
+            } else {
+                let en_hkl = if target_hkl != 0 {
+                    target_hkl
+                } else {
+                    0x0409_0409
+                };
+                let en_lang = ((en_hkl as usize) & 0xFFFF) as u16;
+                ((*vtbl).activate_profile)(
+                    mgr,
+                    TF_PROFILETYPE_KEYBOARDLAYOUT,
+                    en_lang,
+                    &GUID_ZERO,
+                    &GUID_ZERO,
+                    en_hkl,
+                    TF_IPPMF_FORSESSION,
+                )
+            };
+            ((*vtbl).parent.release)(mgr);
+            if hr == S_OK {
+                switched = true;
+            }
+        }
+        if need_uninit {
+            CoUninitialize();
+        }
+
+        // Also notify the target foreground window directly for Win32/legacy controls.
+        if !target_hwnd.is_null() && target_hkl != 0 {
+            let posted = PostMessageW(target_hwnd, WM_INPUTLANGCHANGEREQUEST, 0, target_hkl) != 0;
+            switched = switched || posted;
+        }
+    }
+    switched
+}
+
+/// Sync the Topbar/Tray/internal mode immediately from the foreground app's real Windows HKL.
+pub fn sync_mode_from_os_hkl() {
+    if !PREFER_TSF.load(Ordering::Relaxed) {
+        return;
+    }
+    // Brief grace window after we ourselves requested an async WM_INPUTLANGCHANGEREQUEST.
+    let last_req = LAST_OS_SWITCH_REQUEST_MS.load(Ordering::Relaxed);
+    if last_req != 0 && now_ms().saturating_sub(last_req) < 400 {
+        return;
+    }
+    let fg = unsafe { GetForegroundWindow() };
+    if !is_external_hwnd(fg) {
+        return;
+    }
+    LAST_EXTERNAL_HWND.store(fg as usize, Ordering::Relaxed);
+    let os_bengali = unsafe {
+        let tid = GetWindowThreadProcessId(fg, std::ptr::null_mut());
+        let hkl = GetKeyboardLayout(tid) as usize;
+        (hkl & 0xFFFF) == 0x0845
+    };
+    if os_bengali == BENGALI_ACTIVE.load(Ordering::SeqCst) {
+        return;
+    }
+    BENGALI_ACTIVE.store(os_bengali, Ordering::SeqCst);
+    let mut layout_name = String::new();
+    if let Ok(mut guard) = HOOK_STATE.lock() {
+        if let Some(ref mut state) = *guard {
+            state.reset();
+            layout_name = state.active_layout_name.clone();
+            if let Some(ref tray) = state.tray {
+                tray.set_bengali_active(os_bengali, &layout_name);
+            }
+        }
+    }
+    if let Ok(guard) = MODE_CALLBACK.lock() {
+        if let Some(ref cb) = *guard {
+            cb(os_bengali, &layout_name);
+        }
+    }
+}
+
 pub fn set_tsf_active_hwnd(hwnd: usize) {
     TSF_ACTIVE_HWND.store(hwnd, Ordering::Relaxed);
+}
+
+pub fn clear_tsf_active_hwnd_if_not_foreground() {
+    let cur = TSF_ACTIVE_HWND.load(Ordering::Relaxed);
+    if cur == 0 {
+        return;
+    }
+    let fg = unsafe { GetForegroundWindow() as usize };
+    if fg == 0 || fg == cur {
+        TSF_ACTIVE_HWND.store(0, Ordering::Relaxed);
+    }
 }
 
 fn is_live_tsf_foreground() -> bool {
@@ -47,9 +303,7 @@ fn is_live_tsf_foreground() -> bool {
     if tsf_hwnd == 0 {
         return false;
     }
-    unsafe {
-        windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() as usize == tsf_hwnd
-    }
+    unsafe { GetForegroundWindow() as usize == tsf_hwnd }
 }
 
 fn encode_toggle_key(s: &str) -> u8 {
@@ -273,7 +527,10 @@ pub fn is_bengali_active() -> bool {
 }
 
 pub fn set_bengali_mode_external(active: bool, layout_name: &str) {
-    BENGALI_ACTIVE.store(active, Ordering::SeqCst);
+    let changed = BENGALI_ACTIVE.swap(active, Ordering::SeqCst) != active;
+    if changed {
+        LAST_OS_SWITCH_REQUEST_MS.store(now_ms(), Ordering::Relaxed);
+    }
     if !HOOK_RUNNING.load(Ordering::SeqCst) {
         if let Ok(guard) = MODE_CALLBACK.lock() {
             if let Some(ref cb) = *guard {
@@ -284,17 +541,20 @@ pub fn set_bengali_mode_external(active: bool, layout_name: &str) {
 }
 
 pub fn toggle_bengali_mode() {
-    if !HOOK_RUNNING.load(Ordering::SeqCst) || is_live_tsf_foreground() {
-        // In TSF-owned window, toggle active TSF context via F12 (Topbar uses WS_EX_NOACTIVATE).
-        inject_vk_tap(VK_F12, false);
-        return;
-    }
     let new_state = !BENGALI_ACTIVE.load(Ordering::SeqCst);
     set_bengali_mode(new_state);
 }
 
 pub fn set_bengali_mode(active: bool) {
     BENGALI_ACTIVE.store(active, Ordering::SeqCst);
+    if PREFER_TSF.load(Ordering::Relaxed) {
+        let _ = request_os_input_language(active);
+    }
+    let _ = lekhani_settings::write_shared_ime_state(
+        Some(active),
+        false,
+        lekhani_settings::SHARED_STATE_SOURCE_GUI,
+    );
 
     let mut layout_name = String::new();
     if let Ok(mut guard) = HOOK_STATE.lock() {
@@ -308,9 +568,11 @@ pub fn set_bengali_mode(active: bool) {
                 }
             }
             state.reset();
-            let fg = unsafe { GetForegroundWindow() };
-            if is_external_hwnd(fg) {
-                state.window_modes.insert(fg as usize, active);
+            if !PREFER_TSF.load(Ordering::Relaxed) {
+                let fg = unsafe { GetForegroundWindow() };
+                if is_external_hwnd(fg) {
+                    state.window_modes.insert(fg as usize, active);
+                }
             }
             layout_name = state.active_layout_name.clone();
             let show_osd = state.config_mgr.config.general.show_osd;
@@ -338,6 +600,11 @@ pub fn set_bengali_mode(active: bool) {
 
 pub fn update_active_layout(name: &str) {
     let active = BENGALI_ACTIVE.load(Ordering::SeqCst);
+    let _ = lekhani_settings::write_shared_ime_state(
+        Some(active),
+        true,
+        lekhani_settings::SHARED_STATE_SOURCE_GUI,
+    );
     if let Ok(mut guard) = HOOK_STATE.lock() {
         if let Some(ref mut state) = *guard {
             state.set_layout(name);
@@ -378,6 +645,14 @@ pub fn cycle_layout() -> Option<String> {
     }
 
     if let Some(ref layout) = next_layout {
+        let _ = lekhani_settings::write_shared_ime_state(
+            Some(true),
+            true,
+            lekhani_settings::SHARED_STATE_SOURCE_GUI,
+        );
+        if PREFER_TSF.load(Ordering::Relaxed) {
+            let _ = request_os_input_language(true);
+        }
         if let Ok(guard) = MODE_CALLBACK.lock() {
             if let Some(ref cb) = *guard {
                 cb(true, layout);
@@ -415,10 +690,146 @@ pub fn reload_config() {
             );
         }
     }
+    let tid = PURE_TSF_THREAD_ID.load(Ordering::Relaxed);
+    if PURE_TSF_RUNNING.load(Ordering::Relaxed) && tid != 0 {
+        unsafe {
+            PostThreadMessageW(tid, WM_LEKHANI_REBIND_HOTKEYS, 0, 0);
+        }
+    }
+}
+
+unsafe fn unregister_tsf_hotkeys() {
+    UnregisterHotKey(0 as _, HOTKEY_ID_TOGGLE);
+    UnregisterHotKey(0 as _, HOTKEY_ID_TOGGLE_ALT);
+    UnregisterHotKey(0 as _, HOTKEY_ID_CYCLE_CTRL);
+    UnregisterHotKey(0 as _, HOTKEY_ID_CYCLE_SHIFT);
+}
+
+unsafe fn register_tsf_hotkeys(mode: u8) {
+    unregister_tsf_hotkeys();
+    // Primary F12 toggle + optional secondary toggle from settings (zero WH_KEYBOARD_LL hook!)
+    let _ = RegisterHotKey(0 as _, HOTKEY_ID_TOGGLE, MOD_NOREPEAT, VK_F12 as u32);
+    match mode {
+        2 => {
+            let _ = RegisterHotKey(
+                0 as _,
+                HOTKEY_ID_TOGGLE_ALT,
+                MOD_SHIFT | MOD_NOREPEAT,
+                VK_SPACE as u32,
+            );
+        }
+        _ => {
+            let _ = RegisterHotKey(
+                0 as _,
+                HOTKEY_ID_TOGGLE_ALT,
+                MOD_CONTROL | MOD_NOREPEAT,
+                VK_SPACE as u32,
+            );
+        }
+    }
+    let _ = RegisterHotKey(
+        0 as _,
+        HOTKEY_ID_CYCLE_CTRL,
+        MOD_CONTROL | MOD_NOREPEAT,
+        VK_F12 as u32,
+    );
+    let _ = RegisterHotKey(
+        0 as _,
+        HOTKEY_ID_CYCLE_SHIFT,
+        MOD_SHIFT | MOD_NOREPEAT,
+        VK_F12 as u32,
+    );
+}
+
+/// Pure TSF shell mode: zero `WH_KEYBOARD_LL` / `WH_MOUSE_LL` hooks.
+/// Uses `RegisterHotKey` for global toggle/layout hotkeys and `EVENT_SYSTEM_FOREGROUND`
+/// for instant OS HKL sync, so Windows `Win+Space` / TSF is the single typing owner.
+pub fn spawn_pure_tsf_shell(initial_layout: String, tray: Option<Arc<WindowsTray>>) {
+    if PURE_TSF_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    HOOK_RUNNING.store(false, Ordering::SeqCst);
+    PREFER_TSF.store(true, Ordering::Relaxed);
+    let cand_win = CandidateWindow::ensure_global();
+    let osd_win = OsdWindow::ensure_global();
+    {
+        let mut state = HookState::new(initial_layout);
+        TOGGLE_KEY_MODE.store(
+            encode_toggle_key(&state.config_mgr.config.general.toggle_key),
+            Ordering::Relaxed,
+        );
+        state.tray = tray;
+        state.candidate_win = cand_win;
+        state.osd_win = osd_win;
+        let mut guard = HOOK_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(state);
+    }
+
+    std::thread::spawn(|| unsafe {
+        extern "system" {
+            fn GetCurrentThreadId() -> u32;
+        }
+        let tid = GetCurrentThreadId();
+        PURE_TSF_THREAD_ID.store(tid, Ordering::Relaxed);
+
+        let focus_hook = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            0 as _,
+            Some(win_event_foreground_proc),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        );
+
+        register_tsf_hotkeys(TOGGLE_KEY_MODE.load(Ordering::Relaxed));
+        sync_mode_from_os_hkl();
+        tracing::info!("Pure TSF shell mode active (no low-level keyboard/mouse hooks)");
+
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, 0 as _, 0, 0) > 0 {
+            match msg.message {
+                WM_HOTKEY => {
+                    match msg.wParam as i32 {
+                        HOTKEY_ID_TOGGLE | HOTKEY_ID_TOGGLE_ALT => {
+                            toggle_bengali_mode();
+                        }
+                        HOTKEY_ID_CYCLE_CTRL | HOTKEY_ID_CYCLE_SHIFT => {
+                            cycle_layout();
+                        }
+                        _ => {}
+                    }
+                }
+                WM_LEKHANI_REBIND_HOTKEYS => {
+                    register_tsf_hotkeys(TOGGLE_KEY_MODE.load(Ordering::Relaxed));
+                }
+                _ => {
+                    DispatchMessageW(&msg);
+                }
+            }
+        }
+
+        unregister_tsf_hotkeys();
+        if focus_hook != 0 as _ {
+            UnhookWinEvent(focus_hook);
+        }
+        PURE_TSF_THREAD_ID.store(0, Ordering::Relaxed);
+        PURE_TSF_RUNNING.store(false, Ordering::SeqCst);
+    });
 }
 
 pub fn flush_and_shutdown() {
     let was_running = HOOK_RUNNING.swap(false, Ordering::SeqCst);
+    let was_pure_tsf = PURE_TSF_RUNNING.swap(false, Ordering::SeqCst);
+    if was_pure_tsf {
+        let tid = PURE_TSF_THREAD_ID.swap(0, Ordering::Relaxed);
+        if tid != 0 {
+            unsafe {
+                // WM_QUIT = 0x0012
+                PostThreadMessageW(tid, 0x0012, 0, 0);
+            }
+        }
+    }
     if let Ok(mut guard) = HOOK_STATE.lock() {
         if let Some(ref mut state) = *guard {
             state.flush_learned();
@@ -464,12 +875,13 @@ fn inject_vk_tap(vk: u16, with_ctrl: bool) {
         });
     };
     if with_ctrl {
-        push_key(&mut inputs, VK_CONTROL, 0);
+        // Use VK_LCONTROL so GetKeyState(VK_LCONTROL) in TSF's read_key_mods() sees Ctrl held.
+        push_key(&mut inputs, VK_LCONTROL, 0);
     }
     push_key(&mut inputs, vk, 0);
     push_key(&mut inputs, vk, KEYEVENTF_KEYUP);
     if with_ctrl {
-        push_key(&mut inputs, VK_CONTROL, KEYEVENTF_KEYUP);
+        push_key(&mut inputs, VK_LCONTROL, KEYEVENTF_KEYUP);
     }
     unsafe {
         windows_sys::Win32::UI::Input::KeyboardAndMouse::SendInput(
@@ -594,6 +1006,9 @@ unsafe extern "system" fn win_event_foreground_proc(
 ) {
     crate::win_candidate::clear_mouse_click();
     crate::win_topbar::dismiss_dropdown();
+    if is_external_hwnd(hwnd) {
+        LAST_EXTERNAL_HWND.store(hwnd as usize, Ordering::Relaxed);
+    }
     let mut mode_sync: Option<(bool, String)> = None;
     if let Ok(mut guard) = HOOK_STATE.lock() {
         if let Some(ref mut state) = *guard {
@@ -605,15 +1020,28 @@ unsafe extern "system" fn win_event_foreground_proc(
                     win.hide();
                 }
             }
-            if state
+            if PREFER_TSF.load(Ordering::Relaxed) && is_external_hwnd(hwnd) {
+                let os_bengali = {
+                    let tid = GetWindowThreadProcessId(hwnd, std::ptr::null_mut());
+                    let hkl = GetKeyboardLayout(tid) as usize;
+                    (hkl & 0xFFFF) == 0x0845
+                };
+                if os_bengali != BENGALI_ACTIVE.load(Ordering::SeqCst) {
+                    BENGALI_ACTIVE.store(os_bengali, Ordering::SeqCst);
+                    state.reset();
+                    let layout_name = state.active_layout_name.clone();
+                    if let Some(ref tray) = state.tray {
+                        tray.set_bengali_active(os_bengali, &layout_name);
+                    }
+                    mode_sync = Some((os_bengali, layout_name));
+                }
+            } else if state
                 .config_mgr
                 .config
                 .platform
                 .windows
                 .remember_window_mode
                 && is_external_hwnd(hwnd)
-                && !(PREFER_TSF.load(Ordering::Relaxed)
-                    && hwnd as usize == TSF_ACTIVE_HWND.load(Ordering::Relaxed))
             {
                 let target_active = *state.window_modes.get(&(hwnd as usize)).unwrap_or(&false);
                 if target_active != BENGALI_ACTIVE.load(Ordering::SeqCst) {

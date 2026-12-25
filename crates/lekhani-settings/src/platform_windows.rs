@@ -11,6 +11,131 @@ pub const WINDOWS_GUI_MUTEX: &str = "Local\\LekhaniGuiSingleton\0";
 pub const WINDOWS_GUI_EXIT_EVENT: &str = "Local\\LekhaniGuiExitEvent\0";
 pub const WINDOWS_TSF_IPC_WINDOW: &str = "LekhaniCandidateIpc\0";
 pub const WINDOWS_TSF_IPC_MAGIC: usize = 0x4C4B_5453; // 'LKTS'
+pub const WINDOWS_SHARED_STATE_NAME: &str = "Local\\LekhaniSharedStateV1\0";
+pub const SHARED_STATE_SOURCE_GUI: u32 = 1;
+pub const SHARED_STATE_SOURCE_TSF: u32 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SharedImeStateSnapshot {
+    pub version: u32,
+    pub bengali_active: bool,
+    pub layout_seq: u32,
+    pub source: u32,
+}
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+struct SharedImeStateRaw {
+    version: std::sync::atomic::AtomicU32,
+    bengali_active: std::sync::atomic::AtomicU32,
+    layout_seq: std::sync::atomic::AtomicU32,
+    source: std::sync::atomic::AtomicU32,
+}
+
+#[cfg(target_os = "windows")]
+fn shared_state_ptr() -> Option<*const SharedImeStateRaw> {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Memory::{
+        CreateFileMappingW, MapViewOfFile, FILE_MAP_ALL_ACCESS, PAGE_READWRITE,
+    };
+
+    static MAPPED: OnceLock<usize> = OnceLock::new();
+    let addr = *MAPPED.get_or_init(|| {
+        let name: Vec<u16> = WINDOWS_SHARED_STATE_NAME.encode_utf16().collect();
+        let size = std::mem::size_of::<SharedImeStateRaw>() as u32;
+        unsafe {
+            let h = CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                std::ptr::null(),
+                PAGE_READWRITE,
+                0,
+                size,
+                name.as_ptr(),
+            );
+            if h.is_null() {
+                return 0;
+            }
+            let view = MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, size as usize);
+            // Keep mapping handle leaked intentionally for process lifetime? No:
+            // On Windows, closing the section handle keeps the mapped view valid until UnmapViewOfFile.
+            CloseHandle(h);
+            view.Value as usize
+        }
+    });
+    if addr == 0 {
+        None
+    } else {
+        Some(addr as *const SharedImeStateRaw)
+    }
+}
+
+/// Read the cross-process shared IME mode state (lock-free, ~2 ns on Windows).
+pub fn read_shared_ime_state() -> Option<SharedImeStateSnapshot> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::sync::atomic::Ordering;
+        let ptr = shared_state_ptr()?;
+        unsafe {
+            let s = &*ptr;
+            let version = s.version.load(Ordering::Acquire);
+            if version == 0 {
+                return None;
+            }
+            Some(SharedImeStateSnapshot {
+                version,
+                bengali_active: s.bengali_active.load(Ordering::Relaxed) != 0,
+                layout_seq: s.layout_seq.load(Ordering::Relaxed),
+                source: s.source.load(Ordering::Relaxed),
+            })
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
+/// Update the cross-process shared IME mode state and return the new snapshot.
+pub fn write_shared_ime_state(
+    bengali_active: Option<bool>,
+    bump_layout: bool,
+    source: u32,
+) -> Option<SharedImeStateSnapshot> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::sync::atomic::Ordering;
+        let ptr = shared_state_ptr()?;
+        unsafe {
+            let s = &*ptr;
+            let next_active = if let Some(active) = bengali_active {
+                s.bengali_active
+                    .store(if active { 1 } else { 0 }, Ordering::Relaxed);
+                active
+            } else {
+                s.bengali_active.load(Ordering::Relaxed) != 0
+            };
+            let layout_seq = if bump_layout {
+                s.layout_seq.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
+            } else {
+                s.layout_seq.load(Ordering::Relaxed)
+            };
+            s.source.store(source, Ordering::Relaxed);
+            let version = s.version.fetch_add(1, Ordering::Release).wrapping_add(1);
+            Some(SharedImeStateSnapshot {
+                version,
+                bengali_active: next_active,
+                layout_seq,
+                source,
+            })
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (bengali_active, bump_layout, source);
+        None
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind")]

@@ -257,9 +257,14 @@ fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std:
         win_topbar::update_topbar_status(active, layout_name);
     }));
 
-    // Always install the compatibility/fallback hook so Ctrl+Space, F12, and non-TSF / ENG windows
-    // work immediately; when live TSF owns the active foreground window, the hook yields keys to TSF.
-    win_hook::spawn_windows_hook(current_layout.clone(), win_tray_handle.clone());
+    // Strictly mutually exclusive engines so hook and TSF never collide:
+    // - prefer_tsf = true  -> Pure TSF shell (RegisterHotKey + EVENT_SYSTEM_FOREGROUND, NO keyboard hook)
+    // - prefer_tsf = false -> Standalone Compatibility Hook (Avro-style WH_KEYBOARD_LL)
+    if config_mgr.config.platform.windows.prefer_tsf {
+        win_hook::spawn_pure_tsf_shell(current_layout.clone(), win_tray_handle.clone());
+    } else {
+        win_hook::spawn_windows_hook(current_layout.clone(), win_tray_handle.clone());
+    }
 
     while !WINDOWS_EXIT_REQUESTED.load(Ordering::SeqCst) {
         if !exit_event.is_null() {

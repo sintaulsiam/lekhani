@@ -45,6 +45,8 @@ const TOOLTIP_TIMER_ID: usize = 0x2001;
 const TOOLTIP_DELAY_MS: u32 = 300;
 const IDLE_DIM_TIMER_ID: usize = 0x2002;
 const IDLE_DIM_DELAY_MS: u32 = 4500;
+const HKL_SYNC_TIMER_ID: usize = 0x2003;
+const HKL_SYNC_INTERVAL_MS: u32 = 100;
 const TOPBAR_ALPHA_ACTIVE: u8 = 255;
 const TOPBAR_ALPHA_DIMMED: u8 = 175;
 static LAST_TOPBAR_ALPHA: AtomicU8 = AtomicU8::new(TOPBAR_ALPHA_ACTIVE);
@@ -2449,6 +2451,8 @@ unsafe extern "system" fn topbar_wnd_proc(
                 if hover != TopbarZone::None {
                     show_tooltip_for_zone(hwnd, hover);
                 }
+            } else if wparam == HKL_SYNC_TIMER_ID {
+                crate::win_hook::sync_mode_from_os_hkl();
             } else if wparam == IDLE_DIM_TIMER_ID {
                 KillTimer(hwnd, IDLE_DIM_TIMER_ID);
                 let (dragging, hovering) = {
@@ -2841,6 +2845,7 @@ pub fn spawn_windows_topbar(initial_layout: String, initial_visible: bool) {
         );
 
         *TOPBAR_HWND.lock().unwrap_or_else(|e| e.into_inner()) = Some(hwnd as usize);
+        SetTimer(hwnd, HKL_SYNC_TIMER_ID, HKL_SYNC_INTERVAL_MS, None);
 
         if TOPBAR_VISIBLE.load(Ordering::SeqCst) {
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);

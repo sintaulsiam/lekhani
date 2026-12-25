@@ -1512,11 +1512,11 @@ unsafe extern "system" fn candidate_wnd_proc(
                             }
                             lekhani_settings::TsfIpcMessage::CandidateSelected { .. } => {}
                             lekhani_settings::TsfIpcMessage::TipFocus { fg_hwnd, active } => {
-                                crate::win_hook::set_tsf_active_hwnd(if active {
-                                    fg_hwnd
+                                if active && fg_hwnd != 0 {
+                                    crate::win_hook::set_tsf_active_hwnd(fg_hwnd);
                                 } else {
-                                    0
-                                });
+                                    crate::win_hook::clear_tsf_active_hwnd_if_not_foreground();
+                                }
                             }
                         }
                         return 1;
@@ -1545,7 +1545,11 @@ unsafe extern "system" fn candidate_wnd_proc(
             };
 
             if let Some(idx) = cand_idx {
-                crate::win_hook::commit_candidate_by_index(idx);
+                if crate::win_hook::is_hook_running() {
+                    crate::win_hook::commit_candidate_by_index(idx);
+                } else {
+                    crate::win_hook::send_tsf_candidate_pick(idx);
+                }
             }
             0
         }
