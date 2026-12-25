@@ -33,6 +33,19 @@ use guid::{guid_eq, CLSID_LEKHANI_TIP};
 #[cfg(windows)]
 static mut DLL_INSTANCE: HMODULE = 0 as _;
 
+/// Return the directory containing `lekhani_tsf.dll` (not the host process exe).
+#[cfg(windows)]
+pub(crate) fn dll_dir() -> Option<std::path::PathBuf> {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
+    let mut buf = [0u16; 1024];
+    let len = unsafe { GetModuleFileNameW(DLL_INSTANCE as _, buf.as_mut_ptr(), buf.len() as u32) };
+    if len == 0 {
+        return None;
+    }
+    let full = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
+    full.parent().map(|p| p.to_path_buf())
+}
+
 /// Windows DLL entrypoint called by the OS loader.
 ///
 /// # Safety

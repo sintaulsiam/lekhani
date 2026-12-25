@@ -20,27 +20,29 @@ pub const CLASS_E_NOAGGREGATION: HRESULT = 0x80040110_u32 as i32;
 pub const IID_IUNKNOWN: GUID = GUID::from_u128(0x00000000_0000_0000_c000_000000000046);
 pub const IID_ICLASSFACTORY: GUID = GUID::from_u128(0x00000001_0000_0000_c000_000000000046);
 
-// TSF Interface IIDs (verified against Windows SDK / windows-0.62 metadata)
+// TSF Interface IIDs (verified against windows-0.52.0 Win32::UI::TextServices)
 pub const IID_ITFTEXTINPUTPROCESSOR: GUID = GUID::from_u128(0xaa80e7f7_2021_11d2_93e0_0060b067b86e);
 pub const IID_ITFTEXTINPUTPROCESSOREX: GUID =
-    GUID::from_u128(0xa99b7b7e_0c8d_44db_8892_1084227f2c20);
-pub const IID_ITFKEYEVENTSINK: GUID = GUID::from_u128(0x3d61bf11_acff_428f_a87f_9007357d6457);
-pub const IID_ITFCOMPOSITIONSINK: GUID = GUID::from_u128(0xd7540241_f9a1_4364_befc_dbcd2c4395b7);
+    GUID::from_u128(0x6e4e2102_f9cd_433d_b496_303ce03a6507);
+pub const IID_ITFKEYEVENTSINK: GUID = GUID::from_u128(0xaa80e7f5_2021_11d2_93e0_0060b067b86e);
+pub const IID_ITFCOMPOSITIONSINK: GUID = GUID::from_u128(0xa781718c_579a_4b15_a280_32b8577acc5e);
 pub const IID_ITFTHREADMGREVENTSINK: GUID = GUID::from_u128(0xaa80e80e_2021_11d2_93e0_0060b067b86e);
-pub const IID_ITFTHREADMGR: GUID = GUID::from_u128(0xaa80e7f0_2021_11d2_93e0_0060b067b86e);
-pub const IID_ITFKEYSTROKEMGR: GUID = GUID::from_u128(0xaaa274aa_2020_11d2_93e0_0060b067b86e);
+pub const IID_ITFTHREADMGR: GUID = GUID::from_u128(0xaa80e801_2021_11d2_93e0_0060b067b86e);
+pub const IID_ITFKEYSTROKEMGR: GUID = GUID::from_u128(0xaa80e7f0_2021_11d2_93e0_0060b067b86e);
 pub const IID_ITFCONTEXT: GUID = GUID::from_u128(0xaa80e7fd_2021_11d2_93e0_0060b067b86e);
 pub const IID_ITFCONTEXTVIEW: GUID = GUID::from_u128(0x2433bf8e_0f9b_435c_ba2c_180611978c30);
 pub const IID_ITFSOURCE: GUID = GUID::from_u128(0x4ea48a35_60ae_446f_8fd6_e6a8d82459f7);
 pub const IID_ITFTEXTLAYOUTSINK: GUID = GUID::from_u128(0x2af2d06a_dd5b_4927_a0b4_54f19c91fade);
 pub const IID_ITFEDITSESSION: GUID = GUID::from_u128(0xaa80e803_2021_11d2_93e0_0060b067b86e);
 pub const IID_ITFRANGE: GUID = GUID::from_u128(0xaa80e7ff_2021_11d2_93e0_0060b067b86e);
-pub const IID_ITFCOMPOSITION: GUID = GUID::from_u128(0x20168d11_5a76_4a5b_a61b_2577314b55e3);
+pub const IID_ITFCOMPOSITION: GUID = GUID::from_u128(0x20168d64_5a8f_4a5a_b7bd_cfa29f4d0fd9);
 pub const IID_ITFCONTEXTCOMPOSITION: GUID = GUID::from_u128(0xd40c8aae_ac92_4fc7_9a11_0ee0e23aa39b);
-pub const IID_ITFINSERTATSELECTION: GUID = GUID::from_u128(0x55ce4538_a6f4_41b1_a753_367322c6db55);
+pub const IID_ITFINSERTATSELECTION: GUID = GUID::from_u128(0x55ce16ba_3014_41c1_9ceb_fade1446ac6c);
 pub const IID_ITFINPUTPROCESSORPROFILES: GUID =
     GUID::from_u128(0x1f02b6c5_7842_4ee6_8a0b_9a24183a95ca);
 pub const IID_ITFCATEGORYMGR: GUID = GUID::from_u128(0xc3acefb5_f69d_4905_938f_fcadcf4be830);
+pub const IID_ITFINPUTPROCESSORPROFILEMGR: GUID =
+    GUID::from_u128(0x71c6e74c_0f28_11d8_a82a_00065b84435c);
 
 // TSF Capability Category GUIDs
 pub const GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT: GUID =
@@ -92,9 +94,9 @@ pub struct ITfKeyEventSinkVtbl {
     pub OnSetFocus: unsafe extern "system" fn(*mut c_void, BOOL) -> HRESULT,
     pub OnTestKeyDown:
         unsafe extern "system" fn(*mut c_void, *mut c_void, WPARAM, LPARAM, *mut BOOL) -> HRESULT,
-    pub OnKeyDown:
-        unsafe extern "system" fn(*mut c_void, *mut c_void, WPARAM, LPARAM, *mut BOOL) -> HRESULT,
     pub OnTestKeyUp:
+        unsafe extern "system" fn(*mut c_void, *mut c_void, WPARAM, LPARAM, *mut BOOL) -> HRESULT,
+    pub OnKeyDown:
         unsafe extern "system" fn(*mut c_void, *mut c_void, WPARAM, LPARAM, *mut BOOL) -> HRESULT,
     pub OnKeyUp:
         unsafe extern "system" fn(*mut c_void, *mut c_void, WPARAM, LPARAM, *mut BOOL) -> HRESULT,
@@ -315,6 +317,21 @@ pub struct ITfInputProcessorProfilesVtbl {
 }
 
 #[repr(C)]
+pub struct ITfInputProcessorProfileMgrVtbl {
+    pub parent: IUnknownVtbl,
+    pub ActivateProfile:
+        unsafe extern "system" fn(*mut c_void, u32, u16, *const GUID, *const GUID, HKL, u32) -> HRESULT,
+    pub DeactivateProfile:
+        unsafe extern "system" fn(*mut c_void, u32, u16, *const GUID, *const GUID, HKL, u32) -> HRESULT,
+    pub GetProfile: usize,
+    pub EnumProfiles: usize,
+    pub ReleaseInputProcessor: usize,
+    pub RegisterProfile: usize,
+    pub UnregisterProfile: usize,
+    pub GetActiveProfile: usize,
+}
+
+#[repr(C)]
 pub struct ITfCategoryMgrVtbl {
     pub parent: IUnknownVtbl,
     pub RegisterCategory:
@@ -330,6 +347,11 @@ pub const TF_ES_READWRITE: u32 = 0x6;
 pub const TF_IAS_NOQUERY: u32 = 0x1;
 pub const TF_DEFAULT_SELECTION: u32 = u32::MAX;
 pub const TF_ANCHOR_END: i32 = 1;
+pub const TF_AE_NONE: i32 = 0;
 pub const TF_AE_END: i32 = 2;
+pub const TF_ST_CORRECTION: u32 = 1;
 pub const TF_LC_CHANGE: i32 = 1;
 pub const TF_INVALID_COOKIE: u32 = u32::MAX;
+pub const TF_PROFILETYPE_KEYBOARDLAYOUT: u32 = 2;
+pub const TF_IPPMF_FORPROCESS: u32 = 0x1000_0000;
+pub const TF_IPPMF_FORSESSION: u32 = 0x2000_0000;

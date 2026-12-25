@@ -13,15 +13,15 @@ use windows_sys::core::{GUID, HRESULT};
 use windows_sys::Win32::Foundation::{BOOL, LPARAM, RECT, WPARAM};
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, GetKeyboardLayout, GetKeyboardState, ToUnicodeEx, VK_BACK, VK_CAPITAL, VK_CONTROL,
-    VK_DOWN, VK_ESCAPE, VK_F12, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_OEM_1,
-    VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_COMMA, VK_OEM_MINUS,
-    VK_OEM_PERIOD, VK_OEM_PLUS, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SHIFT,
-    VK_SPACE, VK_TAB, VK_UP,
+    GetKeyState, GetKeyboardLayout, GetKeyboardLayoutList, GetKeyboardState, ToUnicodeEx, VK_BACK,
+    VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F12, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN,
+    VK_MENU, VK_OEM_1, VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_COMMA,
+    VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN,
+    VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetForegroundWindow, GetWindowThreadProcessId, SendMessageTimeoutW,
-    SMTO_ABORTIFHUNG, SMTO_BLOCK, WM_COPYDATA,
+    FindWindowW, GetForegroundWindow, GetWindowThreadProcessId, PostMessageW, SendMessageTimeoutW,
+    SMTO_ABORTIFHUNG, SMTO_BLOCK, WM_COPYDATA, WM_INPUTLANGCHANGEREQUEST,
 };
 
 use crate::com::*;
@@ -34,28 +34,145 @@ use lekhani_settings::{ConfigManager, LayoutManager, TsfIpcMessage};
 struct SharedTipResources {
     config_mgr: ConfigManager,
     layout_mgr: LayoutManager,
-    session_template: InputSession,
+    session_template: Box<InputSession>,
 }
 
-static SHARED_RESOURCES: OnceLock<RwLock<SharedTipResources>> = OnceLock::new();
+static SHARED_RESOURCES: OnceLock<RwLock<Box<SharedTipResources>>> = OnceLock::new();
 
-fn get_shared_resources() -> &'static RwLock<SharedTipResources> {
-    SHARED_RESOURCES.get_or_init(|| {
-        let config_mgr = ConfigManager::new();
-        let mut layout_mgr = LayoutManager::new();
-        layout_mgr.discover_layouts(
-            ConfigManager::get_system_layout_dir(),
-            config_mgr.get_user_layout_dir(),
-        );
-        let active_name = config_mgr.config.general.active_layout.clone();
-        let session_template =
-            lekhani_settings::init_session_from_config(&config_mgr, &layout_mgr, &active_name);
-        RwLock::new(SharedTipResources {
-            config_mgr,
-            layout_mgr,
-            session_template,
-        })
+#[inline(never)]
+fn build_shared_resources() -> Box<SharedTipResources> {
+    if let Some(dir) = crate::dll_dir() {
+        lekhani_settings::set_system_base_dir(dir);
+    }
+    let config_mgr = ConfigManager::new();
+    let mut layout_mgr = LayoutManager::new();
+    layout_mgr.discover_layouts(
+        ConfigManager::get_system_layout_dir(),
+        config_mgr.get_user_layout_dir(),
+    );
+    let active_name = config_mgr.config.general.active_layout.clone();
+    let session_template = Box::new(lekhani_settings::init_session_from_config(
+        &config_mgr,
+        &layout_mgr,
+        &active_name,
+    ));
+    Box::new(SharedTipResources {
+        config_mgr,
+        layout_mgr,
+        session_template,
     })
+}
+
+fn get_shared_resources() -> &'static RwLock<Box<SharedTipResources>> {
+    SHARED_RESOURCES.get_or_init(|| {
+        // Host UI threads (Explorer.EXE, WindowsTerminal.exe) often have a 1 MB stack.
+        // Box<SharedTipResources> keeps OnceLock/RwLock/spawn frames tiny (~a few bytes),
+        // while the 8 MB worker thread safely runs unoptimized debug initialization.
+        let res = std::thread::Builder::new()
+            .name("lekhani-tsf-init".to_string())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(build_shared_resources)
+            .ok()
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_else(build_shared_resources);
+        RwLock::new(res)
+    })
+}
+
+fn fg_belongs_to_current_process(fg: usize) -> bool {
+    if fg == 0 {
+        return false;
+    }
+    unsafe {
+        extern "system" {
+            fn GetCurrentProcessId() -> u32;
+        }
+        let mut fg_pid: u32 = 0;
+        GetWindowThreadProcessId(fg as _, &mut fg_pid);
+        fg_pid != 0 && fg_pid == GetCurrentProcessId()
+    }
+}
+
+fn find_english_hkl() -> isize {
+    unsafe {
+        let count = GetKeyboardLayoutList(0, std::ptr::null_mut());
+        if count <= 0 {
+            return 0x0409_0409;
+        }
+        let mut hkls = vec![std::ptr::null_mut(); count as usize];
+        let got = GetKeyboardLayoutList(count, hkls.as_mut_ptr());
+        let mut fallback: isize = 0;
+        for hkl in hkls.into_iter().take(got.max(0) as usize) {
+            let val = hkl as isize;
+            let lang = (val as usize) & 0xFFFF;
+            if lang == 0x0409 {
+                return val;
+            }
+            if lang != 0x0845 && fallback == 0 {
+                fallback = val;
+            }
+        }
+        if fallback != 0 {
+            fallback
+        } else {
+            0x0409_0409
+        }
+    }
+}
+
+/// Ask Windows to switch the active input language back to English (US / first non-Bengali layout).
+/// Returns true if the switch request was accepted by TSF ProfileMgr or posted to the foreground HWND.
+fn switch_os_to_english() -> bool {
+    let target_hkl = find_english_hkl();
+    let target_lang = ((target_hkl as usize) & 0xFFFF) as u16;
+    let zero_guid = GUID::from_u128(0);
+    let mut switched = false;
+
+    unsafe {
+        extern "system" {
+            fn CoCreateInstance(
+                rclsid: *const GUID,
+                p_unk_outer: *mut c_void,
+                dw_cls_context: u32,
+                riid: *const GUID,
+                ppv: *mut *mut c_void,
+            ) -> HRESULT;
+        }
+        const CLSCTX_INPROC_SERVER: u32 = 1;
+        let mut mgr: *mut c_void = std::ptr::null_mut();
+        if CoCreateInstance(
+            &crate::guid::CLSID_TF_InputProcessorProfiles,
+            std::ptr::null_mut(),
+            CLSCTX_INPROC_SERVER,
+            &IID_ITFINPUTPROCESSORPROFILEMGR,
+            &mut mgr,
+        ) == S_OK
+            && !mgr.is_null()
+        {
+            let vtbl = *(mgr as *const *const ITfInputProcessorProfileMgrVtbl);
+            let hr = ((*vtbl).ActivateProfile)(
+                mgr,
+                TF_PROFILETYPE_KEYBOARDLAYOUT,
+                target_lang,
+                &zero_guid,
+                &zero_guid,
+                target_hkl as _,
+                TF_IPPMF_FORSESSION,
+            );
+            ((*vtbl).parent.Release)(mgr);
+            if hr == S_OK {
+                switched = true;
+            }
+        }
+
+        if !switched {
+            let fg = GetForegroundWindow();
+            if !fg.is_null() {
+                switched = PostMessageW(fg, WM_INPUTLANGCHANGEREQUEST, 0, target_hkl) != 0;
+            }
+        }
+    }
+    switched
 }
 
 fn send_tsf_ipc(msg: &TsfIpcMessage) {
@@ -95,7 +212,7 @@ pub struct LekhaniTextInputProcessor {
     pub lp_comp_sink_vtbl: *const ITfCompositionSinkVtbl,
     pub lp_layout_sink_vtbl: *const ITfTextLayoutSinkVtbl,
     pub ref_count: AtomicU32,
-    pub inner: Mutex<TipInner>,
+    pub inner: Mutex<Box<TipInner>>,
 }
 
 pub struct TipInner {
@@ -113,7 +230,8 @@ pub struct TipInner {
     pub active_layout_name: String,
     pub commit_counter: usize,
     pub last_config_check: Instant,
-    pub window_modes: std::collections::HashMap<usize, bool>,
+    pub last_shared_version: u32,
+    pub last_layout_seq: u32,
 }
 
 impl Drop for TipInner {
@@ -172,16 +290,45 @@ impl TipInner {
     }
 
     fn sync_config_if_needed(&mut self, force: bool) {
-        if !force && self.last_config_check.elapsed() < Duration::from_millis(250) {
+        let mut force_reload = force;
+        if let Some(shared) = lekhani_settings::read_shared_ime_state() {
+            if shared.version != self.last_shared_version {
+                self.last_shared_version = shared.version;
+                // Honor explicit GUI/Topbar toggles even if a host window ignored ActivateProfile/HKL switch,
+                // preventing the stuck "Topbar says বাং, typing stays English" dead zone.
+                if shared.source == lekhani_settings::SHARED_STATE_SOURCE_GUI
+                    && shared.bengali_active != self.bengali_active
+                {
+                    self.bengali_active = shared.bengali_active;
+                    self.session.clear_context();
+                }
+                if shared.layout_seq != self.last_layout_seq {
+                    self.last_layout_seq = shared.layout_seq;
+                    force_reload = true;
+                }
+            }
+        }
+        if !force_reload && self.last_config_check.elapsed() < Duration::from_millis(250) {
             return;
         }
         self.last_config_check = Instant::now();
-        if self.config_mgr.check_and_reload() {
+        if self.config_mgr.check_and_reload() || force_reload {
             self.config_mgr.config.apply_to_session(&mut self.session);
             let desired = self.config_mgr.config.general.active_layout.clone();
             if desired != self.active_layout_name {
                 self.set_layout(&desired);
             }
+        }
+    }
+
+    fn publish_shared_state(&mut self, bump_layout: bool) {
+        if let Some(snap) = lekhani_settings::write_shared_ime_state(
+            Some(self.bengali_active),
+            bump_layout,
+            lekhani_settings::SHARED_STATE_SOURCE_TSF,
+        ) {
+            self.last_shared_version = snap.version;
+            self.last_layout_seq = snap.layout_seq;
         }
     }
 
@@ -214,23 +361,29 @@ impl TipInner {
 }
 
 impl LekhaniTextInputProcessor {
-    pub fn new() -> *mut Self {
-        let (config_mgr, layout_mgr, session) = {
-            let lock = get_shared_resources()
-                .read()
-                .unwrap_or_else(|e| e.into_inner());
-            (
-                lock.config_mgr.clone(),
-                lock.layout_mgr.clone(),
-                lock.session_template.clone(),
-            )
-        };
-        let active_layout_name = config_mgr.config.general.active_layout.clone();
+    #[inline(never)]
+    fn clone_shared_state() -> (ConfigManager, LayoutManager, Box<InputSession>) {
+        let lock = get_shared_resources()
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
+        (
+            lock.config_mgr.clone(),
+            lock.layout_mgr.clone(),
+            Box::new((*lock.session_template).clone()),
+        )
+    }
 
-        let inner = TipInner {
+    #[inline(never)]
+    fn make_inner_from_session(
+        config_mgr: ConfigManager,
+        layout_mgr: LayoutManager,
+        session: Box<InputSession>,
+    ) -> Box<TipInner> {
+        let active_layout_name = config_mgr.config.general.active_layout.clone();
+        Box::new(TipInner {
             thread_mgr: std::ptr::null_mut(),
             client_id: 0,
-            session,
+            session: *session,
             mapper: KeycodeMapper::new(),
             bengali_active: true,
             active_composition: std::ptr::null_mut(),
@@ -242,8 +395,27 @@ impl LekhaniTextInputProcessor {
             active_layout_name,
             commit_counter: 0,
             last_config_check: Instant::now(),
-            window_modes: std::collections::HashMap::new(),
-        };
+            last_shared_version: lekhani_settings::read_shared_ime_state()
+                .map(|s| s.version)
+                .unwrap_or(0),
+            last_layout_seq: lekhani_settings::read_shared_ime_state()
+                .map(|s| s.layout_seq)
+                .unwrap_or(0),
+        })
+    }
+
+    pub fn new() -> *mut Self {
+        // Clone InputSession (~66 KB unoptimized in debug) on an 8 MB worker thread
+        // so host UI threads (Explorer.EXE, WindowsTerminal.exe) never hit STATUS_STACK_OVERFLOW.
+        let (config_mgr, layout_mgr, session) = std::thread::Builder::new()
+            .name("lekhani-tsf-tip".to_string())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(Self::clone_shared_state)
+            .ok()
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_else(Self::clone_shared_state);
+
+        let inner = Self::make_inner_from_session(config_mgr, layout_mgr, session);
 
         let obj = Box::new(Self {
             lp_tip_ex_vtbl: &TIP_EX_VTBL,
@@ -281,8 +453,8 @@ static KEY_SINK_VTBL: ITfKeyEventSinkVtbl = ITfKeyEventSinkVtbl {
     },
     OnSetFocus: key_sink_on_set_focus,
     OnTestKeyDown: key_sink_on_test_key_down,
-    OnKeyDown: key_sink_on_key_down,
     OnTestKeyUp: key_sink_on_test_key_up,
+    OnKeyDown: key_sink_on_key_down,
     OnKeyUp: key_sink_on_key_up,
     OnPreservedKey: key_sink_on_preserved_key,
 };
@@ -523,6 +695,7 @@ unsafe extern "system" fn tip_activate_ex(
     }
 
     let fg_now = GetForegroundWindow() as usize;
+    let is_fg = fg_belongs_to_current_process(fg_now);
     let mode_msg = {
         let mut inner = (*p_this).inner.lock().unwrap_or_else(|e| e.into_inner());
         if !inner.thread_mgr.is_null() {
@@ -532,27 +705,24 @@ unsafe extern "system" fn tip_activate_ex(
         inner.thread_mgr = ptim;
         inner.client_id = tid;
         inner.sync_config_if_needed(true);
-        if inner
-            .config_mgr
-            .config
-            .platform
-            .windows
-            .remember_window_mode
-            && fg_now != 0
-        {
-            inner.bengali_active = *inner.window_modes.get(&fg_now).unwrap_or(&true);
+        // When Windows activates the Lekhani Bengali TSF profile, Bengali typing is always ON.
+        inner.bengali_active = true;
+        if is_fg {
+            inner.publish_shared_state(false);
         }
         TsfIpcMessage::ModeChanged {
-            is_bengali: inner.bengali_active,
+            is_bengali: true,
             layout_name: inner.active_layout_name.clone(),
             show_osd: false,
         }
     };
-    send_tsf_ipc(&TsfIpcMessage::TipFocus {
-        fg_hwnd: fg_now,
-        active: fg_now != 0,
-    });
-    send_tsf_ipc(&mode_msg);
+    if is_fg {
+        send_tsf_ipc(&TsfIpcMessage::TipFocus {
+            fg_hwnd: fg_now,
+            active: true,
+        });
+        send_tsf_ipc(&mode_msg);
+    }
 
     tracing::info!("Lekhani TSF TIP Activated with ClientId: {}", tid);
     S_OK
@@ -561,7 +731,7 @@ unsafe extern "system" fn tip_activate_ex(
 unsafe extern "system" fn tip_deactivate(this: *mut c_void) -> HRESULT {
     let p_this = this as *mut LekhaniTextInputProcessor;
     unadvise_layout_sink(p_this);
-    let (ptim, tid) = {
+    let (ptim, tid, layout_name) = {
         let mut inner = (*p_this).inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.flush_learned();
         if !inner.active_composition.is_null() {
@@ -570,12 +740,13 @@ unsafe extern "system" fn tip_deactivate(this: *mut c_void) -> HRESULT {
             inner.active_composition = std::ptr::null_mut();
         }
         inner.last_anchor = None;
+        inner.bengali_active = false;
         inner.session.clear_context();
         let tm = inner.thread_mgr;
         let id = inner.client_id;
         inner.thread_mgr = std::ptr::null_mut();
         inner.client_id = 0;
-        (tm, id)
+        (tm, id, inner.active_layout_name.clone())
     };
 
     if !ptim.is_null() {
@@ -593,11 +764,20 @@ unsafe extern "system" fn tip_deactivate(this: *mut c_void) -> HRESULT {
         ((*tm_unk).Release)(ptim);
     }
 
-    send_tsf_ipc(&TsfIpcMessage::TipFocus {
-        fg_hwnd: 0,
-        active: false,
-    });
-    send_tsf_ipc(&TsfIpcMessage::HideCandidates);
+    let fg_now = GetForegroundWindow() as usize;
+    let is_fg_or_none = fg_now == 0 || fg_belongs_to_current_process(fg_now);
+    if is_fg_or_none {
+        send_tsf_ipc(&TsfIpcMessage::TipFocus {
+            fg_hwnd: 0,
+            active: false,
+        });
+        send_tsf_ipc(&TsfIpcMessage::HideCandidates);
+        send_tsf_ipc(&TsfIpcMessage::ModeChanged {
+            is_bengali: false,
+            layout_name,
+            show_osd: false,
+        });
+    }
     tracing::info!("Lekhani TSF TIP Deactivated");
     S_OK
 }
@@ -608,12 +788,12 @@ unsafe extern "system" fn key_sink_on_set_focus(this: *mut c_void, f_foreground:
     let offset = std::mem::offset_of!(LekhaniTextInputProcessor, lp_key_sink_vtbl);
     let base = (this as *mut u8).sub(offset) as *mut LekhaniTextInputProcessor;
 
-    let msgs = {
+    let msgs: Vec<TsfIpcMessage> = {
         let mut inner = (*base).inner.lock().unwrap_or_else(|e| e.into_inner());
         if f_foreground == 0 {
             inner.session.clear_context();
             inner.last_anchor = None;
-            [
+            vec![
                 TsfIpcMessage::TipFocus {
                     fg_hwnd: 0,
                     active: false,
@@ -623,27 +803,23 @@ unsafe extern "system" fn key_sink_on_set_focus(this: *mut c_void, f_foreground:
         } else {
             inner.sync_config_if_needed(true);
             let fg_now = GetForegroundWindow() as usize;
-            if inner
-                .config_mgr
-                .config
-                .platform
-                .windows
-                .remember_window_mode
-                && fg_now != 0
-            {
-                inner.bengali_active = *inner.window_modes.get(&fg_now).unwrap_or(&true);
+            // Windows has this Lekhani TSF profile focused: always active for Bengali typing.
+            inner.bengali_active = true;
+            if fg_belongs_to_current_process(fg_now) {
+                vec![
+                    TsfIpcMessage::TipFocus {
+                        fg_hwnd: fg_now,
+                        active: true,
+                    },
+                    TsfIpcMessage::ModeChanged {
+                        is_bengali: true,
+                        layout_name: inner.active_layout_name.clone(),
+                        show_osd: false,
+                    },
+                ]
+            } else {
+                Vec::new()
             }
-            [
-                TsfIpcMessage::TipFocus {
-                    fg_hwnd: fg_now,
-                    active: fg_now != 0,
-                },
-                TsfIpcMessage::ModeChanged {
-                    is_bengali: inner.bengali_active,
-                    layout_name: inner.active_layout_name.clone(),
-                    show_osd: false,
-                },
-            ]
         }
     };
 
@@ -861,7 +1037,8 @@ unsafe fn collapse_and_select_end(ctx: *mut c_void, ec: TfEditCookie, range: *mu
     let sel = TF_SELECTION {
         range,
         style: TF_SELECTIONSTYLE {
-            ase: TF_AE_END,
+            // Per TSF spec, a collapsed (empty) caret selection must use TF_AE_NONE (0).
+            ase: TF_AE_NONE,
             fInterimChar: 0,
         },
     };
@@ -1020,7 +1197,7 @@ unsafe extern "system" fn edit_session_do(this: *mut c_void, ec: TfEditCookie) -
                     let _ = ((*r_vtbl).SetText)(
                         comp_range,
                         ec,
-                        0,
+                        TF_ST_CORRECTION,
                         es.text_utf16.as_ptr(),
                         es.text_utf16.len() as i32,
                     );
@@ -1169,6 +1346,7 @@ unsafe extern "system" fn key_sink_on_key_down(
     let mods = read_key_mods();
     let mut ipc_events: Vec<TsfIpcMessage> = Vec::new();
     let mut eaten = false;
+    let mut deferred_switch_english: Option<(String, bool)> = None;
 
     if !pic.is_null() {
         ensure_layout_sink_advised(base, pic);
@@ -1193,10 +1371,7 @@ unsafe extern "system" fn key_sink_on_key_down(
                 inner.config_mgr.save();
             }
             inner.bengali_active = true;
-            let fg_now = GetForegroundWindow() as usize;
-            if fg_now != 0 {
-                inner.window_modes.insert(fg_now, true);
-            }
+            inner.publish_shared_state(true);
             inner.session.clear_context();
             let show_osd = inner.config_mgr.config.general.show_osd;
             ipc_events.push(TsfIpcMessage::HideCandidates);
@@ -1216,20 +1391,12 @@ unsafe extern "system" fn key_sink_on_key_down(
                     tsf_commit_text(pic, cid, cp, &committed);
                 }
             }
-            inner.bengali_active = !inner.bengali_active;
-            let fg_now = GetForegroundWindow() as usize;
-            if fg_now != 0 {
-                let active_now = inner.bengali_active;
-                inner.window_modes.insert(fg_now, active_now);
-            }
             inner.session.clear_context();
             let show_osd = inner.config_mgr.config.general.show_osd;
-            ipc_events.push(TsfIpcMessage::HideCandidates);
-            ipc_events.push(TsfIpcMessage::ModeChanged {
-                is_bengali: inner.bengali_active,
-                layout_name: inner.active_layout_name.clone(),
-                show_osd,
-            });
+            let layout_name = inner.active_layout_name.clone();
+            // Defer OS profile switch until AFTER `inner` mutex is released to avoid
+            // self-deadlock if Windows invokes `tip_deactivate` synchronously on this thread.
+            deferred_switch_english = Some((layout_name, show_osd));
             eaten = true;
         } else if inner.bengali_active {
             // Ctrl+1..5 quick candidate selection
@@ -1264,7 +1431,12 @@ unsafe extern "system" fn key_sink_on_key_down(
                         eaten = true;
                     }
                 }
-            } else if mods.real_ctrl || mods.real_alt || mods.win {
+            } else if (mods.real_ctrl || mods.real_alt || mods.win)
+                && !matches!(
+                    vk,
+                    VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_SHIFT | 0xA0 | 0xA1
+                )
+            {
                 if !inner.active_composition.is_null() {
                     let sel = inner.session.get_selected_index();
                     let committed = inner.session.commit(sel).unwrap_or_default();
@@ -1518,6 +1690,32 @@ unsafe extern "system" fn key_sink_on_key_down(
         }
     }
 
+    if let Some((layout_name, show_osd)) = deferred_switch_english {
+        let switched = switch_os_to_english();
+        let new_active = {
+            let mut inner = (*base).inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.bengali_active = if switched {
+                false
+            } else {
+                !inner.bengali_active
+            };
+            inner.publish_shared_state(false);
+            inner.bengali_active
+        };
+        if switched {
+            ipc_events.push(TsfIpcMessage::TipFocus {
+                fg_hwnd: 0,
+                active: false,
+            });
+        }
+        ipc_events.push(TsfIpcMessage::HideCandidates);
+        ipc_events.push(TsfIpcMessage::ModeChanged {
+            is_bengali: new_active,
+            layout_name,
+            show_osd,
+        });
+    }
+
     for msg in &ipc_events {
         send_tsf_ipc(msg);
     }
@@ -1634,21 +1832,27 @@ unsafe extern "system" fn layout_sink_on_layout_change(
 unsafe extern "system" fn comp_sink_on_composition_terminated(
     this: *mut c_void,
     _ec_write: TfEditCookie,
-    _p_composition: *mut c_void,
+    p_composition: *mut c_void,
 ) -> HRESULT {
     let offset = std::mem::offset_of!(LekhaniTextInputProcessor, lp_comp_sink_vtbl);
     let base = (this as *mut u8).sub(offset) as *mut LekhaniTextInputProcessor;
+    let mut cleared = false;
     {
         let mut inner = (*base).inner.lock().unwrap_or_else(|e| e.into_inner());
-        if !inner.active_composition.is_null() {
+        if !inner.active_composition.is_null()
+            && (p_composition.is_null() || p_composition == inner.active_composition)
+        {
             let c_vtbl = *(inner.active_composition as *const *const IUnknownVtbl);
             ((*c_vtbl).Release)(inner.active_composition);
             inner.active_composition = std::ptr::null_mut();
+            inner.last_anchor = None;
+            inner.session.clear_context();
+            cleared = true;
         }
-        inner.last_anchor = None;
-        inner.session.clear_context();
     }
-    send_tsf_ipc(&TsfIpcMessage::HideCandidates);
+    if cleared {
+        send_tsf_ipc(&TsfIpcMessage::HideCandidates);
+    }
     S_OK
 }
 

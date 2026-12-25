@@ -16,10 +16,11 @@ pub use platform_linux::{
 };
 pub use platform_windows::{
     is_windows_autostart_enabled, is_windows_service_running, is_windows_tsf_registered,
-    set_windows_autostart, start_windows_service, stop_windows_service, take_settings_tab_request,
-    write_settings_tab_request, TsfIpcMessage, WINDOWS_GUI_EXIT_EVENT, WINDOWS_GUI_MUTEX,
-    WINDOWS_SETTINGS_MUTEX, WINDOWS_SETTINGS_WAKE_EVENT, WINDOWS_TSF_IPC_MAGIC,
-    WINDOWS_TSF_IPC_WINDOW,
+    read_shared_ime_state, set_windows_autostart, start_windows_service, stop_windows_service,
+    take_settings_tab_request, write_settings_tab_request, write_shared_ime_state,
+    SharedImeStateSnapshot, TsfIpcMessage, SHARED_STATE_SOURCE_GUI, SHARED_STATE_SOURCE_TSF,
+    WINDOWS_GUI_EXIT_EVENT, WINDOWS_GUI_MUTEX, WINDOWS_SETTINGS_MUTEX,
+    WINDOWS_SETTINGS_WAKE_EVENT, WINDOWS_TSF_IPC_MAGIC, WINDOWS_TSF_IPC_WINDOW,
 };
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -436,6 +437,15 @@ impl Default for ConfigManager {
     }
 }
 
+static SYSTEM_BASE_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Register an explicit base directory (e.g. an in-process DLL's own directory such as
+/// `lekhani_tsf.dll` inside `WINWORD.EXE`) so system dictionaries and layouts resolve
+/// relative to the Lekhani installation rather than the host executable.
+pub fn set_system_base_dir(dir: PathBuf) {
+    let _ = SYSTEM_BASE_DIR.set(dir);
+}
+
 impl ConfigManager {
     pub fn new() -> Self {
         let proj = ProjectDirs::from("io.github", "lekhani", "lekhani");
@@ -610,6 +620,12 @@ impl ConfigManager {
     pub fn get_system_layout_dir() -> PathBuf {
         let mut candidates = Vec::new();
 
+        // 0. Explicit base dir registered by in-process hosts (e.g. lekhani_tsf.dll)
+        if let Some(base_dir) = SYSTEM_BASE_DIR.get() {
+            candidates.push(base_dir.join("data").join("layouts"));
+            candidates.push(base_dir.join("layouts"));
+        }
+
         // 1. Check relative to current executable (installed bundle or target/debug|release)
         if let Ok(exe) = std::env::current_exe() {
             if let Some(exe_dir) = exe.parent() {
@@ -671,6 +687,13 @@ impl ConfigManager {
 
     pub fn get_system_data_dir() -> PathBuf {
         let mut candidates = Vec::new();
+
+        // 0. Explicit base dir registered by in-process hosts (e.g. lekhani_tsf.dll)
+        if let Some(base_dir) = SYSTEM_BASE_DIR.get() {
+            candidates.push(base_dir.join("data").join("dictionaries"));
+            candidates.push(base_dir.join("data"));
+            candidates.push(base_dir.join("dictionaries"));
+        }
 
         // 1. Check relative to current executable (installed bundle or target/debug|release)
         if let Ok(exe) = std::env::current_exe() {
