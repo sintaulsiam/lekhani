@@ -1451,8 +1451,8 @@ unsafe extern "system" fn candidate_wnd_proc(
                 {
                     let bytes =
                         std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize);
-                    if let Ok(msg) =
-                        serde_json::from_slice::<lekhani_settings::TsfIpcMessage>(bytes)
+                    if let Some(msg) =
+                        lekhani_settings::TsfIpcMessage::decode_ipc(bytes)
                     {
                         match msg {
                             lekhani_settings::TsfIpcMessage::ShowCandidates {

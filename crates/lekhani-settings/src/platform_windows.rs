@@ -166,6 +166,155 @@ pub enum TsfIpcMessage {
     },
 }
 
+impl TsfIpcMessage {
+    /// Encodes `self` into a compact little-endian binary frame into `out` (zero JSON overhead).
+    pub fn encode_ipc(&self, out: &mut Vec<u8>) {
+        out.clear();
+        let write_str = |buf: &mut Vec<u8>, s: &str| {
+            let b = s.as_bytes();
+            let len = b.len().min(u16::MAX as usize) as u16;
+            buf.extend_from_slice(&len.to_le_bytes());
+            buf.extend_from_slice(&b[..len as usize]);
+        };
+        match self {
+            Self::HideCandidates => out.push(0),
+            Self::ShowCandidates {
+                aux,
+                candidates,
+                selected,
+                horizontal,
+                anchor_rect,
+            } => {
+                out.push(1);
+                write_str(out, aux);
+                let count = candidates.len().min(u8::MAX as usize) as u8;
+                out.push(count);
+                for c in candidates.iter().take(count as usize) {
+                    write_str(out, c);
+                }
+                out.push((*selected).min(u8::MAX as usize) as u8);
+                out.push(u8::from(*horizontal));
+                if let Some(rc) = anchor_rect {
+                    out.push(1);
+                    for v in rc {
+                        out.extend_from_slice(&v.to_le_bytes());
+                    }
+                } else {
+                    out.push(0);
+                }
+            }
+            Self::ModeChanged {
+                is_bengali,
+                layout_name,
+                show_osd,
+            } => {
+                out.push(2);
+                out.push(u8::from(*is_bengali));
+                out.push(u8::from(*show_osd));
+                write_str(out, layout_name);
+            }
+            Self::CandidateSelected { index } => {
+                out.push(3);
+                out.push((*index).min(u8::MAX as usize) as u8);
+            }
+            Self::TipFocus { fg_hwnd, active } => {
+                out.push(4);
+                out.extend_from_slice(&(*fg_hwnd as u64).to_le_bytes());
+                out.push(u8::from(*active));
+            }
+            Self::Toast { title, subtitle } => {
+                out.push(5);
+                write_str(out, title);
+                write_str(out, subtitle);
+            }
+        }
+    }
+
+    /// Decodes a compact little-endian binary IPC frame produced by `encode_ipc`.
+    pub fn decode_ipc(bytes: &[u8]) -> Option<Self> {
+        let mut pos = 0usize;
+        let read_u8 = |p: &mut usize| -> Option<u8> {
+            let v = *bytes.get(*p)?;
+            *p += 1;
+            Some(v)
+        };
+        let read_i32 = |p: &mut usize| -> Option<i32> {
+            let s = bytes.get(*p..*p + 4)?;
+            *p += 4;
+            Some(i32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+        };
+        let read_u64 = |p: &mut usize| -> Option<u64> {
+            let s = bytes.get(*p..*p + 8)?;
+            *p += 8;
+            Some(u64::from_le_bytes([
+                s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+            ]))
+        };
+        let read_str = |p: &mut usize| -> Option<String> {
+            let len_s = bytes.get(*p..*p + 2)?;
+            *p += 2;
+            let len = u16::from_le_bytes([len_s[0], len_s[1]]) as usize;
+            let data = bytes.get(*p..*p + len)?;
+            *p += len;
+            std::str::from_utf8(data).ok().map(ToOwned::to_owned)
+        };
+
+        match read_u8(&mut pos)? {
+            0 => Some(Self::HideCandidates),
+            1 => {
+                let aux = read_str(&mut pos)?;
+                let count = read_u8(&mut pos)? as usize;
+                let mut candidates = Vec::with_capacity(count);
+                for _ in 0..count {
+                    candidates.push(read_str(&mut pos)?);
+                }
+                let selected = read_u8(&mut pos)? as usize;
+                let horizontal = read_u8(&mut pos)? != 0;
+                let anchor_rect = match read_u8(&mut pos)? {
+                    1 => Some([
+                        read_i32(&mut pos)?,
+                        read_i32(&mut pos)?,
+                        read_i32(&mut pos)?,
+                        read_i32(&mut pos)?,
+                    ]),
+                    _ => None,
+                };
+                Some(Self::ShowCandidates {
+                    aux,
+                    candidates,
+                    selected,
+                    horizontal,
+                    anchor_rect,
+                })
+            }
+            2 => {
+                let is_bengali = read_u8(&mut pos)? != 0;
+                let show_osd = read_u8(&mut pos)? != 0;
+                let layout_name = read_str(&mut pos)?;
+                Some(Self::ModeChanged {
+                    is_bengali,
+                    layout_name,
+                    show_osd,
+                })
+            }
+            3 => Some(Self::CandidateSelected {
+                index: read_u8(&mut pos)? as usize,
+            }),
+            4 => {
+                let fg_hwnd = read_u64(&mut pos)? as usize;
+                let active = read_u8(&mut pos)? != 0;
+                Some(Self::TipFocus { fg_hwnd, active })
+            }
+            5 => {
+                let title = read_str(&mut pos)?;
+                let subtitle = read_str(&mut pos)?;
+                Some(Self::Toast { title, subtitle })
+            }
+            _ => None,
+        }
+    }
+}
+
 #[cfg(target_os = "windows")]
 pub(crate) fn detect_windows_diagnostics(config: &AppConfig) -> PlatformDiagnostics {
     let tsf_reg = is_windows_tsf_registered();

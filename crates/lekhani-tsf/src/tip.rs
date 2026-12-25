@@ -187,10 +187,13 @@ fn switch_os_to_english() -> bool {
     switched
 }
 
-fn send_tsf_ipc_blocking(msg: &TsfIpcMessage, cached_hwnd: &mut isize, title_utf16: &[u16]) {
-    let Ok(payload) = serde_json::to_vec(msg) else {
-        return;
-    };
+fn send_tsf_ipc_blocking(
+    msg: &TsfIpcMessage,
+    cached_hwnd: &mut isize,
+    title_utf16: &[u16],
+    payload: &mut Vec<u8>,
+) {
+    msg.encode_ipc(payload);
     unsafe {
         extern "system" {
             fn IsWindow(hwnd: *mut c_void) -> BOOL;
@@ -235,6 +238,7 @@ fn send_tsf_ipc(msg: TsfIpcMessage) {
                     .encode_utf16()
                     .collect();
                 let mut cached_hwnd: isize = 0;
+                let mut payload = Vec::with_capacity(256);
                 while let Ok(mut first) = rx.recv() {
                     // Coalesce back-to-back ShowCandidates frames so the GUI only renders the latest.
                     while let Ok(next) = rx.try_recv() {
@@ -247,11 +251,16 @@ fn send_tsf_ipc(msg: TsfIpcMessage) {
                         ) {
                             first = next;
                         } else {
-                            send_tsf_ipc_blocking(&first, &mut cached_hwnd, &title_utf16);
+                            send_tsf_ipc_blocking(
+                                &first,
+                                &mut cached_hwnd,
+                                &title_utf16,
+                                &mut payload,
+                            );
                             first = next;
                         }
                     }
-                    send_tsf_ipc_blocking(&first, &mut cached_hwnd, &title_utf16);
+                    send_tsf_ipc_blocking(&first, &mut cached_hwnd, &title_utf16, &mut payload);
                 }
             });
         tx
