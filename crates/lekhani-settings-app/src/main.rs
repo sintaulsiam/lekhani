@@ -46,8 +46,12 @@ fn notify_existing_settings_and_exit(mutex: windows_sys::Win32::Foundation::HAND
         if !mutex.is_null() {
             CloseHandle(mutex);
         }
-        let tab_env = std::env::var("LEKHANI_TAB").ok();
-        lekhani_settings::write_settings_tab_request(tab_env.as_deref());
+        let tab_req = if std::env::args().any(|a| a == "--setup") {
+            Some("setup".to_string())
+        } else {
+            std::env::var("LEKHANI_TAB").ok()
+        };
+        lekhani_settings::write_settings_tab_request(tab_req.as_deref());
         let ev_name: Vec<u16> = lekhani_settings::WINDOWS_SETTINGS_WAKE_EVENT
             .encode_utf16()
             .collect();
@@ -1012,11 +1016,17 @@ impl LekhaniSettingsApp {
             Message::ExternalActivate(tab_opt) => {
                 self.config_mgr.check_and_reload();
                 if let Some(tab_name) = tab_opt {
-                    let target = parse_tab_name(&tab_name);
-                    if self.active_tab != target {
-                        self.active_tab = target;
-                        self.tab_anim = 0.0;
-                        self.last_tick = None;
+                    if tab_name.eq_ignore_ascii_case("setup") {
+                        self.setup_step = 0;
+                        self.setup_mode = true;
+                    } else {
+                        self.setup_mode = false;
+                        let target = parse_tab_name(&tab_name);
+                        if self.active_tab != target {
+                            self.active_tab = target;
+                            self.tab_anim = 0.0;
+                            self.last_tick = None;
+                        }
                     }
                 }
                 if let Some(hwnd) = self.native_hwnd {
@@ -1125,29 +1135,49 @@ impl LekhaniSettingsApp {
 
         let slide: Element<'_, Message> = match step {
             0 => {
-                let layouts = ["Avro Phonetic", "Probhat", "National (Jatiya)", "Unijoy"];
-                let layout_row = iced::widget::Row::with_children(
-                    layouts
-                        .iter()
-                        .map(|name| {
-                            let active =
-                                lekhani_settings::layouts_match(name, &cfg.general.active_layout);
-                            button(text(*name).size(13))
-                                .padding([12, 16])
+                let layouts = [
+                    ("Avro Phonetic", "Phonetic • ami → আমি"),
+                    ("Probhat", "Fixed keymap • classic"),
+                    ("National (Jatiya)", "Fixed keymap • Bangladesh standard"),
+                    ("Unijoy", "Fixed keymap • Bijoy-style"),
+                ];
+                let mut grid = column![].spacing(10);
+                for pair in layouts.chunks(2) {
+                    let row_el = iced::widget::Row::with_children(
+                        pair.iter()
+                            .map(|(name, desc)| {
+                                let active = lekhani_settings::layouts_match(
+                                    name,
+                                    &cfg.general.active_layout,
+                                );
+                                button(
+                                    column![
+                                        text(*name).size(13),
+                                        text(*desc)
+                                            .size(11)
+                                            .shaping(iced::widget::text::Shaping::Advanced)
+                                            .color(muted),
+                                    ]
+                                    .spacing(3),
+                                )
+                                .width(Length::Fill)
+                                .padding([12, 14])
                                 .style(theme::pill_button_style(dark, active))
                                 .on_press(Message::SelectLayout((*name).to_string()))
                                 .into()
-                        })
-                        .collect::<Vec<Element<'_, Message>>>(),
-                )
-                .spacing(10);
+                            })
+                            .collect::<Vec<Element<'_, Message>>>(),
+                    )
+                    .spacing(10);
+                    grid = grid.push(row_el);
+                }
 
                 column![
                     text("Pick the Bengali keyboard layout you're most comfortable with.")
                         .size(13)
                         .color(muted),
-                    Space::with_height(8),
-                    layout_row,
+                    Space::with_height(4),
+                    grid,
                     Space::with_height(4),
                     text("You can add custom layouts or switch anytime with Ctrl+F12.")
                         .size(12)
@@ -1309,6 +1339,30 @@ impl LekhaniSettingsApp {
                 .padding([12, 16])
                 .width(Length::Fill)
                 .style(theme::group_style(dark)),
+                if !self.test_candidates.is_empty() {
+                    let cand_pills = iced::widget::Row::with_children(
+                        self.test_candidates
+                            .iter()
+                            .take(5)
+                            .enumerate()
+                            .map(|(i, c)| {
+                                container(
+                                    text(format!("{} {}", i + 1, c))
+                                        .size(12)
+                                        .shaping(iced::widget::text::Shaping::Advanced)
+                                        .color(if i == 0 { accent } else { muted }),
+                                )
+                                .padding([4, 10])
+                                .style(theme::preview_chip_style(dark, i == 0))
+                                .into()
+                            })
+                            .collect::<Vec<Element<'_, Message>>>(),
+                    )
+                    .spacing(6);
+                    Element::from(cand_pills)
+                } else {
+                    Space::with_height(0).into()
+                },
             ]
             .spacing(10)
             .into(),
