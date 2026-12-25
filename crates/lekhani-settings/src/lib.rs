@@ -930,9 +930,44 @@ pub fn load_session_database<P: AsRef<std::path::Path>>(
     session.load_database(dir);
 }
 
+/// Loads `bengali_gru_v2.bin` + `bengali_vocab_v2.json` from `dir` into `session`
+/// so in-process hosts (e.g. Word/Notepad TSF) get MicroGRU neural context prediction
+/// without relying on process CWD or environment variables.
+pub fn load_neural_from_dir<P: AsRef<std::path::Path>>(
+    session: &mut lekhani_core::InputSession,
+    dir: P,
+) -> bool {
+    let dir = dir.as_ref();
+    let p_model = dir.join("bengali_gru_v2.bin");
+    let p_vocab = dir.join("bengali_vocab_v2.json");
+    if !p_model.is_file() || !p_vocab.is_file() {
+        return false;
+    }
+    let (Ok(model), Ok(vocab)) = (
+        lekhani_neural::MicroGruModel::load_binary(&p_model),
+        lekhani_neural::BpeVocabulary::load_json(&p_vocab),
+    ) else {
+        return false;
+    };
+    if model.vocab_size() != vocab.len() {
+        return false;
+    }
+    let Ok(pred) = lekhani_neural::NeuralContextPredictor::try_new(
+        std::sync::Arc::new(model),
+        std::sync::Arc::new(vocab),
+    ) else {
+        return false;
+    };
+    session
+        .phonetic
+        .suggestion_engine
+        .set_neural_predictor(std::sync::Arc::new(pred));
+    true
+}
+
 /// Shared IME session bootstrap helper for desktop backends (Windows TSF, Windows Hook, etc.).
-/// Loads dictionary, Pragyan unit LM, user autocorrect, user learned weights, stats, applies
-/// config, and sets the active layout.
+/// Loads dictionary, Pragyan unit LM, MicroGRU neural predictor, user autocorrect, user learned
+/// weights, stats, applies config, and sets the active layout.
 pub fn init_session_from_config(
     config_mgr: &ConfigManager,
     layout_mgr: &LayoutManager,
@@ -945,6 +980,7 @@ pub fn init_session_from_config(
         .phonetic
         .suggestion_engine
         .load_pragyan_from_dir(&system_data);
+    let _ = load_neural_from_dir(&mut session, &system_data);
     session.load_user_autocorrect(config_mgr.get_user_autocorrect_path());
     session.load_user_learned(config_mgr.get_user_learned_path());
     session.load_stats(config_mgr.get_user_stats_path());

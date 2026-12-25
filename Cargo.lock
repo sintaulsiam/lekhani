@@ -2313,6 +2313,7 @@ dependencies = [
  "directories",
  "hashbrown 0.14.5",
  "lekhani-core",
+ "lekhani-neural",
  "lekhani-parser",
  "serde",
  "serde_json",

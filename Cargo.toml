@@ -38,6 +38,7 @@ futures-util = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 lekhani-parser = { version = "1.2.4", git = "https://github.com/sintaulsiam/lekhani-engine", branch = "main" }
 lekhani-ai     = { version = "1.2.4", git = "https://github.com/sintaulsiam/lekhani-engine", branch = "main" }
+lekhani-neural = { version = "1.2.4", git = "https://github.com/sintaulsiam/lekhani-engine", branch = "main" }
 lekhani-core   = { version = "1.2.4", git = "https://github.com/sintaulsiam/lekhani-engine", branch = "main" }
 
 # ── Local override for simultaneous engine development ───────────────────────
