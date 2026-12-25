@@ -1078,7 +1078,6 @@ impl LekhaniSettingsApp {
             Message::RefreshStats => {
                 self.session
                     .load_user_learned(self.config_mgr.get_user_learned_path());
-                self.session.load_stats(self.config_mgr.get_user_stats_path());
                 if let Ok(l) = self
                     .session
                     .phonetic
@@ -1093,7 +1092,13 @@ impl LekhaniSettingsApp {
                     self.learned_bigrams_count = l.user_bigrams.len();
                     self.learned_words = words;
                 }
-                let stats = self.session.get_stats();
+                // Load fresh snapshot instead of `session.load_stats()` (which merges/adds).
+                let stats = lekhani_core::ngram::UserStats::load_from_path(
+                    self.config_mgr.get_user_stats_path(),
+                );
+                if let Ok(mut lock) = self.session.phonetic.stats.lock() {
+                    *lock = stats.clone();
+                }
                 self.stats_keystrokes = stats.total_keystrokes;
                 self.stats_words = stats.total_words_typed;
                 self.stats_saved = stats.keystrokes_saved;
