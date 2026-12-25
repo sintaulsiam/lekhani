@@ -8,6 +8,8 @@ mod win_autostart;
 #[cfg(windows)]
 mod win_candidate;
 #[cfg(windows)]
+mod win_gfx;
+#[cfg(windows)]
 mod win_hook;
 #[cfg(windows)]
 mod win_osd;

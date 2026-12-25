@@ -1755,7 +1755,7 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
             bottom: pad_y + item_height,
         };
 
-        crate::win_topbar::draw_aa_round_rect_bgra(
+        crate::win_gfx::draw_aa_round_rect_bgra(
             px_slice,
             win_w,
             win_h,
@@ -1769,7 +1769,7 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
         if is_prediction {
             let cx = (aux_rect.left + aux_rect.right) as f32 * 0.5;
             let cy = (aux_rect.top + aux_rect.bottom) as f32 * 0.5;
-            crate::win_topbar::draw_aa_sparkle_bgra(
+            crate::win_gfx::draw_aa_sparkle_bgra(
                 px_slice,
                 win_w,
                 win_h,
@@ -1888,7 +1888,7 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
         };
 
         if i == data.selected_index {
-            crate::win_topbar::draw_aa_round_rect_bgra(
+            crate::win_gfx::draw_aa_round_rect_bgra(
                 px_slice,
                 win_w,
                 win_h,
@@ -1901,7 +1901,7 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
 
             SetTextColor(mem_dc, active_text_color);
         } else if hover_idx == Some(i) {
-            crate::win_topbar::draw_aa_round_rect_bgra(
+            crate::win_gfx::draw_aa_round_rect_bgra(
                 px_slice,
                 win_w,
                 win_h,
