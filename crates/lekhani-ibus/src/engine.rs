@@ -304,8 +304,13 @@ impl LekhaniIBusEngine {
         let is_ctrl = (state_mask & (1 << 2)) != 0;
         let is_alt = (state_mask & (1 << 3)) != 0;
 
-        // Alt+1 / Alt+2 applies the active LPS letter chip in-flight
-        if is_alt && !is_ctrl && !st.alt_gr && (keyval == IBUS_KEY_1 || keyval == IBUS_KEY_1 + 1) {
+        // Alt+1 / Alt+2 applies the active LPS letter chip in-flight (opt-in)
+        if st.config_mgr.config.phonetic.enable_lps_chip_shortcut
+            && is_alt
+            && !is_ctrl
+            && !st.alt_gr
+            && (keyval == IBUS_KEY_1 || keyval == IBUS_KEY_1 + 1)
+        {
             let alt_idx = if keyval == IBUS_KEY_1 { 0 } else { 1 };
             if st.session.apply_lps_chip(alt_idx) {
                 let preedit = st.session.get_preedit_text();

@@ -392,8 +392,13 @@ pub extern "C" fn lekhani_engine_process_key(
     let is_ctrl = (state_mask & (1 << 2)) != 0;
     let is_alt = (state_mask & (1 << 3)) != 0;
 
-    // Alt+1 / Alt+2 applies the active LPS letter chip in-flight
-    if is_alt && !is_ctrl && !engine.alt_gr && (keyval == KEY_1 || keyval == KEY_1 + 1) {
+    // Alt+1 / Alt+2 applies the active LPS letter chip in-flight (opt-in)
+    if engine.config_mgr.config.phonetic.enable_lps_chip_shortcut
+        && is_alt
+        && !is_ctrl
+        && !engine.alt_gr
+        && (keyval == KEY_1 || keyval == KEY_1 + 1)
+    {
         let alt_idx = if keyval == KEY_1 { 0 } else { 1 };
         if engine.session.apply_lps_chip(alt_idx) {
             engine.update_cached_strings();

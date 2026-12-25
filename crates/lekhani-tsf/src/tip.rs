@@ -919,6 +919,18 @@ unsafe extern "system" fn key_sink_on_test_key_down(
         return S_OK;
     }
 
+    if inner.config_mgr.config.phonetic.enable_lps_chip_shortcut
+        && mods.real_alt
+        && !mods.real_ctrl
+        && !mods.shift
+        && !mods.win
+        && (vk == 0x31 || vk == 0x32)
+        && (!inner.active_composition.is_null() || inner.session.is_active())
+    {
+        *pf_eaten = 1;
+        return S_OK;
+    }
+
     if mods.real_ctrl && !mods.real_alt && !mods.shift && !mods.win && (0x31..=0x35).contains(&vk) {
         let target_idx = (vk - 0x31) as usize;
         if target_idx < inner.session.get_candidates().len().min(5) {
@@ -1406,8 +1418,29 @@ unsafe extern "system" fn key_sink_on_key_down(
             deferred_switch_english = Some((layout_name, show_osd));
             eaten = true;
         } else if inner.bengali_active {
+            // Alt+1 / Alt+2 applies the active LPS letter chip in-flight (opt-in)
+            if inner.config_mgr.config.phonetic.enable_lps_chip_shortcut
+                && mods.real_alt
+                && !mods.real_ctrl
+                && !mods.shift
+                && !mods.win
+                && (vk == 0x31 || vk == 0x32)
+                && (!inner.active_composition.is_null() || inner.session.is_active())
+            {
+                let alt_idx = if vk == 0x31 { 0 } else { 1 };
+                if inner.session.apply_lps_chip(alt_idx) {
+                    let preedit = inner.session.get_preedit_text();
+                    let cid = inner.client_id;
+                    let cp = &mut inner.active_composition as *mut *mut c_void;
+                    let anchor = tsf_set_preedit(pic, cid, comp_sink, cp, &preedit);
+                    if let Some(msg) = inner.build_candidate_ipc(anchor) {
+                        ipc_events.push(msg);
+                    }
+                    eaten = true;
+                }
+            }
             // Ctrl+1..5 quick candidate selection
-            if inner.config_mgr.config.ui.show_candidates
+            else if inner.config_mgr.config.ui.show_candidates
                 && mods.real_ctrl
                 && !mods.real_alt
                 && !mods.shift

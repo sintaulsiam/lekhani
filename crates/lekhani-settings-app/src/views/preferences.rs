@@ -143,6 +143,15 @@ impl LekhaniSettingsApp {
                 Message::ToggleEnterCloses,
             ));
         }
+        if matches("lps letter chip swap alt+1 alt+2 shortcut") {
+            assist_items.push(toggle_with_desc(
+                dark,
+                "LPS Letter-Chip Swap (Alt+1 / Alt+2)",
+                "Use Alt+1 / Alt+2 to swap phonetic letter chips mid-word",
+                cfg.phonetic.enable_lps_chip_shortcut,
+                Message::ToggleLpsChipShortcut,
+            ));
+        }
 
         let mut appearance_items: Vec<Element<'_, Message>> = Vec::new();
         if matches("dark light mode theme appearance") {

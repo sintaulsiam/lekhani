@@ -225,6 +225,8 @@ pub struct PhoneticConfig {
     #[serde(default = "default_false")]
     pub enable_bilingual_clitic: bool,
     #[serde(default = "default_false")]
+    pub enable_lps_chip_shortcut: bool,
+    #[serde(default = "default_false")]
     pub strict_avro_mode: bool,
     #[serde(default = "default_true")]
     pub enable_pragyan: bool,
@@ -278,6 +280,7 @@ impl Default for PhoneticConfig {
             enable_phrase_prediction: true,
             enable_dynamic_macros: true,
             enable_bilingual_clitic: false,
+            enable_lps_chip_shortcut: false,
             strict_avro_mode: false,
             enable_pragyan: true,
         }
@@ -928,7 +931,8 @@ pub fn load_session_database<P: AsRef<std::path::Path>>(
 }
 
 /// Shared IME session bootstrap helper for desktop backends (Windows TSF, Windows Hook, etc.).
-/// Loads dictionary, user autocorrect, user learned weights, applies config, and sets the active layout.
+/// Loads dictionary, Pragyan unit LM, user autocorrect, user learned weights, stats, applies
+/// config, and sets the active layout.
 pub fn init_session_from_config(
     config_mgr: &ConfigManager,
     layout_mgr: &LayoutManager,
@@ -937,8 +941,13 @@ pub fn init_session_from_config(
     let mut session = lekhani_core::InputSession::new();
     let system_data = ConfigManager::get_system_data_dir();
     load_session_database(&mut session, &system_data);
+    let _ = session
+        .phonetic
+        .suggestion_engine
+        .load_pragyan_from_dir(&system_data);
     session.load_user_autocorrect(config_mgr.get_user_autocorrect_path());
     session.load_user_learned(config_mgr.get_user_learned_path());
+    session.load_stats(config_mgr.get_user_stats_path());
     config_mgr.config.apply_to_session(&mut session);
 
     if let Some(info) = layout_mgr.get_layout(layout_name) {

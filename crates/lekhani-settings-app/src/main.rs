@@ -166,6 +166,7 @@ enum Message {
     ToggleBanglishShorthand(bool),
     ToggleReduplication(bool),
     ToggleColloquialDialects(bool),
+    ToggleLpsChipShortcut(bool),
     ToggleHorizontalCandidates(bool),
     ToggleShowOsd(bool),
     ToggleCheckUpdates(bool),
@@ -240,6 +241,8 @@ enum Message {
     OpenSetup,
     SetupStep(usize),
     CompleteSetup,
+    SetGuideMode(u8),
+    ToggleGuideExpanded,
 }
 
 #[cfg(target_os = "windows")]
@@ -339,6 +342,8 @@ struct LekhaniSettingsApp {
     last_tick: Option<std::time::Instant>,
     setup_mode: bool,
     setup_step: usize,
+    pub guide_mode: u8,
+    pub guide_expanded: bool,
     #[cfg(target_os = "windows")]
     native_hwnd: Option<windows_sys::Win32::Foundation::HWND>,
 }
@@ -370,6 +375,13 @@ impl LekhaniSettingsApp {
         let platform_diag = detect_platform_diagnostics(&config_mgr.config);
         let setup_mode = std::env::args().any(|a| a == "--setup")
             || !config_mgr.config.general.setup_completed;
+        let guide_mode =
+            if lekhani_settings::AppConfig::is_lps_layout(&config_mgr.config.general.active_layout)
+            {
+                1
+            } else {
+                0
+            };
         (
             Self {
                 config_mgr,
@@ -412,6 +424,8 @@ impl LekhaniSettingsApp {
                 last_tick: None,
                 setup_mode,
                 setup_step: 0,
+                guide_mode,
+                guide_expanded: false,
                 #[cfg(target_os = "windows")]
                 native_hwnd: None,
             },
@@ -631,6 +645,10 @@ impl LekhaniSettingsApp {
             }
             Message::ToggleColloquialDialects(v) => {
                 self.config_mgr.config.phonetic.enable_colloquial_dialects = v;
+                self.save_and_sync();
+            }
+            Message::ToggleLpsChipShortcut(v) => {
+                self.config_mgr.config.phonetic.enable_lps_chip_shortcut = v;
                 self.save_and_sync();
             }
             Message::ToggleHorizontalCandidates(v) => {
@@ -1065,6 +1083,13 @@ impl LekhaniSettingsApp {
                 self.setup_step = 0;
                 self.status_note = "Setup complete".to_string();
             }
+            Message::SetGuideMode(mode) => {
+                self.guide_mode = mode;
+                self.guide_expanded = true;
+            }
+            Message::ToggleGuideExpanded => {
+                self.guide_expanded = !self.guide_expanded;
+            }
             #[cfg(target_os = "windows")]
             Message::WindowNativeInit(raw_hwnd) => {
                 let hwnd = raw_hwnd as windows_sys::Win32::Foundation::HWND;
@@ -1349,8 +1374,7 @@ impl LekhaniSettingsApp {
                                 container(
                                     text(format!("{} {}", i + 1, c))
                                         .size(12)
-                                        .shaping(iced::widget::text::Shaping::Advanced)
-                                        .color(if i == 0 { accent } else { muted }),
+                                        .shaping(iced::widget::text::Shaping::Advanced),
                                 )
                                 .padding([4, 10])
                                 .style(theme::preview_chip_style(dark, i == 0))

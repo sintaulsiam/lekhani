@@ -262,7 +262,7 @@ impl LekhaniSettingsApp {
         list = list.push(section_label(dark, "Quick Reference"));
         list = list.push(card(
             dark,
-            layout_reference_view(&self.config_mgr.config.general.active_layout, muted),
+            layout_reference_view(dark, self.guide_mode, self.guide_expanded, muted),
         ));
 
         let toggle_keys = ["Ctrl+Space", "Shift+Space", "Right Alt", "F12"];

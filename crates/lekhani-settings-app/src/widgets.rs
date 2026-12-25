@@ -378,69 +378,223 @@ pub fn indicator_mode_picker_row<'a>(
     .into()
 }
 
-pub fn layout_reference_view<'a>(layout_name: &'a str, muted: iced::Color) -> Element<'a, Message> {
-    let lines: &[(&str, &str)] = if layout_name.contains("LPS") {
-        &[
-            (
-                "o  vs  w / O",
-                "o = অ (mon -> মন),  w / O = ো (twmar -> তোমার)",
+fn guide_chip_pair<'a>(
+    dark: bool,
+    key: &'a str,
+    output: &'a str,
+    muted: iced::Color,
+) -> Element<'a, Message> {
+    row![
+        container(
+            text(key)
+                .size(11)
+                .shaping(text::Shaping::Advanced)
+                .color(if dark {
+                    iced::Color::from_rgb8(0xE2, 0xE8, 0xF0)
+                } else {
+                    iced::Color::from_rgb8(0x1E, 0x29, 0x3B)
+                }),
+        )
+        .padding([3, 7])
+        .style(move |_| container::Style {
+            background: Some(
+                (if dark {
+                    iced::Color::from_rgb8(0x21, 0x28, 0x38)
+                } else {
+                    iced::Color::from_rgb8(0xE8, 0xED, 0xF4)
+                })
+                .into(),
             ),
-            (
-                "y  (য-ফলা)",
-                "byapar -> ব্যাপার  (Smart Mode also recovers bapar)",
-            ),
-            (
-                "-  and  +",
-                "t-a -> তআ (separate vowels),  k+ -> ক্ (hasanta)",
-            ),
-            (
-                "^  and  Shift",
-                "^ -> ঁ (chandrabindu),  T/D/N/S/R -> ট/ড/ণ/শ/ড়",
-            ),
-            ("Alt+1 / Alt+2", "Swap active letter chip mid-word on PC"),
-        ]
-    } else if layout_name.contains("Avro") {
-        &[
-            ("o  vs  a", "o = ও / ো (tomar -> তোমার),  a = আ / া"),
-            ("Shift keys", "T/D/N/S/Sh -> ট/ড/ণ/শ/ষ,  ng -> ং,  Ng -> ঙ"),
-            ("Conjuncts", "kkh / kSh -> ক্ষ,  rri -> ঋ / ৃ,  ^ -> ঁ"),
-            ("Operators", "` forces literal rule,  ,, adds hasanta"),
-        ]
-    } else {
-        &[
-            (
-                "Shift layer",
-                "Use Shift for aspirated consonants & long vowels",
-            ),
-            (
-                "Hasanta link",
-                "Join consonants with the Hasanta / link key",
-            ),
-            (
-                "Switch shortcut",
-                "Use your configured Switch Shortcut to cycle layouts",
-            ),
-        ]
-    };
+            border: iced::Border {
+                color: theme::border_color(dark),
+                width: 1.0,
+                radius: 5.0.into(),
+            },
+            ..Default::default()
+        }),
+        text("→").size(11).color(muted),
+        text(clean_bengali_marks(output))
+            .size(12)
+            .shaping(text::Shaping::Advanced),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center)
+    .width(Length::Fill)
+    .into()
+}
 
-    let mut col = column![text(format!("{layout_name} — Key Guide")).size(14)].spacing(8);
-    for (k, desc) in lines {
-        col = col.push(
-            row![
-                text(clean_bengali_marks(k))
-                    .size(12)
-                    .shaping(text::Shaping::Advanced)
-                    .width(120),
-                text(clean_bengali_marks(desc))
-                    .size(12)
-                    .color(muted)
-                    .shaping(text::Shaping::Advanced)
-                    .width(Length::Fill),
-            ]
-            .align_y(Alignment::Center),
-        );
+fn guide_section<'a>(
+    dark: bool,
+    heading: &'a str,
+    pairs: &[(&'a str, &'a str)],
+    muted: iced::Color,
+) -> Element<'a, Message> {
+    let mut col = column![text(heading)
+        .size(11)
+        .color(muted)]
+    .spacing(6);
+    for chunk in pairs.chunks(3) {
+        let mut r = iced::widget::Row::new().spacing(12);
+        for (k, v) in chunk {
+            r = r.push(guide_chip_pair(dark, k, v, muted));
+        }
+        for _ in chunk.len()..3 {
+            r = r.push(iced::widget::Space::with_width(Length::Fill));
+        }
+        col = col.push(r);
     }
     col.into()
+}
+
+pub fn layout_reference_view<'a>(
+    dark: bool,
+    guide_mode: u8,
+    expanded: bool,
+    muted: iced::Color,
+) -> Element<'a, Message> {
+    let is_lps = guide_mode == 1;
+
+    let switcher = container(
+        row![
+            button(text("Avro Phonetic").size(12))
+                .padding([5, 12])
+                .style(theme::segment_button_style(dark, !is_lps))
+                .on_press(Message::SetGuideMode(0)),
+            button(text("Lekhani Phonetic").size(12))
+                .padding([5, 12])
+                .style(theme::segment_button_style(dark, is_lps))
+                .on_press(Message::SetGuideMode(1)),
+        ]
+        .spacing(2),
+    )
+    .padding(2)
+    .style(theme::segmented_track_style(dark));
+
+    let toggle_btn = button(text(if expanded { "Hide" } else { "Show" }).size(12))
+        .padding([5, 12])
+        .style(theme::pill_button_style(dark, false))
+        .on_press(Message::ToggleGuideExpanded);
+
+    let header = row![
+        column![
+            text(if is_lps {
+                "Lekhani Phonetic (LPS) Guide"
+            } else {
+                "Avro Phonetic Guide"
+            })
+            .size(14),
+            text(if is_lps {
+                "Modern Banglish grammar • intuitive vowels & smart conjuncts"
+            } else {
+                "Classic OmicronLab Avro phonetic rules"
+            })
+            .size(11)
+            .color(muted),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+        switcher,
+        toggle_btn,
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
+    if !expanded {
+        return header.into();
+    }
+
+    let (vowels, shifts, specials, conjuncts): (&[(&str, &str)], &[(&str, &str)], &[(&str, &str)], &[(&str, &str)]) =
+        if is_lps {
+            (
+                &[
+                    ("o", "অ (mon → মন)"),
+                    ("w / O", "ও / ো (twmar → তোমার)"),
+                    ("a", "আ / া"),
+                    ("i / I", "ই / ঈ"),
+                    ("u / U", "উ / ঊ"),
+                    ("oi / ou", "ঐ / ঔ"),
+                ],
+                &[
+                    ("T / D", "ট / ড"),
+                    ("Th / Dh", "ঠ / ঢ"),
+                    ("N", "ণ"),
+                    ("S / Sh", "শ / ষ"),
+                    ("R", "ড়"),
+                    ("y", "য-ফলা (byapar → ব্যাপার)"),
+                ],
+                &[
+                    ("^", "ঁ (chandrabindu)"),
+                    ("ng", "ং"),
+                    ("Ng", "ঙ"),
+                    (":", "ঃ"),
+                    ("t`", "ৎ"),
+                    ("rri", "ঋ / ৃ"),
+                ],
+                &[
+                    ("kkh / kSh", "ক্ষ"),
+                    ("gg", "জ্ঞ"),
+                    ("t-a", "তআ (separate vowels)"),
+                    ("k+", "ক্ (explicit hasanta)"),
+                    ("Alt+1 / 2", "Swap letter chip mid-word"),
+                    ("Space", "Pick #1 suggestion"),
+                ],
+            )
+        } else {
+            (
+                &[
+                    ("o", "অ / ও (tomar → তোমার)"),
+                    ("O", "ও / ো"),
+                    ("a", "আ / া"),
+                    ("i / I", "ই / ঈ"),
+                    ("u / U", "উ / ঊ"),
+                    ("OI / OU", "ঐ / ঔ"),
+                ],
+                &[
+                    ("T / D", "ট / ড"),
+                    ("Th / Dh", "ঠ / ঢ"),
+                    ("N", "ণ"),
+                    ("S / sh", "শ / ষ"),
+                    ("R / Rh", "ড় / ঢ়"),
+                    ("Z", "য-ফলা"),
+                ],
+                &[
+                    ("^", "ঁ (chandrabindu)"),
+                    ("ng", "ং"),
+                    ("Ng", "ঙ"),
+                    (":", "ঃ"),
+                    ("t``", "ৎ"),
+                    ("rri", "ঋ / ৃ"),
+                ],
+                &[
+                    ("kkh / kSh", "ক্ষ"),
+                    ("jNG", "জ্ঞ"),
+                    ("`", "Force literal / break rule"),
+                    (",,", "Explicit hasanta (্)"),
+                    ("Tab / 1–5", "Pick suggestion"),
+                    (".", "Auto dari (।)"),
+                ],
+            )
+        };
+
+    let sep = || {
+        container(iced::widget::Space::with_height(1))
+            .width(Length::Fill)
+            .style(theme::hairline_style(dark))
+    };
+
+    column![
+        header,
+        sep(),
+        guide_section(dark, "VOWELS & KARS", vowels, muted),
+        sep(),
+        guide_section(dark, "SHIFT & RETROFLEX", shifts, muted),
+        sep(),
+        guide_section(dark, "NASALS & SPECIAL MARKS", specials, muted),
+        sep(),
+        guide_section(dark, "CONJUNCTS & OPERATORS", conjuncts, muted),
+    ]
+    .spacing(12)
+    .into()
 }
 
 pub fn card<'a>(dark: bool, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
