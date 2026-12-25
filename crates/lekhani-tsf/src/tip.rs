@@ -1713,10 +1713,11 @@ unsafe extern "system" fn key_sink_on_key_down(
                                 let cp = &mut inner.active_composition as *mut *mut c_void;
                                 let anchor = tsf_commit_text(pic, cid, cp, &committed);
                                 // Retro-correction (পশ্চাৎ-শোধন) in Smart Mode via native TSF range replace
-                                if !inner
-                                    .config_mgr
-                                    .config
-                                    .effective_classic_mode(&inner.active_layout_name)
+                                if inner.config_mgr.config.phonetic.enable_retro_correction
+                                    && !inner
+                                        .config_mgr
+                                        .config
+                                        .effective_classic_mode(&inner.active_layout_name)
                                 {
                                     if let Some(surrounding) = tsf_read_surrounding(pic, cid) {
                                         let trimmed = surrounding.trim_end();

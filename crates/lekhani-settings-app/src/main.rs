@@ -170,6 +170,7 @@ enum Message {
     ToggleReduplication(bool),
     ToggleColloquialDialects(bool),
     ToggleLpsChipShortcut(bool),
+    ToggleRetroCorrection(bool),
     ToggleHorizontalCandidates(bool),
     ToggleShowOsd(bool),
     ToggleCheckUpdates(bool),
@@ -665,6 +666,10 @@ impl LekhaniSettingsApp {
             }
             Message::ToggleLpsChipShortcut(v) => {
                 self.config_mgr.config.phonetic.enable_lps_chip_shortcut = v;
+                self.save_and_sync();
+            }
+            Message::ToggleRetroCorrection(v) => {
+                self.config_mgr.config.phonetic.enable_retro_correction = v;
                 self.save_and_sync();
             }
             Message::ToggleHorizontalCandidates(v) => {

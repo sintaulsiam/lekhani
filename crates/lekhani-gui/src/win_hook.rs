@@ -364,6 +364,7 @@ struct HookState {
     config_mgr: ConfigManager,
     commit_counter: usize,
     window_modes: std::collections::HashMap<usize, bool>,
+    recent_clause: String,
 }
 
 fn is_external_hwnd(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
@@ -435,6 +436,7 @@ impl HookState {
             config_mgr,
             commit_counter: 0,
             window_modes: std::collections::HashMap::new(),
+            recent_clause: String::new(),
         }
     }
 
@@ -1473,10 +1475,43 @@ unsafe extern "system" fn low_level_keyboard_proc(
     // Handle Space
     if vk == VK_SPACE {
         if state.uncommitted_units > 0 {
-            state.session.commit(state.session.get_selected_index());
+            let committed_word = state.session.commit(state.session.get_selected_index());
             state.on_commit();
             state.clear_uncommitted();
             inject_unicode_str(" ");
+            if let Some(word) = committed_word {
+                if !state.recent_clause.is_empty() {
+                    state.recent_clause.push(' ');
+                }
+                state.recent_clause.push_str(&word);
+                if state.recent_clause.chars().count() > 96 {
+                    let drop_n = state.recent_clause.chars().count() - 96;
+                    if let Some((byte_idx, _)) = state.recent_clause.char_indices().nth(drop_n) {
+                        state.recent_clause.drain(..byte_idx);
+                    }
+                }
+                if state.config_mgr.config.phonetic.enable_retro_correction
+                    && !state
+                        .config_mgr
+                        .config
+                        .effective_classic_mode(&state.active_layout_name)
+                {
+                    if let Some(corr) = state.session.get_retro_correction(&state.recent_clause) {
+                        let back_units = corr.chars_to_backspace as usize + 1;
+                        let mut repl = corr.text_to_commit.clone();
+                        repl.push(' ');
+                        replace_preedit_atomic(back_units, &repl);
+                        state.session.phonetic.last_committed_word =
+                            Some(corr.replacement_word.clone());
+                        if let Some(pos) = state.recent_clause.rfind(&corr.original_word) {
+                            state.recent_clause.replace_range(
+                                pos..pos + corr.original_word.len(),
+                                &corr.replacement_word,
+                            );
+                        }
+                    }
+                }
+            }
             if state.config_mgr.config.ui.show_candidates
                 && state
                     .config_mgr

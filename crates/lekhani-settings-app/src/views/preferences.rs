@@ -206,6 +206,15 @@ impl LekhaniSettingsApp {
                 Message::ToggleEnterCloses,
             ));
         }
+        if matches("retro correction grammar honorific auto fix পশ্চাৎ-শোধন") {
+            assist_items.push(toggle_with_desc(
+                dark,
+                "Retro-Correction (পশ্চাৎ-শোধন)",
+                "Fix honorific clashes automatically (আপনি আছো → আপনি আছেন)",
+                cfg.phonetic.enable_retro_correction,
+                Message::ToggleRetroCorrection,
+            ));
+        }
         if matches("lps letter chip swap alt+1 alt+2 shortcut") {
             assist_items.push(toggle_with_desc(
                 dark,
