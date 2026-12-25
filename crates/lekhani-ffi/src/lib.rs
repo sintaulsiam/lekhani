@@ -796,6 +796,12 @@ pub unsafe extern "C" fn lekhani_engine_get_retro_correction(
         return ptr::null();
     }
     let engine = &mut *ctx;
+    if !engine.config_mgr.config.phonetic.enable_retro_correction {
+        engine.last_retro_chars_to_backspace = 0;
+        engine.last_retro_replacement = None;
+        engine.last_retro_correction = None;
+        return ptr::null();
+    }
     let context_str = match CStr::from_ptr(surrounding_context).to_str() {
         Ok(s) => s,
         Err(_) => return ptr::null(),

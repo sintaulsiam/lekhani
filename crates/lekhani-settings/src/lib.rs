@@ -226,6 +226,8 @@ pub struct PhoneticConfig {
     pub enable_bilingual_clitic: bool,
     #[serde(default = "default_false")]
     pub enable_lps_chip_shortcut: bool,
+    #[serde(default = "default_true")]
+    pub enable_retro_correction: bool,
     #[serde(default = "default_false")]
     pub strict_avro_mode: bool,
     #[serde(default = "default_true")]
@@ -281,6 +283,7 @@ impl Default for PhoneticConfig {
             enable_dynamic_macros: true,
             enable_bilingual_clitic: false,
             enable_lps_chip_shortcut: false,
+            enable_retro_correction: true,
             strict_avro_mode: false,
             enable_pragyan: true,
         }
@@ -911,23 +914,32 @@ impl ConfigManager {
     }
 }
 
-/// Loads the system dictionary database into `session`, preferring compiled `dictionary.bin`
-/// for fast binary loading and falling back to `dictionary.json` if absent.
+/// Loads the system dictionary database and bundled AI models into `session`, preferring
+/// compiled `dictionary.bin` for fast binary loading and falling back to `dictionary.json`.
+/// Shared by Linux (Fcitx5/IBus) and Windows (TSF/Hook) so every platform loads the same AI stack.
 pub fn load_session_database<P: AsRef<std::path::Path>>(
     session: &mut lekhani_core::InputSession,
     system_data: P,
 ) {
     let dir = system_data.as_ref();
-    if dir.join("dictionary.bin").exists()
+    let loaded_bin = dir.join("dictionary.bin").exists()
         && session
             .phonetic
             .suggestion_engine
             .load_from_dir_with_dict(dir, "dictionary.bin")
-            .is_ok()
-    {
-        return;
+            .is_ok();
+    if !loaded_bin {
+        session.load_database(dir);
     }
-    session.load_database(dir);
+    let _ = session
+        .phonetic
+        .suggestion_engine
+        .load_pragyan_from_dir(dir);
+    let _ = load_neural_from_dir(session, dir);
+    let _ = session
+        .phonetic
+        .suggestion_engine
+        .load_seq2seq_from_dir(dir);
 }
 
 /// Loads `bengali_gru_v2.bin` + `bengali_vocab_v2.json` from `dir` into `session`
@@ -990,15 +1002,6 @@ pub fn init_session_from_config(
 
     let mut session = lekhani_core::InputSession::new();
     load_session_database(&mut session, &system_data);
-    let _ = session
-        .phonetic
-        .suggestion_engine
-        .load_pragyan_from_dir(&system_data);
-    let _ = load_neural_from_dir(&mut session, &system_data);
-    let _ = session
-        .phonetic
-        .suggestion_engine
-        .load_seq2seq_from_dir(&system_data);
     session.load_user_autocorrect(config_mgr.get_user_autocorrect_path());
     session.load_user_learned(config_mgr.get_user_learned_path());
     session.load_stats(config_mgr.get_user_stats_path());
