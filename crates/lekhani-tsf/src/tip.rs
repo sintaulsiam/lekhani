@@ -1730,6 +1730,15 @@ unsafe extern "system" fn key_sink_on_key_down(
                                             let mut repl = corr.text_to_commit;
                                             repl.push_str(trailing_ws);
                                             tsf_replace_suffix(pic, cid, back_utf16, &repl);
+                                            if inner.config_mgr.config.general.show_osd {
+                                                ipc_events.push(TsfIpcMessage::Toast {
+                                                    title: "Auto-fixed".to_string(),
+                                                    subtitle: format!(
+                                                        "{} → {}",
+                                                        corr.original_word, corr.replacement_word
+                                                    ),
+                                                });
+                                            }
                                             inner.session.phonetic.last_committed_word =
                                                 Some(corr.replacement_word);
                                         }

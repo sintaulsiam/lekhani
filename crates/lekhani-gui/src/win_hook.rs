@@ -1501,6 +1501,13 @@ unsafe extern "system" fn low_level_keyboard_proc(
                         let mut repl = corr.text_to_commit.clone();
                         repl.push(' ');
                         replace_preedit_atomic(back_units, &repl);
+                        if state.config_mgr.config.general.show_osd {
+                            crate::win_osd::show_global_osd(
+                                "Auto-fixed",
+                                &format!("{} → {}", corr.original_word, corr.replacement_word),
+                                true,
+                            );
+                        }
                         state.session.phonetic.last_committed_word =
                             Some(corr.replacement_word.clone());
                         if let Some(pos) = state.recent_clause.rfind(&corr.original_word) {

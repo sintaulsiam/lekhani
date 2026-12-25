@@ -10,10 +10,10 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW,
+    BeginPaint, BitBlt, ClientToScreen, CreateCompatibleDC, CreateFontW,
     CreatePen, CreateRoundRectRgn, CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint,
     FillRect, GetDC, GetMonitorInfoW, GetTextExtentPoint32W, InvalidateRect, LineTo,
-    MonitorFromPoint, MoveToEx, ReleaseDC, RoundRect, SelectObject, SetBkMode, SetTextColor,
+    MonitorFromPoint, MoveToEx, ReleaseDC, SelectObject, SetBkMode, SetTextColor,
     SetWindowRgn, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, MONITORINFO,
     MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
@@ -1527,6 +1527,9 @@ unsafe extern "system" fn candidate_wnd_proc(
                                     crate::win_hook::clear_tsf_active_hwnd_if_not_foreground();
                                 }
                             }
+                            lekhani_settings::TsfIpcMessage::Toast { title, subtitle } => {
+                                crate::win_osd::show_global_osd(&title, &subtitle, true);
+                            }
                         }
                         return 1;
                     }
@@ -1635,17 +1638,43 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
 
     let dark = CANDIDATE_DARK_MODE.load(Ordering::SeqCst);
 
-    // Create double-buffer off-screen memory DC to prevent flicker
+    // Create top-down 32-bit BGRA DIB section so tiny_skia can draw anti-aliased pills & sparkle.
     let mem_dc = CreateCompatibleDC(hdc);
     if mem_dc == 0 as _ {
         return;
     }
-    let mem_bmp = CreateCompatibleBitmap(hdc, win_w, win_h);
-    if mem_bmp == 0 as _ {
+    let bmi = windows_sys::Win32::Graphics::Gdi::BITMAPINFO {
+        bmiHeader: windows_sys::Win32::Graphics::Gdi::BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<windows_sys::Win32::Graphics::Gdi::BITMAPINFOHEADER>()
+                as u32,
+            biWidth: win_w,
+            biHeight: -win_h, // top-down
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: windows_sys::Win32::Graphics::Gdi::BI_RGB,
+            ..std::mem::zeroed()
+        },
+        bmiColors: [std::mem::zeroed(); 1],
+    };
+    let mut dib_bits: *mut std::ffi::c_void = std::ptr::null_mut();
+    let mem_bmp = windows_sys::Win32::Graphics::Gdi::CreateDIBSection(
+        mem_dc,
+        &bmi,
+        windows_sys::Win32::Graphics::Gdi::DIB_RGB_COLORS,
+        &mut dib_bits,
+        0 as _,
+        0,
+    );
+    if mem_bmp == 0 as _ || dib_bits.is_null() {
+        if mem_bmp != 0 as _ {
+            DeleteObject(mem_bmp as _);
+        }
         DeleteDC(mem_dc);
         return;
     }
     let old_bmp = SelectObject(mem_dc, mem_bmp as _);
+    let px_slice: &mut [u32] =
+        std::slice::from_raw_parts_mut(dib_bits as *mut u32, (win_w * win_h) as usize);
 
     // Theme colors (in 0x00BBGGRR format for GDI), unified with Topbar (#11141D / #F9FAFC):
     let bg_color = if dark { 0x001D_1411 } else { 0x00FC_F9F9 };
@@ -1749,36 +1778,43 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
             bottom: pad_y + item_height,
         };
 
-        let aux_brush = CreateSolidBrush(aux_bg_color);
-        let old_brush = SelectObject(mem_dc, aux_brush as _);
-        let aux_pen = CreatePen(PS_SOLID, 1, aux_bg_color);
-        let old_pen = SelectObject(mem_dc, aux_pen as _);
-        RoundRect(
-            mem_dc,
-            aux_rect.left,
-            aux_rect.top,
-            aux_rect.right,
-            aux_rect.bottom,
-            radius,
-            radius,
+        crate::win_topbar::draw_aa_round_rect_bgra(
+            px_slice,
+            win_w,
+            win_h,
+            aux_rect,
+            radius as f32,
+            Some(aux_bg_color),
+            None,
+            0.0,
         );
-        SelectObject(mem_dc, old_pen);
-        DeleteObject(aux_pen as _);
-        SelectObject(mem_dc, old_brush);
-        DeleteObject(aux_brush as _);
 
-        let old_f = SelectObject(mem_dc, segoe_font as _);
-        SetTextColor(mem_dc, aux_text_color);
-        let mut aux_utf16: Vec<u16> = data.aux_text.encode_utf16().collect();
-        let mut draw_rect = aux_rect;
-        DrawTextW(
-            mem_dc,
-            aux_utf16.as_mut_ptr(),
-            aux_utf16.len() as i32,
-            &mut draw_rect,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
-        SelectObject(mem_dc, old_f);
+        if is_prediction {
+            let cx = (aux_rect.left + aux_rect.right) as f32 * 0.5;
+            let cy = (aux_rect.top + aux_rect.bottom) as f32 * 0.5;
+            crate::win_topbar::draw_aa_sparkle_bgra(
+                px_slice,
+                win_w,
+                win_h,
+                cx,
+                cy,
+                5.2 * scale,
+                aux_text_color,
+            );
+        } else {
+            let old_f = SelectObject(mem_dc, segoe_font as _);
+            SetTextColor(mem_dc, aux_text_color);
+            let mut aux_utf16: Vec<u16> = data.aux_text.encode_utf16().collect();
+            let mut draw_rect = aux_rect;
+            DrawTextW(
+                mem_dc,
+                aux_utf16.as_mut_ptr(),
+                aux_utf16.len() as i32,
+                &mut draw_rect,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            SelectObject(mem_dc, old_f);
+        }
 
         cur_x += data.aux_width + (3.0 * scale).round() as i32;
 
@@ -1875,43 +1911,29 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
         };
 
         if i == data.selected_index {
-            let active_brush = CreateSolidBrush(active_pill_color);
-            let old_brush = SelectObject(mem_dc, active_brush as _);
-            let active_pen = CreatePen(PS_SOLID, 1, active_pill_color);
-            let old_pen = SelectObject(mem_dc, active_pen as _);
-            RoundRect(
-                mem_dc,
-                item_rect.left,
-                item_rect.top,
-                item_rect.right,
-                item_rect.bottom,
-                radius,
-                radius,
+            crate::win_topbar::draw_aa_round_rect_bgra(
+                px_slice,
+                win_w,
+                win_h,
+                item_rect,
+                radius as f32,
+                Some(active_pill_color),
+                None,
+                0.0,
             );
-            SelectObject(mem_dc, old_pen);
-            DeleteObject(active_pen as _);
-            SelectObject(mem_dc, old_brush);
-            DeleteObject(active_brush as _);
 
             SetTextColor(mem_dc, active_text_color);
         } else if hover_idx == Some(i) {
-            let hover_brush = CreateSolidBrush(hover_pill_color);
-            let old_brush = SelectObject(mem_dc, hover_brush as _);
-            let hover_pen = CreatePen(PS_SOLID, 1, hover_pill_color);
-            let old_pen = SelectObject(mem_dc, hover_pen as _);
-            RoundRect(
-                mem_dc,
-                item_rect.left,
-                item_rect.top,
-                item_rect.right,
-                item_rect.bottom,
-                radius,
-                radius,
+            crate::win_topbar::draw_aa_round_rect_bgra(
+                px_slice,
+                win_w,
+                win_h,
+                item_rect,
+                radius as f32,
+                Some(hover_pill_color),
+                None,
+                0.0,
             );
-            SelectObject(mem_dc, old_pen);
-            DeleteObject(hover_pen as _);
-            SelectObject(mem_dc, old_brush);
-            DeleteObject(hover_brush as _);
 
             SetTextColor(mem_dc, inactive_text_color);
         } else {

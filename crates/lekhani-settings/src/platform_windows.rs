@@ -160,6 +160,10 @@ pub enum TsfIpcMessage {
         fg_hwnd: usize,
         active: bool,
     },
+    Toast {
+        title: String,
+        subtitle: String,
+    },
 }
 
 #[cfg(target_os = "windows")]

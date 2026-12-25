@@ -222,7 +222,53 @@ fn composite_svg_onto_bgra(
     }
 }
 
-fn draw_aa_round_rect_bgra(
+pub(crate) fn draw_aa_sparkle_bgra(
+    dst_bgra: &mut [u32],
+    dst_w: i32,
+    dst_h: i32,
+    cx: f32,
+    cy: f32,
+    outer_r: f32,
+    color_bbggrr: u32,
+) {
+    if dst_w <= 0 || dst_h <= 0 || outer_r <= 0.5 {
+        return;
+    }
+    let bytes = unsafe {
+        std::slice::from_raw_parts_mut(dst_bgra.as_mut_ptr() as *mut u8, dst_bgra.len() * 4)
+    };
+    let Some(mut pm) = tiny_skia::PixmapMut::from_bytes(bytes, dst_w as u32, dst_h as u32) else {
+        return;
+    };
+    let inner_r = outer_r * 0.28;
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(cx, cy - outer_r);
+    pb.quad_to(cx + inner_r * 0.4, cy - inner_r * 0.4, cx + outer_r, cy);
+    pb.quad_to(cx + inner_r * 0.4, cy + inner_r * 0.4, cx, cy + outer_r);
+    pb.quad_to(cx - inner_r * 0.4, cy + inner_r * 0.4, cx - outer_r, cy);
+    pb.quad_to(cx - inner_r * 0.4, cy - inner_r * 0.4, cx, cy - outer_r);
+    pb.close();
+    let Some(path) = pb.finish() else {
+        return;
+    };
+    let mut paint = tiny_skia::Paint::default();
+    paint.set_color_rgba8(
+        ((color_bbggrr >> 16) & 0xFF) as u8,
+        ((color_bbggrr >> 8) & 0xFF) as u8,
+        (color_bbggrr & 0xFF) as u8,
+        255,
+    );
+    paint.anti_alias = true;
+    pm.fill_path(
+        &path,
+        &paint,
+        tiny_skia::FillRule::Winding,
+        tiny_skia::Transform::identity(),
+        None,
+    );
+}
+
+pub(crate) fn draw_aa_round_rect_bgra(
     dst_bgra: &mut [u32],
     dst_w: i32,
     dst_h: i32,
