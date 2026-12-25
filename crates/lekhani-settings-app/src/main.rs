@@ -153,6 +153,9 @@ enum Message {
     SelectTab(Tab),
     SelectLayout(String),
     SetClassicMode(bool),
+    SetAiProfile(AiProfile),
+    TogglePragyan(bool),
+    ToggleBilingualClitic(bool),
     SetToggleKey(String),
     ToggleUseDict(bool),
     ToggleIncludeEng(bool),
@@ -524,6 +527,19 @@ impl LekhaniSettingsApp {
                 };
                 self.status_anim = 0.0;
                 self.last_tick = None;
+            }
+            Message::SetAiProfile(profile) => {
+                self.config_mgr.config.phonetic.ai_profile = profile;
+                self.config_mgr.config.phonetic.strict_avro_mode = profile == AiProfile::Off;
+                self.save_and_sync();
+            }
+            Message::TogglePragyan(v) => {
+                self.config_mgr.config.phonetic.enable_pragyan = v;
+                self.save_and_sync();
+            }
+            Message::ToggleBilingualClitic(v) => {
+                self.config_mgr.config.phonetic.enable_bilingual_clitic = v;
+                self.save_and_sync();
             }
             Message::SetToggleKey(k) => {
                 self.config_mgr.config.general.toggle_key = k;

@@ -1,6 +1,4 @@
-#[cfg(target_os = "windows")]
-use iced::widget::container;
-use iced::widget::{button, column, row, text, text_input};
+use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length};
 #[cfg(target_os = "windows")]
 use lekhani_settings::WindowsIndicatorMode;
@@ -31,6 +29,71 @@ impl LekhaniSettingsApp {
                 "Strict phonetic rules only, without smart word ranking",
                 self.is_classic(),
                 Message::SetClassicMode,
+            ));
+        }
+        if matches("ai profile balanced lite off speed accuracy") {
+            let current = cfg.phonetic.ai_profile;
+            let seg = container(
+                row![
+                    button(text("Balanced").size(12))
+                        .padding([5, 10])
+                        .style(theme::segment_button_style(
+                            dark,
+                            current == lekhani_settings::AiProfile::Balanced
+                        ))
+                        .on_press(Message::SetAiProfile(lekhani_settings::AiProfile::Balanced)),
+                    button(text("Lite").size(12))
+                        .padding([5, 10])
+                        .style(theme::segment_button_style(
+                            dark,
+                            current == lekhani_settings::AiProfile::Lite
+                        ))
+                        .on_press(Message::SetAiProfile(lekhani_settings::AiProfile::Lite)),
+                    button(text("Off").size(12))
+                        .padding([5, 10])
+                        .style(theme::segment_button_style(
+                            dark,
+                            current == lekhani_settings::AiProfile::Off
+                        ))
+                        .on_press(Message::SetAiProfile(lekhani_settings::AiProfile::Off)),
+                ]
+                .spacing(2),
+            )
+            .padding(2)
+            .style(theme::segmented_track_style(dark));
+            engine_items.push(
+                row![
+                    column![
+                        text("AI Profile").size(13.5),
+                        text("Balance ranking intelligence vs ultra-light CPU usage")
+                            .size(12)
+                            .color(muted),
+                    ]
+                    .spacing(3)
+                    .width(Length::Fill),
+                    seg,
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center)
+                .into(),
+            );
+        }
+        if matches("pragyan joint unit lm neural model") {
+            engine_items.push(toggle_with_desc(
+                dark,
+                "Pragyan Joint Unit LM",
+                "Use the bundled Order-4 transliteration model for better ranking",
+                cfg.phonetic.enable_pragyan,
+                Message::TogglePragyan,
+            ));
+        }
+        if matches("bilingual clitic english bengali suffix") {
+            engine_items.push(toggle_with_desc(
+                dark,
+                "Bilingual Clitic Handling",
+                "Keep Bengali suffixes natural on mixed English words",
+                cfg.phonetic.enable_bilingual_clitic,
+                Message::ToggleBilingualClitic,
             ));
         }
         if matches("use dictionary bengali words ranking") {
