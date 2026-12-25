@@ -212,6 +212,8 @@ enum Message {
     DictReplacementChanged(String),
     AddDictEntry,
     RemoveDictEntry(String),
+    RemoveLearnedWord(String),
+    RefreshStats,
     BijoyInputChanged(String),
     ConvertUnicodeToBijoy,
     ConvertBijoyToUnicode,
@@ -338,6 +340,11 @@ struct LekhaniSettingsApp {
     pub confirm_clear_dict: bool,
     learned_words_count: usize,
     learned_bigrams_count: usize,
+    pub learned_words: Vec<String>,
+    pub stats_keystrokes: u64,
+    pub stats_words: u64,
+    pub stats_saved: u64,
+    pub stats_top_words: Vec<(String, u64)>,
     platform_diag: PlatformDiagnostics,
     status_note: String,
     tab_anim: f32,
@@ -360,15 +367,30 @@ impl LekhaniSettingsApp {
 
         let ac_path = config_mgr.get_user_autocorrect_path();
         session.load_user_autocorrect(&ac_path);
+        session.load_user_learned(config_mgr.get_user_learned_path());
+        session.load_stats(config_mgr.get_user_stats_path());
         let user_dict = read_sorted_user_dict(&session);
-        let (learned_words_count, learned_bigrams_count) = {
+        let (learned_words_count, learned_bigrams_count, learned_words) = {
             let db = &session.phonetic.suggestion_engine.database;
             if let Ok(l) = db.learner.read() {
-                (l.learned_words.len(), l.user_bigrams.len())
+                let mut words: Vec<String> = l.learned_words.iter().cloned().collect();
+                words.sort();
+                (l.learned_words.len(), l.user_bigrams.len(), words)
             } else {
-                (0, 0)
+                (0, 0, Vec::new())
             }
         };
+        let stats = session.get_stats();
+        let stats_keystrokes = stats.total_keystrokes;
+        let stats_words = stats.total_words_typed;
+        let stats_saved = stats.keystrokes_saved;
+        let mut stats_top_words: Vec<(String, u64)> = stats
+            .top_words
+            .into_iter()
+            .filter(|(w, _)| !w.trim().is_empty())
+            .collect();
+        stats_top_words.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        stats_top_words.truncate(8);
         let mut layout_mgr = LayoutManager::new();
         layout_mgr.discover_layouts(
             ConfigManager::get_system_layout_dir(),
@@ -409,6 +431,11 @@ impl LekhaniSettingsApp {
                 conjunct_results: ConjunctCatalog::all(),
                 learned_words_count,
                 learned_bigrams_count,
+                learned_words,
+                stats_keystrokes,
+                stats_words,
+                stats_saved,
+                stats_top_words,
                 pref_search: String::new(),
                 test_input: String::new(),
                 test_output: String::new(),
@@ -1019,10 +1046,66 @@ impl LekhaniSettingsApp {
                     .write()
                 {
                     l.clear_user_data();
+                    let _ = l.save_to_path(self.config_mgr.get_user_learned_path());
                 }
                 self.learned_words_count = 0;
                 self.learned_bigrams_count = 0;
+                self.learned_words.clear();
                 self.status_note = "Cleared learned typing memory".to_string();
+            }
+            Message::RemoveLearnedWord(word) => {
+                let learned_path = self.config_mgr.get_user_learned_path();
+                if let Ok(mut l) = self
+                    .session
+                    .phonetic
+                    .suggestion_engine
+                    .database
+                    .learner
+                    .write()
+                {
+                    if l.learned_words.remove(&word) {
+                        l.dirty = true;
+                        let _ = l.save_to_path(&learned_path);
+                    }
+                    self.learned_words_count = l.learned_words.len();
+                    self.learned_bigrams_count = l.user_bigrams.len();
+                    let mut words: Vec<String> = l.learned_words.iter().cloned().collect();
+                    words.sort();
+                    self.learned_words = words;
+                }
+                self.status_note = format!("Removed learned word: {word}");
+            }
+            Message::RefreshStats => {
+                self.session
+                    .load_user_learned(self.config_mgr.get_user_learned_path());
+                self.session.load_stats(self.config_mgr.get_user_stats_path());
+                if let Ok(l) = self
+                    .session
+                    .phonetic
+                    .suggestion_engine
+                    .database
+                    .learner
+                    .read()
+                {
+                    let mut words: Vec<String> = l.learned_words.iter().cloned().collect();
+                    words.sort();
+                    self.learned_words_count = l.learned_words.len();
+                    self.learned_bigrams_count = l.user_bigrams.len();
+                    self.learned_words = words;
+                }
+                let stats = self.session.get_stats();
+                self.stats_keystrokes = stats.total_keystrokes;
+                self.stats_words = stats.total_words_typed;
+                self.stats_saved = stats.keystrokes_saved;
+                let mut top: Vec<(String, u64)> = stats
+                    .top_words
+                    .into_iter()
+                    .filter(|(w, _)| !w.trim().is_empty())
+                    .collect();
+                top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                top.truncate(8);
+                self.stats_top_words = top;
+                self.status_note = "Stats refreshed".to_string();
             }
             Message::RestoreDefaults => {
                 self.confirm_restore_defaults = false;

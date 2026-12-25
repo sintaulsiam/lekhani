@@ -198,6 +198,52 @@ impl LekhaniSettingsApp {
                 .collect();
             col = col.push(settings_group(dark, items));
         }
+
+        col = col.push(crate::widgets::section_label(
+            dark,
+            "Learned Words (On-Device Memory)",
+        ));
+        if self.learned_words.is_empty() {
+            col = col.push(card(
+                dark,
+                text("No learned words saved yet. Words you pick often will appear here so you can review or remove them.")
+                    .size(12.5)
+                    .color(theme::muted_text(dark)),
+            ));
+        } else {
+            let mut learned_items: Vec<Element<'_, Message>> = self
+                .learned_words
+                .iter()
+                .filter(|w| query.is_empty() || w.to_lowercase().contains(&query))
+                .take(40)
+                .map(|w| {
+                    let word_owned = w.clone();
+                    row![
+                        text(clean_bengali_marks(w))
+                            .size(13)
+                            .shaping(text::Shaping::Advanced)
+                            .width(Length::Fill),
+                        button(text("Remove").size(12))
+                            .padding([5, 10])
+                            .style(theme::danger_button_style(dark))
+                            .on_press(Message::RemoveLearnedWord(word_owned)),
+                    ]
+                    .align_y(Alignment::Center)
+                    .into()
+                })
+                .collect();
+            if learned_items.is_empty() {
+                col = col.push(card(
+                    dark,
+                    text("No learned words match your search.")
+                        .size(12.5)
+                        .color(theme::muted_text(dark)),
+                ));
+            } else {
+                learned_items.shrink_to_fit();
+                col = col.push(settings_group(dark, learned_items));
+            }
+        }
         col.into()
     }
 }

@@ -200,6 +200,72 @@ impl LekhaniSettingsApp {
             ),
             section_label(dark, "Try Typing"),
             card(dark, try_typing_col),
+            section_label(dark, "Typing Insights"),
+            card(
+                dark,
+                {
+                    let saved_pct = if self.stats_keystrokes > 0 {
+                        ((self.stats_saved as f64 / self.stats_keystrokes as f64) * 100.0).round()
+                            as u64
+                    } else {
+                        0
+                    };
+                    let stat_tile = |label: &'static str, value: String| -> Element<'_, Message> {
+                        container(
+                            column![
+                                text(value).size(18),
+                                text(label).size(11).color(muted),
+                            ]
+                            .spacing(2),
+                        )
+                        .padding([8, 12])
+                        .width(Length::Fill)
+                        .style(theme::preview_stage_style(dark))
+                        .into()
+                    };
+                    let mut insights = column![
+                        row![
+                            text("On-device usage summary").size(12).color(muted).width(Length::Fill),
+                            button(text("Refresh").size(11))
+                                .padding([4, 10])
+                                .style(theme::pill_button_style(dark, false))
+                                .on_press(Message::RefreshStats),
+                        ]
+                        .align_y(Alignment::Center),
+                        row![
+                            stat_tile("Words Typed", self.stats_words.to_string()),
+                            stat_tile("Keystrokes", self.stats_keystrokes.to_string()),
+                            stat_tile("Saved", format!("{} ({}%)", self.stats_saved, saved_pct)),
+                            stat_tile("Learned Words", self.learned_words_count.to_string()),
+                        ]
+                        .spacing(8),
+                    ]
+                    .spacing(10);
+
+                    if !self.stats_top_words.is_empty() {
+                        let mut chips = row![].spacing(6).align_y(Alignment::Center);
+                        for (w, cnt) in self.stats_top_words.iter().take(6) {
+                            chips = chips.push(
+                                container(
+                                    text(clean_bengali_marks(&format!("{w} · {cnt}")))
+                                        .size(11.5)
+                                        .shaping(text::Shaping::Advanced),
+                                )
+                                .padding([4, 8])
+                                .style(theme::preview_chip_style(dark, false)),
+                            );
+                        }
+                        insights = insights.push(
+                            column![
+                                text("Top Words").size(11).color(muted),
+                                chips,
+                            ]
+                            .spacing(5),
+                        );
+                    }
+                    insights
+                },
+            ),
             section_label(dark, "Quick Access"),
             row![
                 card(
