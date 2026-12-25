@@ -208,6 +208,7 @@ enum Message {
     OverrideAutoDari(bool),
     ResetLayoutOverride,
     DictSearchChanged(String),
+    LearnedSearchChanged(String),
     DictTriggerChanged(String),
     DictReplacementChanged(String),
     AddDictEntry,
@@ -320,6 +321,7 @@ struct LekhaniSettingsApp {
     session: InputSession,
     active_tab: Tab,
     dict_search: String,
+    learned_search: String,
     dict_trigger: String,
     dict_replacement: String,
     user_dict: Vec<(String, String)>,
@@ -345,6 +347,9 @@ struct LekhaniSettingsApp {
     pub stats_words: u64,
     pub stats_saved: u64,
     pub stats_top_words: Vec<(String, u64)>,
+    pub stats_top_chars: Vec<(char, u64)>,
+    pub stats_recent_words: Vec<String>,
+    pub stats_emoji_count: u64,
     platform_diag: PlatformDiagnostics,
     status_note: String,
     tab_anim: f32,
@@ -357,6 +362,75 @@ struct LekhaniSettingsApp {
     pub guide_expanded: bool,
     #[cfg(target_os = "windows")]
     native_hwnd: Option<windows_sys::Win32::Foundation::HWND>,
+}
+
+fn is_pure_emoji(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    trimmed.chars().all(|c| {
+        let cp = c as u32;
+        (0x1F300..=0x1FAFF).contains(&cp)
+            || (0x2600..=0x27BF).contains(&cp)
+            || (0xFE00..=0xFE0F).contains(&cp)
+            || cp == 0x200D
+    })
+}
+
+fn extract_stats_snapshot(
+    stats: &lekhani_core::ngram::UserStats,
+) -> (
+    u64,
+    u64,
+    u64,
+    Vec<(String, u64)>,
+    Vec<(char, u64)>,
+    Vec<String>,
+    u64,
+) {
+    let mut emoji_count = 0u64;
+    let mut top_words: Vec<(String, u64)> = Vec::new();
+    for (w, &cnt) in &stats.top_words {
+        if w.trim().is_empty() {
+            continue;
+        }
+        if is_pure_emoji(w) {
+            emoji_count += cnt;
+            continue;
+        }
+        top_words.push((w.clone(), cnt));
+    }
+    top_words.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    top_words.truncate(8);
+
+    let mut top_chars: Vec<(char, u64)> = stats
+        .char_frequencies
+        .iter()
+        .filter(|(c, _)| !c.is_whitespace())
+        .map(|(&c, &cnt)| (c, cnt))
+        .collect();
+    top_chars.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    top_chars.truncate(8);
+
+    let mut recent: Vec<(String, u64)> = stats
+        .word_last_seen
+        .iter()
+        .filter(|(w, _)| !w.trim().is_empty() && !is_pure_emoji(w))
+        .map(|(w, &ts)| (w.clone(), ts))
+        .collect();
+    recent.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let recent_words: Vec<String> = recent.into_iter().take(6).map(|(w, _)| w).collect();
+
+    (
+        stats.total_keystrokes,
+        stats.total_words_typed,
+        stats.keystrokes_saved,
+        top_words,
+        top_chars,
+        recent_words,
+        emoji_count,
+    )
 }
 
 impl LekhaniSettingsApp {
@@ -380,17 +454,11 @@ impl LekhaniSettingsApp {
                 (0, 0, Vec::new())
             }
         };
-        let stats = session.get_stats();
-        let stats_keystrokes = stats.total_keystrokes;
-        let stats_words = stats.total_words_typed;
-        let stats_saved = stats.keystrokes_saved;
-        let mut stats_top_words: Vec<(String, u64)> = stats
-            .top_words
-            .into_iter()
-            .filter(|(w, _)| !w.trim().is_empty())
-            .collect();
-        stats_top_words.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        stats_top_words.truncate(8);
+        let stats = lekhani_core::ngram::UserStats::load_from_path(
+            config_mgr.get_user_stats_path(),
+        );
+        let (stats_keystrokes, stats_words, stats_saved, stats_top_words, stats_top_chars, stats_recent_words, stats_emoji_count) =
+            extract_stats_snapshot(&stats);
         let mut layout_mgr = LayoutManager::new();
         layout_mgr.discover_layouts(
             ConfigManager::get_system_layout_dir(),
@@ -422,6 +490,7 @@ impl LekhaniSettingsApp {
                     _ => Tab::Home,
                 },
                 dict_search: String::new(),
+                learned_search: String::new(),
                 dict_trigger: String::new(),
                 dict_replacement: String::new(),
                 user_dict,
@@ -436,6 +505,9 @@ impl LekhaniSettingsApp {
                 stats_words,
                 stats_saved,
                 stats_top_words,
+                stats_top_chars,
+                stats_recent_words,
+                stats_emoji_count,
                 pref_search: String::new(),
                 test_input: String::new(),
                 test_output: String::new(),
@@ -473,6 +545,39 @@ impl LekhaniSettingsApp {
                 }
             },
         )
+    }
+
+    fn reload_insights_snapshot(&mut self) {
+        self.session
+            .load_user_learned(self.config_mgr.get_user_learned_path());
+        if let Ok(l) = self
+            .session
+            .phonetic
+            .suggestion_engine
+            .database
+            .learner
+            .read()
+        {
+            let mut words: Vec<String> = l.learned_words.iter().cloned().collect();
+            words.sort();
+            self.learned_words_count = l.learned_words.len();
+            self.learned_bigrams_count = l.user_bigrams.len();
+            self.learned_words = words;
+        }
+        let stats = lekhani_core::ngram::UserStats::load_from_path(
+            self.config_mgr.get_user_stats_path(),
+        );
+        if let Ok(mut lock) = self.session.phonetic.stats.lock() {
+            *lock = stats.clone();
+        }
+        let (ks, ws, sv, tw, tc, rw, ec) = extract_stats_snapshot(&stats);
+        self.stats_keystrokes = ks;
+        self.stats_words = ws;
+        self.stats_saved = sv;
+        self.stats_top_words = tw;
+        self.stats_top_chars = tc;
+        self.stats_recent_words = rw;
+        self.stats_emoji_count = ec;
     }
 
     pub fn dark(&self) -> bool {
@@ -527,6 +632,9 @@ impl LekhaniSettingsApp {
                     self.active_tab = tab;
                     self.tab_anim = 0.0;
                     self.last_tick = None;
+                    if tab == Tab::Home {
+                        self.reload_insights_snapshot();
+                    }
                 }
             }
             Message::SelectLayout(name) => {
@@ -1076,41 +1184,11 @@ impl LekhaniSettingsApp {
                 self.status_note = format!("Removed learned word: {word}");
             }
             Message::RefreshStats => {
-                self.session
-                    .load_user_learned(self.config_mgr.get_user_learned_path());
-                if let Ok(l) = self
-                    .session
-                    .phonetic
-                    .suggestion_engine
-                    .database
-                    .learner
-                    .read()
-                {
-                    let mut words: Vec<String> = l.learned_words.iter().cloned().collect();
-                    words.sort();
-                    self.learned_words_count = l.learned_words.len();
-                    self.learned_bigrams_count = l.user_bigrams.len();
-                    self.learned_words = words;
-                }
-                // Load fresh snapshot instead of `session.load_stats()` (which merges/adds).
-                let stats = lekhani_core::ngram::UserStats::load_from_path(
-                    self.config_mgr.get_user_stats_path(),
-                );
-                if let Ok(mut lock) = self.session.phonetic.stats.lock() {
-                    *lock = stats.clone();
-                }
-                self.stats_keystrokes = stats.total_keystrokes;
-                self.stats_words = stats.total_words_typed;
-                self.stats_saved = stats.keystrokes_saved;
-                let mut top: Vec<(String, u64)> = stats
-                    .top_words
-                    .into_iter()
-                    .filter(|(w, _)| !w.trim().is_empty())
-                    .collect();
-                top.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-                top.truncate(8);
-                self.stats_top_words = top;
+                self.reload_insights_snapshot();
                 self.status_note = "Stats refreshed".to_string();
+            }
+            Message::LearnedSearchChanged(val) => {
+                self.learned_search = val;
             }
             Message::RestoreDefaults => {
                 self.confirm_restore_defaults = false;

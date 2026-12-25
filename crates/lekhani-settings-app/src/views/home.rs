@@ -237,6 +237,7 @@ impl LekhaniSettingsApp {
                             stat_tile("Keystrokes", self.stats_keystrokes.to_string()),
                             stat_tile("Saved", format!("{} ({}%)", self.stats_saved, saved_pct)),
                             stat_tile("Learned Words", self.learned_words_count.to_string()),
+                            stat_tile("Phrases", self.learned_bigrams_count.to_string()),
                         ]
                         .spacing(8),
                     ]
@@ -255,10 +256,61 @@ impl LekhaniSettingsApp {
                                 .style(theme::preview_chip_style(dark, false)),
                             );
                         }
+                        if self.stats_emoji_count > 0 {
+                            chips = chips.push(
+                                text(format!("+ {} emoji", self.stats_emoji_count))
+                                    .size(11)
+                                    .color(muted),
+                            );
+                        }
                         insights = insights.push(
                             column![
                                 text("Top Words").size(11).color(muted),
                                 chips,
+                            ]
+                            .spacing(5),
+                        );
+                    }
+
+                    if !self.stats_top_chars.is_empty() {
+                        let mut char_chips = row![].spacing(6).align_y(Alignment::Center);
+                        for (ch, cnt) in self.stats_top_chars.iter().take(8) {
+                            char_chips = char_chips.push(
+                                container(
+                                    text(clean_bengali_marks(&format!("{ch} · {cnt}")))
+                                        .size(11.5)
+                                        .shaping(text::Shaping::Advanced),
+                                )
+                                .padding([3, 8])
+                                .style(theme::preview_chip_style(dark, false)),
+                            );
+                        }
+                        insights = insights.push(
+                            column![
+                                text("Top Characters").size(11).color(muted),
+                                char_chips,
+                            ]
+                            .spacing(5),
+                        );
+                    }
+
+                    if !self.stats_recent_words.is_empty() {
+                        let mut recent_chips = row![].spacing(6).align_y(Alignment::Center);
+                        for w in self.stats_recent_words.iter().take(6) {
+                            recent_chips = recent_chips.push(
+                                container(
+                                    text(clean_bengali_marks(w))
+                                        .size(11.5)
+                                        .shaping(text::Shaping::Advanced),
+                                )
+                                .padding([3, 8])
+                                .style(theme::preview_chip_style(dark, false)),
+                            );
+                        }
+                        insights = insights.push(
+                            column![
+                                text("Recent Words").size(11).color(muted),
+                                recent_chips,
                             ]
                             .spacing(5),
                         );

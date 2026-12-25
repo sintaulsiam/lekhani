@@ -203,6 +203,13 @@ impl LekhaniSettingsApp {
             dark,
             "Learned Words (On-Device Memory)",
         ));
+        col = col.push(
+            text_input("Filter learned words...", &self.learned_search)
+                .style(theme::input_style(dark))
+                .on_input(Message::LearnedSearchChanged)
+                .padding(8),
+        );
+        let learned_query = self.learned_search.trim().to_lowercase();
         if self.learned_words.is_empty() {
             col = col.push(card(
                 dark,
@@ -214,7 +221,7 @@ impl LekhaniSettingsApp {
             let mut learned_items: Vec<Element<'_, Message>> = self
                 .learned_words
                 .iter()
-                .filter(|w| query.is_empty() || w.to_lowercase().contains(&query))
+                .filter(|w| learned_query.is_empty() || w.to_lowercase().contains(&learned_query))
                 .take(40)
                 .map(|w| {
                     let word_owned = w.clone();
