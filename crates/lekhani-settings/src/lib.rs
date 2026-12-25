@@ -102,7 +102,7 @@ pub struct WindowsConfig {
     pub start_with_windows: bool,
     #[serde(default = "default_true")]
     pub prefer_tsf: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub remember_window_mode: bool,
     #[serde(default)]
     pub indicator_mode: WindowsIndicatorMode,
@@ -113,7 +113,7 @@ impl Default for WindowsConfig {
         Self {
             start_with_windows: true,
             prefer_tsf: true,
-            remember_window_mode: true,
+            remember_window_mode: false,
             indicator_mode: WindowsIndicatorMode::Topbar,
         }
     }
