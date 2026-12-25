@@ -35,10 +35,11 @@ LZMANumFastBytes=273
 UninstallDisplayIcon={app}\data\icons\lekhani.ico
 UninstallDisplayName={#MyAppName}
 WizardStyle=modern
-ArchitecturesInstallIn64BitMode=x64
+ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 CloseApplications=yes
+CloseApplicationsFilter=lekhani*.exe
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -51,9 +52,9 @@ Name: "autostart"; Description: "Automatically launch Lekhani when Windows start
 Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\lekhani-settings.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\{#MyAppCliName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\lekhani_tsf.dll"; DestDir: "{app}"; Flags: ignoreversion regserver
+Source: "{#SourceDir}\lekhani_tsf.dll"; DestDir: "{app}"; Flags: ignoreversion regserver restartreplace uninsrestartdelete
 Source: "..\..\data\layouts\*.json"; DestDir: "{app}\data\layouts"; Flags: ignoreversion
-Source: "..\..\data\dictionaries\*"; DestDir: "{app}\data\dictionaries"; Excludes: "dictionary.json,phonetic_overrides.json,english_lm.bin"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\data\dictionaries\*"; DestDir: "{app}\data\dictionaries"; Excludes: "dictionary.json,phonetic_overrides.json"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\data\icons\lekhani.ico"; DestDir: "{app}\data\icons"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; DestName: "README.txt"; Flags: ignoreversion
 
