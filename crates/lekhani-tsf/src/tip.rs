@@ -992,6 +992,8 @@ enum EditSessionKind {
     SetPreedit,
     CommitAndEnd,
     QueryAnchor,
+    ReadSurrounding,
+    ReplaceSuffix,
 }
 
 #[repr(C)]
@@ -1004,6 +1006,8 @@ struct LekhaniEditSession {
     text_utf16: Vec<u16>,
     kind: EditSessionKind,
     anchor_out: *mut Option<[i32; 4]>,
+    surrounding_out: *mut Option<String>,
+    replace_back: i32,
 }
 
 static EDIT_SESSION_VTBL: ITfEditSessionVtbl = ITfEditSessionVtbl {
@@ -1273,6 +1277,80 @@ unsafe extern "system" fn edit_session_do(this: *mut c_void, ec: TfEditCookie) -
                 }
             }
         }
+        EditSessionKind::ReadSurrounding => {
+            let ctx_vtbl = *(es.context as *const *const ITfContextVtbl);
+            let mut sel = TF_SELECTION {
+                range: std::ptr::null_mut(),
+                style: TF_SELECTIONSTYLE {
+                    ase: 0,
+                    fInterimChar: 0,
+                },
+            };
+            let mut fetched: u32 = 0;
+            if ((*ctx_vtbl).GetSelection)(es.context, ec, TF_DEFAULT_SELECTION, 1, &mut sel, &mut fetched) == S_OK
+                && fetched > 0
+                && !sel.range.is_null()
+            {
+                let r_vtbl = *(sel.range as *const *const ITfRangeVtbl);
+                let _ = ((*r_vtbl).Collapse)(sel.range, ec, 0); // TF_ANCHOR_START
+                let mut shifted: i32 = 0;
+                if ((*r_vtbl).ShiftStart)(sel.range, ec, -64, &mut shifted, std::ptr::null()) == S_OK
+                    && shifted < 0
+                {
+                    let mut buf = [0u16; 96];
+                    let mut cch: u32 = 0;
+                    if ((*r_vtbl).GetText)(sel.range, ec, 0, buf.as_mut_ptr(), buf.len() as u32, &mut cch) == S_OK
+                        && cch > 0
+                    {
+                        let text = String::from_utf16_lossy(&buf[..cch as usize]);
+                        if !es.surrounding_out.is_null() {
+                            *es.surrounding_out = Some(text);
+                        }
+                    }
+                }
+                ((*r_vtbl).parent.Release)(sel.range);
+            }
+        }
+        EditSessionKind::ReplaceSuffix => {
+            if es.replace_back > 0 {
+                let ctx_vtbl = *(es.context as *const *const ITfContextVtbl);
+                let mut sel = TF_SELECTION {
+                    range: std::ptr::null_mut(),
+                    style: TF_SELECTIONSTYLE {
+                        ase: 0,
+                        fInterimChar: 0,
+                    },
+                };
+                let mut fetched: u32 = 0;
+                if ((*ctx_vtbl).GetSelection)(es.context, ec, TF_DEFAULT_SELECTION, 1, &mut sel, &mut fetched) == S_OK
+                    && fetched > 0
+                    && !sel.range.is_null()
+                {
+                    let r_vtbl = *(sel.range as *const *const ITfRangeVtbl);
+                    let _ = ((*r_vtbl).Collapse)(sel.range, ec, 0); // TF_ANCHOR_START
+                    let mut shifted: i32 = 0;
+                    if ((*r_vtbl).ShiftStart)(
+                        sel.range,
+                        ec,
+                        -es.replace_back,
+                        &mut shifted,
+                        std::ptr::null(),
+                    ) == S_OK
+                        && shifted == -es.replace_back
+                    {
+                        let _ = ((*r_vtbl).SetText)(
+                            sel.range,
+                            ec,
+                            TF_ST_CORRECTION,
+                            es.text_utf16.as_ptr(),
+                            es.text_utf16.len() as i32,
+                        );
+                        collapse_and_select_end(es.context, ec, sel.range);
+                    }
+                    ((*r_vtbl).parent.Release)(sel.range);
+                }
+            }
+        }
     }
     S_OK
 }
@@ -1299,10 +1377,12 @@ unsafe fn run_edit_session(
         text_utf16: utf16,
         kind,
         anchor_out: &mut anchor as *mut Option<[i32; 4]>,
+        surrounding_out: std::ptr::null_mut(),
+        replace_back: 0,
     }));
     let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
     let mut hr_session: HRESULT = S_OK;
-    let flags = if kind == EditSessionKind::QueryAnchor {
+    let flags = if kind == EditSessionKind::QueryAnchor || kind == EditSessionKind::ReadSurrounding {
         TF_ES_SYNC | TF_ES_READ
     } else {
         TF_ES_SYNC | TF_ES_READWRITE
@@ -1311,6 +1391,70 @@ unsafe fn run_edit_session(
         ((*ctx_vtbl).RequestEditSession)(pic, client_id, es as *mut c_void, flags, &mut hr_session);
     edit_session_release(es as *mut c_void);
     anchor
+}
+
+unsafe fn tsf_read_surrounding(pic: *mut c_void, client_id: TfClientId) -> Option<String> {
+    if pic.is_null() || client_id == 0 {
+        return None;
+    }
+    let mut surrounding: Option<String> = None;
+    let es = Box::into_raw(Box::new(LekhaniEditSession {
+        vtbl: &EDIT_SESSION_VTBL,
+        ref_count: AtomicU32::new(1),
+        context: pic,
+        comp_sink: std::ptr::null_mut(),
+        comp_ptr: std::ptr::null_mut(),
+        text_utf16: Vec::new(),
+        kind: EditSessionKind::ReadSurrounding,
+        anchor_out: std::ptr::null_mut(),
+        surrounding_out: &mut surrounding as *mut Option<String>,
+        replace_back: 0,
+    }));
+    let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
+    let mut hr_session: HRESULT = S_OK;
+    let _ = ((*ctx_vtbl).RequestEditSession)(
+        pic,
+        client_id,
+        es as *mut c_void,
+        TF_ES_SYNC | TF_ES_READ,
+        &mut hr_session,
+    );
+    edit_session_release(es as *mut c_void);
+    surrounding
+}
+
+unsafe fn tsf_replace_suffix(
+    pic: *mut c_void,
+    client_id: TfClientId,
+    chars_back: usize,
+    replacement: &str,
+) {
+    if pic.is_null() || client_id == 0 || chars_back == 0 {
+        return;
+    }
+    let utf16: Vec<u16> = replacement.encode_utf16().collect();
+    let es = Box::into_raw(Box::new(LekhaniEditSession {
+        vtbl: &EDIT_SESSION_VTBL,
+        ref_count: AtomicU32::new(1),
+        context: pic,
+        comp_sink: std::ptr::null_mut(),
+        comp_ptr: std::ptr::null_mut(),
+        text_utf16: utf16,
+        kind: EditSessionKind::ReplaceSuffix,
+        anchor_out: std::ptr::null_mut(),
+        surrounding_out: std::ptr::null_mut(),
+        replace_back: chars_back as i32,
+    }));
+    let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
+    let mut hr_session: HRESULT = S_OK;
+    let _ = ((*ctx_vtbl).RequestEditSession)(
+        pic,
+        client_id,
+        es as *mut c_void,
+        TF_ES_SYNC | TF_ES_READWRITE,
+        &mut hr_session,
+    );
+    edit_session_release(es as *mut c_void);
 }
 
 unsafe fn tsf_set_preedit(
@@ -1568,6 +1712,28 @@ unsafe extern "system" fn key_sink_on_key_down(
                                 let cid = inner.client_id;
                                 let cp = &mut inner.active_composition as *mut *mut c_void;
                                 let anchor = tsf_commit_text(pic, cid, cp, &committed);
+                                // Retro-correction (পশ্চাৎ-শোধন) in Smart Mode via native TSF range replace
+                                if !inner
+                                    .config_mgr
+                                    .config
+                                    .effective_classic_mode(&inner.active_layout_name)
+                                {
+                                    if let Some(surrounding) = tsf_read_surrounding(pic, cid) {
+                                        let trimmed = surrounding.trim_end();
+                                        let trailing_ws = &surrounding[trimmed.len()..];
+                                        if let Some(corr) =
+                                            inner.session.get_retro_correction(trimmed)
+                                        {
+                                            let back_utf16 = corr.chars_to_backspace as usize
+                                                + trailing_ws.encode_utf16().count();
+                                            let mut repl = corr.text_to_commit;
+                                            repl.push_str(trailing_ws);
+                                            tsf_replace_suffix(pic, cid, back_utf16, &repl);
+                                            inner.session.phonetic.last_committed_word =
+                                                Some(corr.replacement_word);
+                                        }
+                                    }
+                                }
                                 if inner.config_mgr.config.ui.show_candidates
                                     && inner
                                         .config_mgr
@@ -1695,6 +1861,21 @@ unsafe extern "system" fn key_sink_on_key_down(
 
             if !eaten {
                 if let Some(ch) = vk_to_char(vk, mods.shift, mods.caps) {
+                    // Seed preceding word from document when starting composition with empty context
+                    if !inner.session.is_active()
+                        && inner.session.phonetic.last_committed_word.is_none()
+                    {
+                        if let Some(surrounding) = tsf_read_surrounding(pic, inner.client_id) {
+                            if let Some(prev) = surrounding
+                                .trim_end()
+                                .split([' ', '\t', '\n', '।', '?', '!'])
+                                .next_back()
+                                .filter(|w| !w.is_empty())
+                            {
+                                inner.session.phonetic.last_committed_word = Some(prev.to_string());
+                            }
+                        }
+                    }
                     let keycode = inner.mapper.map_keyval(ch as u32);
                     let mut mod_mask = 0;
                     if mods.shift {
