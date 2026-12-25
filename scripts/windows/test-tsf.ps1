@@ -153,7 +153,11 @@ function Invoke-WordTest {
 
     # 2. Switch back to English and verify ASCII 'ok'
     [LekhaniWinTest]::ActivateLekhani($false) | Out-Null
-    Start-Sleep -Milliseconds 600
+    [LekhaniWinTest]::PostMessageW($wwg, 0x0050, [IntPtr]::Zero, [IntPtr]0x04090409) | Out-Null
+    Start-Sleep -Milliseconds 350
+    [uint32]$wproc = 0
+    $wtid = [LekhaniWinTest]::GetWindowThreadProcessId($wwg, [ref]$wproc)
+    Write-Host ("[info] word-en HKL=0x{0:X}" -f [LekhaniWinTest]::GetKeyboardLayout($wtid).ToInt64())
     foreach ($vk in @(0x4F, 0x4B)) {
         [LekhaniWinTest]::TapKey([uint16]$vk) | Out-Null
         Start-Sleep -Milliseconds 90
@@ -171,8 +175,9 @@ function Invoke-WordTest {
     return @($resBn, $resEn)
 }
 
-foreach ($raw in $Apps) {
+foreach ($raw in ($Apps -join ',' -split ',')) {
     $app = $raw.Trim().ToLowerInvariant()
+    if (-not $app) { continue }
     switch ($app) {
         'rtb'     { $results += Invoke-RtbTest }
         'notepad' { $results += Invoke-NotepadTest }

@@ -77,6 +77,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 
 public static class LekhaniWinTest {
+    [DllImport("user32.dll")] public static extern IntPtr PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern IntPtr GetKeyboardLayout(uint idThread);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();

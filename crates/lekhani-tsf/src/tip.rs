@@ -79,6 +79,13 @@ fn get_shared_resources() -> &'static RwLock<Box<SharedTipResources>> {
     })
 }
 
+fn os_thread_is_bengali() -> bool {
+    unsafe {
+        let hkl = windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout(0) as usize;
+        (hkl & 0xFFFF) == 0x0845
+    }
+}
+
 fn fg_belongs_to_current_process(fg: usize) -> bool {
     if fg == 0 {
         return false;
@@ -294,14 +301,9 @@ impl TipInner {
         if let Some(shared) = lekhani_settings::read_shared_ime_state() {
             if shared.version != self.last_shared_version {
                 self.last_shared_version = shared.version;
-                // Honor explicit GUI/Topbar toggles even if a host window ignored ActivateProfile/HKL switch,
-                // preventing the stuck "Topbar says বাং, typing stays English" dead zone.
-                if shared.source == lekhani_settings::SHARED_STATE_SOURCE_GUI
-                    && shared.bengali_active != self.bengali_active
-                {
-                    self.bengali_active = shared.bengali_active;
-                    self.session.clear_context();
-                }
+                // Only sync layout changes and config reloads via shared memory.
+                // Per-window Bengali/English mode is owned by Windows' own HKL/TSF state so a
+                // toggle made in one window never leaks into another or overrides Win+Space.
                 if shared.layout_seq != self.last_layout_seq {
                     self.last_layout_seq = shared.layout_seq;
                     force_reload = true;
@@ -803,16 +805,16 @@ unsafe extern "system" fn key_sink_on_set_focus(this: *mut c_void, f_foreground:
         } else {
             inner.sync_config_if_needed(true);
             let fg_now = GetForegroundWindow() as usize;
-            // Windows has this Lekhani TSF profile focused: always active for Bengali typing.
-            inner.bengali_active = true;
+            let os_bn = os_thread_is_bengali();
+            inner.bengali_active = os_bn;
             if fg_belongs_to_current_process(fg_now) {
                 vec![
                     TsfIpcMessage::TipFocus {
                         fg_hwnd: fg_now,
-                        active: true,
+                        active: os_bn,
                     },
                     TsfIpcMessage::ModeChanged {
-                        is_bengali: true,
+                        is_bengali: os_bn,
                         layout_name: inner.active_layout_name.clone(),
                         show_osd: false,
                     },

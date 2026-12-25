@@ -230,9 +230,26 @@ pub fn request_os_input_language(want_bengali: bool) -> bool {
             CoUninitialize();
         }
 
-        // Also notify the target foreground window directly for Win32/legacy controls.
+        // Notify the focused child control (e.g. Word's `_WwG` pane) when available,
+        // falling back to the top-level window. Some apps ignore WM_INPUTLANGCHANGEREQUEST
+        // sent only to the frame window.
         if !target_hwnd.is_null() && target_hkl != 0 {
-            let posted = PostMessageW(target_hwnd, WM_INPUTLANGCHANGEREQUEST, 0, target_hkl) != 0;
+            use windows_sys::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, GUITHREADINFO};
+            let fg_tid = GetWindowThreadProcessId(target_hwnd, std::ptr::null_mut());
+            let mut gti: GUITHREADINFO = std::mem::zeroed();
+            gti.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+            let focus_hwnd = if fg_tid != 0
+                && GetGUIThreadInfo(fg_tid, &mut gti) != 0
+                && !gti.hwndFocus.is_null()
+            {
+                gti.hwndFocus
+            } else {
+                target_hwnd
+            };
+            let posted = PostMessageW(focus_hwnd, WM_INPUTLANGCHANGEREQUEST, 0, target_hkl) != 0;
+            if focus_hwnd != target_hwnd {
+                let _ = PostMessageW(target_hwnd, WM_INPUTLANGCHANGEREQUEST, 0, target_hkl);
+            }
             switched = switched || posted;
         }
     }
@@ -244,9 +261,9 @@ pub fn sync_mode_from_os_hkl() {
     if !PREFER_TSF.load(Ordering::Relaxed) {
         return;
     }
-    // Brief grace window after we ourselves requested an async WM_INPUTLANGCHANGEREQUEST.
+    // Brief grace window after we ourselves requested an async OS language switch.
     let last_req = LAST_OS_SWITCH_REQUEST_MS.load(Ordering::Relaxed);
-    if last_req != 0 && now_ms().saturating_sub(last_req) < 400 {
+    if last_req != 0 && now_ms().saturating_sub(last_req) < 150 {
         return;
     }
     let fg = unsafe { GetForegroundWindow() };
@@ -1008,6 +1025,8 @@ unsafe extern "system" fn win_event_foreground_proc(
     crate::win_topbar::dismiss_dropdown();
     if is_external_hwnd(hwnd) {
         LAST_EXTERNAL_HWND.store(hwnd as usize, Ordering::Relaxed);
+        // Clear pending toggle grace window so Alt+Tab syncs the Topbar instantaneously.
+        LAST_OS_SWITCH_REQUEST_MS.store(0, Ordering::Relaxed);
     }
     let mut mode_sync: Option<(bool, String)> = None;
     if let Ok(mut guard) = HOOK_STATE.lock() {
