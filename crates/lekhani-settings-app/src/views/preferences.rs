@@ -478,6 +478,59 @@ impl LekhaniSettingsApp {
                             cfg.platform.windows.remember_window_mode,
                             Message::ToggleWindowsRememberWindowMode,
                         ),
+                        if cfg.platform.windows.remember_window_mode
+                            && !lekhani_settings::is_windows_per_app_input_method_enabled()
+                        {
+                            container(
+                                row![
+                                    column![
+                                        text("Windows is using one global language across all apps.")
+                                            .size(12)
+                                            .color(if dark {
+                                                iced::Color::from_rgb8(0xFD, 0xE6, 0x8A)
+                                            } else {
+                                                iced::Color::from_rgb8(0x92, 0x40, 0x0E)
+                                            }),
+                                        text("Enable 'Let me use a different input method for each app window' in Windows.")
+                                            .size(11)
+                                            .color(theme::muted_text(dark)),
+                                    ]
+                                    .spacing(2)
+                                    .width(Length::Fill),
+                                    button(text("Open Windows Settings").size(12))
+                                        .padding([6, 12])
+                                        .style(theme::pill_button_style(dark, false))
+                                        .on_press(Message::OpenWindowsKeyboardSettings),
+                                ]
+                                .spacing(12)
+                                .align_y(Alignment::Center),
+                            )
+                            .padding([10, 14])
+                            .width(Length::Fill)
+                            .style(move |_| container::Style {
+                                background: Some(
+                                    (if dark {
+                                        iced::Color::from_rgb8(0x2D, 0x24, 0x12)
+                                    } else {
+                                        iced::Color::from_rgb8(0xFF, 0xFB, 0xEB)
+                                    })
+                                    .into(),
+                                ),
+                                border: iced::Border {
+                                    color: if dark {
+                                        iced::Color::from_rgb8(0x6B, 0x4F, 0x1D)
+                                    } else {
+                                        iced::Color::from_rgb8(0xFC, 0xD3, 0x4D)
+                                    },
+                                    width: 1.0,
+                                    radius: 8.0.into(),
+                                },
+                                ..Default::default()
+                            })
+                            .into()
+                        } else {
+                            iced::widget::Space::with_height(0).into()
+                        },
                         indicator_mode_picker_row(dark, mode),
                     ],
                 ),

@@ -157,6 +157,11 @@ fn switch_os_to_english() -> bool {
             && !mgr.is_null()
         {
             let vtbl = *(mgr as *const *const ITfInputProcessorProfileMgrVtbl);
+            let scope_flag = if lekhani_settings::is_windows_per_app_input_method_enabled() {
+                TF_IPPMF_FORPROCESS
+            } else {
+                TF_IPPMF_FORSESSION
+            };
             let hr = ((*vtbl).ActivateProfile)(
                 mgr,
                 TF_PROFILETYPE_KEYBOARDLAYOUT,
@@ -164,7 +169,7 @@ fn switch_os_to_english() -> bool {
                 &zero_guid,
                 &zero_guid,
                 target_hkl as _,
-                TF_IPPMF_FORSESSION,
+                scope_flag,
             );
             ((*vtbl).parent.Release)(mgr);
             if hr == S_OK {

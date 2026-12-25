@@ -159,7 +159,13 @@ pub fn request_os_input_language(want_bengali: bool) -> bool {
     const CLSCTX_INPROC_SERVER: u32 = 1;
     const TF_PROFILETYPE_INPUTPROCESSOR: u32 = 1;
     const TF_PROFILETYPE_KEYBOARDLAYOUT: u32 = 2;
+    const TF_IPPMF_FORPROCESS: u32 = 0x1000_0000;
     const TF_IPPMF_FORSESSION: u32 = 0x2000_0000;
+    let scope_flag = if lekhani_settings::is_windows_per_app_input_method_enabled() {
+        TF_IPPMF_FORPROCESS
+    } else {
+        TF_IPPMF_FORSESSION
+    };
     const LANGID_BENGALI_BD: u16 = 0x0845;
     const CLSID_TF_PROFILES: Guid = Guid::from_u128(0x33c53a50_f456_4884_b049_85fd643ecfed);
     const IID_ITF_PROFILE_MGR: Guid = Guid::from_u128(0x71c6e74c_0f28_11d8_a82a_00065b84435c);
@@ -202,7 +208,7 @@ pub fn request_os_input_language(want_bengali: bool) -> bool {
                     &CLSID_LEKHANI_TIP,
                     &GUID_LEKHANI_PROFILE,
                     0,
-                    TF_IPPMF_FORSESSION,
+                    scope_flag,
                 )
             } else {
                 let en_hkl = if target_hkl != 0 {
@@ -218,7 +224,7 @@ pub fn request_os_input_language(want_bengali: bool) -> bool {
                     &GUID_ZERO,
                     &GUID_ZERO,
                     en_hkl,
-                    TF_IPPMF_FORSESSION,
+                    scope_flag,
                 )
             };
             ((*vtbl).parent.release)(mgr);

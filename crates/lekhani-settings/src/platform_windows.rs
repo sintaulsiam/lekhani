@@ -473,3 +473,38 @@ pub fn take_settings_tab_request() -> Option<String> {
         Some(trimmed.to_string())
     }
 }
+
+/// Check Windows' "Let me use a different input method for each app window" setting
+/// via the official `SPI_GETTHREADLOCALINPUTSETTINGS` (`0x104E`) Win32 API.
+pub fn is_windows_per_app_input_method_enabled() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW;
+        const SPI_GETTHREADLOCALINPUTSETTINGS: u32 = 0x104E;
+        let mut enabled: i32 = 0;
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETTHREADLOCALINPUTSETTINGS,
+                0,
+                &mut enabled as *mut i32 as *mut std::ffi::c_void,
+                0,
+            )
+        };
+        ok != 0 && enabled != 0
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+/// Open Windows Typing / Advanced Keyboard Settings where users can toggle
+/// per-app input language switching.
+pub fn open_windows_keyboard_settings() {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer.exe")
+            .arg("ms-settings:typing")
+            .spawn();
+    }
+}

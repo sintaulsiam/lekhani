@@ -231,6 +231,11 @@ enum Message {
     ToggleWindowsServiceNow,
     #[cfg(target_os = "windows")]
     LaunchWindowsTopbarNow,
+    #[cfg(target_os = "windows")]
+    OpenWindowsKeyboardSettings,
+    OpenSetup,
+    SetupStep(usize),
+    CompleteSetup,
 }
 
 #[cfg(target_os = "windows")]
@@ -328,6 +333,8 @@ struct LekhaniSettingsApp {
     layout_anim: f32,
     status_anim: f32,
     last_tick: Option<std::time::Instant>,
+    setup_mode: bool,
+    setup_step: usize,
     #[cfg(target_os = "windows")]
     native_hwnd: Option<windows_sys::Win32::Foundation::HWND>,
 }
@@ -357,6 +364,8 @@ impl LekhaniSettingsApp {
         let viewer_layout = config_mgr.config.general.active_layout.clone();
 
         let platform_diag = detect_platform_diagnostics(&config_mgr.config);
+        let setup_mode = std::env::args().any(|a| a == "--setup")
+            || !config_mgr.config.general.setup_completed;
         (
             Self {
                 config_mgr,
@@ -397,6 +406,8 @@ impl LekhaniSettingsApp {
                 layout_anim: 1.0,
                 status_anim: 1.0,
                 last_tick: None,
+                setup_mode,
+                setup_step: 0,
                 #[cfg(target_os = "windows")]
                 native_hwnd: None,
             },
@@ -1027,6 +1038,24 @@ impl LekhaniSettingsApp {
                 return window::get_latest().and_then(window::gain_focus);
             }
             #[cfg(target_os = "windows")]
+            Message::OpenWindowsKeyboardSettings => {
+                lekhani_settings::open_windows_keyboard_settings();
+            }
+            Message::OpenSetup => {
+                self.setup_step = 0;
+                self.setup_mode = true;
+            }
+            Message::SetupStep(step) => {
+                self.setup_step = step.min(3);
+            }
+            Message::CompleteSetup => {
+                self.config_mgr.config.general.setup_completed = true;
+                self.config_mgr.save();
+                self.setup_mode = false;
+                self.setup_step = 0;
+                self.status_note = "Setup complete".to_string();
+            }
+            #[cfg(target_os = "windows")]
             Message::WindowNativeInit(raw_hwnd) => {
                 let hwnd = raw_hwnd as windows_sys::Win32::Foundation::HWND;
                 self.native_hwnd = Some(hwnd);
@@ -1036,7 +1065,326 @@ impl LekhaniSettingsApp {
         Task::none()
     }
 
+    fn view_setup(&self) -> Element<'_, Message> {
+        let dark = self.dark();
+        let muted = theme::muted_text(dark);
+        let accent = theme::accent_for_theme(dark);
+        let cfg = &self.config_mgr.config;
+        let step = self.setup_step.min(3);
+
+        let logo = svg(svg::Handle::from_memory(
+            include_bytes!("../../../data/icons/ui/logo.svg").as_slice(),
+        ))
+        .width(36)
+        .height(36);
+
+        let step_titles = [
+            "Choose your layout",
+            "Toggle shortcut",
+            #[cfg(target_os = "windows")]
+            "Windows language bar & switching",
+            #[cfg(target_os = "linux")]
+            "Linux IME & desktop setup",
+            #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+            "System preferences",
+            "Try typing",
+        ];
+
+        // Step slide dots
+        let dots = iced::widget::Row::with_children(
+            (0..4)
+                .map(|i| {
+                    let active = i == step;
+                    let w = if active { 22.0 } else { 8.0 };
+                    container(Space::with_width(0))
+                        .width(w)
+                        .height(8.0)
+                        .style(move |_| container::Style {
+                            background: Some(
+                                (if active {
+                                    accent
+                                } else if dark {
+                                    iced::Color::from_rgb8(0x3B, 0x3B, 0x45)
+                                } else {
+                                    iced::Color::from_rgb8(0xD4, 0xD4, 0xDC)
+                                })
+                                .into(),
+                            ),
+                            border: iced::Border {
+                                radius: 4.0.into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        })
+                        .into()
+                })
+                .collect::<Vec<Element<'_, Message>>>(),
+        )
+        .spacing(6)
+        .align_y(Alignment::Center);
+
+        let slide: Element<'_, Message> = match step {
+            0 => {
+                let layouts = ["Avro Phonetic", "Probhat", "National (Jatiya)", "Unijoy"];
+                let layout_row = iced::widget::Row::with_children(
+                    layouts
+                        .iter()
+                        .map(|name| {
+                            let active =
+                                lekhani_settings::layouts_match(name, &cfg.general.active_layout);
+                            button(text(*name).size(13))
+                                .padding([12, 16])
+                                .style(theme::pill_button_style(dark, active))
+                                .on_press(Message::SelectLayout((*name).to_string()))
+                                .into()
+                        })
+                        .collect::<Vec<Element<'_, Message>>>(),
+                )
+                .spacing(10);
+
+                column![
+                    text("Pick the Bengali keyboard layout you're most comfortable with.")
+                        .size(13)
+                        .color(muted),
+                    Space::with_height(8),
+                    layout_row,
+                    Space::with_height(4),
+                    text("You can add custom layouts or switch anytime with Ctrl+F12.")
+                        .size(12)
+                        .color(muted),
+                ]
+                .spacing(10)
+                .into()
+            }
+            1 => {
+                let shortcut_opts = [
+                    ("F12", "Fast single-key toggle (recommended)"),
+                    ("Ctrl+Space", "Classic IME shortcut"),
+                    ("Shift+Space", "Easy thumb toggle"),
+                ];
+                let mut col = column![
+                    text("Choose the hotkey to switch between English and Bengali.")
+                        .size(13)
+                        .color(muted),
+                    Space::with_height(6),
+                ]
+                .spacing(10);
+                for (key, desc) in shortcut_opts {
+                    let active = cfg.general.toggle_key.eq_ignore_ascii_case(key);
+                    col = col.push(
+                        button(
+                            row![
+                                text(key).size(13).width(120),
+                                text(desc).size(12).color(muted),
+                            ]
+                            .spacing(12)
+                            .align_y(Alignment::Center),
+                        )
+                        .width(Length::Fill)
+                        .padding([12, 16])
+                        .style(theme::pill_button_style(dark, active))
+                        .on_press(Message::SetToggleKey(key.to_string())),
+                    );
+                }
+                col.into()
+            }
+            2 => {
+                #[cfg(target_os = "windows")]
+                {
+                    let mode = cfg.platform.windows.indicator_mode;
+                    let mut win_col = column![
+                        crate::widgets::indicator_mode_picker_row(dark, mode),
+                        crate::widgets::toggle_with_desc(
+                            dark,
+                            "Remember input mode per window",
+                            "Keep separate Bengali / English state for each app window",
+                            cfg.platform.windows.remember_window_mode,
+                            Message::ToggleWindowsRememberWindowMode,
+                        ),
+                    ]
+                    .spacing(12);
+                    if cfg.platform.windows.remember_window_mode
+                        && !lekhani_settings::is_windows_per_app_input_method_enabled()
+                    {
+                        win_col = win_col.push(
+                            row![
+                                text("Windows per-app switching is OFF — enable it for per-window memory.")
+                                    .size(12)
+                                    .color(muted)
+                                    .width(Length::Fill),
+                                button(text("Open Windows Settings").size(12))
+                                    .padding([6, 12])
+                                    .style(theme::pill_button_style(dark, false))
+                                    .on_press(Message::OpenWindowsKeyboardSettings),
+                            ]
+                            .spacing(10)
+                            .align_y(Alignment::Center),
+                        );
+                    }
+                    win_col.into()
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    let backends = [
+                        (LinuxImeBackend::Auto, "Auto"),
+                        (LinuxImeBackend::Fcitx5, "Fcitx5"),
+                        (LinuxImeBackend::IBus, "IBus"),
+                    ];
+                    let backend_row = iced::widget::Row::with_children(
+                        backends
+                            .iter()
+                            .map(|(b, label)| {
+                                button(text(*label).size(12))
+                                    .padding([8, 14])
+                                    .style(theme::pill_button_style(
+                                        dark,
+                                        cfg.platform.linux.ime_backend == *b,
+                                    ))
+                                    .on_press(Message::SetLinuxImeBackend(*b))
+                                    .into()
+                            })
+                            .collect::<Vec<Element<'_, Message>>>(),
+                    )
+                    .spacing(8);
+
+                    column![
+                        text("Input Method Framework").size(13),
+                        backend_row,
+                        crate::widgets::toggle_with_desc(
+                            dark,
+                            "Start optional standalone tray on login",
+                            "Leave off when using Fcitx5's built-in tray icon",
+                            cfg.platform.linux.autostart,
+                            Message::ToggleLinuxAutostart,
+                        ),
+                        row![
+                            text("Restart Fcitx5 / IBus after changing backend.")
+                                .size(12)
+                                .color(muted)
+                                .width(Length::Fill),
+                            button(text("Reload IME").size(12))
+                                .padding([6, 12])
+                                .style(theme::pill_button_style(dark, false))
+                                .on_press(Message::ReloadLinuxIme),
+                        ]
+                        .spacing(10)
+                        .align_y(Alignment::Center),
+                    ]
+                    .spacing(12)
+                    .into()
+                }
+                #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+                {
+                    text("No extra platform setup required.")
+                        .size(13)
+                        .color(muted)
+                        .into()
+                }
+            }
+            _ => column![
+                text("Test phonetic typing right here — try 'ami bangla' or 'amar desh'.")
+                    .size(13)
+                    .color(muted),
+                Space::with_height(6),
+                iced::widget::text_input("Type 'ami bangla' to preview...", &self.test_input)
+                    .style(theme::input_style(dark))
+                    .on_input(Message::TestInputChanged)
+                    .padding([10, 12])
+                    .size(14),
+                Space::with_height(4),
+                container(
+                    text(if self.test_output.is_empty() {
+                        "Preview appears here"
+                    } else {
+                        &self.test_output
+                    })
+                    .size(20)
+                    .shaping(iced::widget::text::Shaping::Advanced)
+                    .color(if self.test_output.is_empty() {
+                        muted
+                    } else {
+                        accent
+                    }),
+                )
+                .padding([12, 16])
+                .width(Length::Fill)
+                .style(theme::group_style(dark)),
+            ]
+            .spacing(10)
+            .into(),
+        };
+
+        let back_btn: Element<'_, Message> = if step > 0 {
+            button(text("Back").size(13))
+                .padding([8, 16])
+                .style(theme::pill_button_style(dark, false))
+                .on_press(Message::SetupStep(step - 1))
+                .into()
+        } else {
+            button(text("Skip").size(13))
+                .padding([8, 16])
+                .style(theme::pill_button_style(dark, false))
+                .on_press(Message::CompleteSetup)
+                .into()
+        };
+
+        let next_btn: Element<'_, Message> = if step < 3 {
+            button(text("Next").size(13))
+                .padding([8, 22])
+                .style(theme::pill_button_style(dark, true))
+                .on_press(Message::SetupStep(step + 1))
+                .into()
+        } else {
+            button(text("Start Typing").size(13))
+                .padding([8, 22])
+                .style(theme::pill_button_style(dark, true))
+                .on_press(Message::CompleteSetup)
+                .into()
+        };
+
+        let frame = column![
+            row![
+                logo,
+                column![
+                    text("Welcome to Lekhani").size(22),
+                    text(step_titles[step]).size(13).color(muted),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                text(format!("{} / 4", step + 1)).size(12).color(muted),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+            crate::widgets::card(dark, container(slide).padding([8, 4])),
+            row![
+                back_btn,
+                Space::with_width(Length::Fill),
+                dots,
+                Space::with_width(Length::Fill),
+                next_btn,
+            ]
+            .align_y(Alignment::Center),
+        ]
+        .spacing(22)
+        .max_width(600);
+
+        container(
+            column![
+                Space::with_height(Length::Fill),
+                container(frame).center_x(Length::Fill),
+                Space::with_height(Length::Fill),
+            ]
+            .padding(28),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    }
+
     fn view(&self) -> Element<'_, Message> {
+        if self.setup_mode {
+            return self.view_setup();
+        }
         let dark = self.dark();
         let muted = theme::muted_text(dark);
 

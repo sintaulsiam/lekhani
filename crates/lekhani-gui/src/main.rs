@@ -249,6 +249,20 @@ fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std:
         .unwrap_or_else(|e| e.into_inner()) = win_tray_handle.clone();
     win_topbar::spawn_windows_topbar(current_layout.clone(), mode == WindowsIndicatorMode::Topbar);
 
+    // Launch the lightweight first-run setup screen once on fresh installs.
+    if !config_mgr.config.general.setup_completed {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let settings_exe = dir.join("lekhani-settings.exe");
+                if settings_exe.exists() {
+                    let _ = std::process::Command::new(settings_exe)
+                        .arg("--setup")
+                        .spawn();
+                }
+            }
+        }
+    }
+
     let tray_for_cb = win_tray_handle.clone();
     win_hook::set_mode_change_callback(std::sync::Arc::new(move |active, layout_name| {
         if let Some(ref tray) = tray_for_cb {

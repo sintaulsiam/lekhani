@@ -181,6 +181,17 @@ fn check_session(checks: &mut Vec<CheckItem>) {
                 format!("Active Input Mode: {}", diag.active_ime),
             ],
         ));
+        if cfg_mgr.config.platform.windows.prefer_tsf
+            && cfg_mgr.config.platform.windows.remember_window_mode
+            && !lekhani_settings::is_windows_per_app_input_method_enabled()
+        {
+            checks.push(CheckItem::warn(
+                "System & Display Session",
+                "Windows is using one global input language across all apps".to_string(),
+                vec!["remember_window_mode is enabled in config.toml, but Windows per-app switching is OFF.".to_string()],
+                Some("Enable Settings → Time & language → Typing → Advanced keyboard settings → 'Let me use a different input method for each app window'.".to_string()),
+            ));
+        }
     }
 
     #[cfg(not(windows))]

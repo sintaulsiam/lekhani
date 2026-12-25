@@ -94,6 +94,10 @@ impl LekhaniSettingsApp {
                         ]
                         .spacing(2)
                         .width(Length::Fill),
+                        button(text("Setup Guide").size(12))
+                            .padding([6, 12])
+                            .style(theme::pill_button_style(dark, false))
+                            .on_press(Message::OpenSetup),
                         button(text("GitHub Repository").size(12))
                             .padding([6, 12])
                             .style(theme::pill_button_style(dark, false))
@@ -101,6 +105,7 @@ impl LekhaniSettingsApp {
                                 "https://github.com/sintaulsiam/lekhani".to_string()
                             )),
                     ]
+                    .spacing(8)
                     .align_y(Alignment::Center),
                     text("Developer: Sintaul Mahdi Siam • Syntenieum")
                         .size(12)

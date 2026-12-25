@@ -15,7 +15,8 @@ pub use platform_linux::{
     is_linux_tray_running, reload_linux_ime, set_linux_tray_autostart, toggle_linux_tray,
 };
 pub use platform_windows::{
-    is_windows_autostart_enabled, is_windows_service_running, is_windows_tsf_registered,
+    is_windows_autostart_enabled, is_windows_per_app_input_method_enabled,
+    is_windows_service_running, is_windows_tsf_registered, open_windows_keyboard_settings,
     read_shared_ime_state, set_windows_autostart, start_windows_service, stop_windows_service,
     take_settings_tab_request, write_settings_tab_request, write_shared_ime_state,
     SharedImeStateSnapshot, TsfIpcMessage, SHARED_STATE_SOURCE_GUI, SHARED_STATE_SOURCE_TSF,
@@ -181,6 +182,8 @@ pub struct GeneralConfig {
     pub show_osd: bool,
     #[serde(default = "default_true")]
     pub auto_dari: bool,
+    #[serde(default = "default_true")]
+    pub setup_completed: bool,
 }
 
 fn default_true() -> bool {
@@ -254,6 +257,7 @@ impl Default for GeneralConfig {
             toggle_key: "F12".to_string(),
             show_osd: true,
             auto_dari: true,
+            setup_completed: true,
         }
     }
 }
@@ -502,6 +506,7 @@ impl ConfigManager {
                 }
             }
         } else {
+            self.config.general.setup_completed = false;
             self.save();
             if let Ok(metadata) = self.config_path.metadata() {
                 self.last_config_mtime = metadata.modified().ok();
