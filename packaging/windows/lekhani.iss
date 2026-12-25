@@ -60,18 +60,20 @@ Source: "..\..\README.md"; DestDir: "{app}"; DestName: "README.txt"; Flags: igno
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\data\icons\lekhani.ico"; Comment: "Lekhani Bengali Input Method"
+Name: "{autoprograms}\{#MyAppName} Settings"; Filename: "{app}\lekhani-settings.exe"; WorkingDir: "{app}"; IconFilename: "{app}\data\icons\lekhani.ico"; Comment: "Configure Lekhani layouts, AI, and typing preferences"
 Name: "{autoprograms}\{#MyAppName} Command Line"; Filename: "{app}\{#MyAppCliName}"; WorkingDir: "{app}"; IconFilename: "{app}\data\icons\lekhani.ico"; Comment: "Lekhani CLI Tools"
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\data\icons\lekhani.ico"
-Name: "{group}\{#MyAppName} Command Line"; Filename: "{app}\{#MyAppCliName}"; WorkingDir: "{app}"; IconFilename: "{app}\data\icons\lekhani.ico"
-Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
+Name: "{autoprograms}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon; IconFilename: "{app}\data\icons\lekhani.ico"
 
 [Registry]
-; Register AppUserModelID for Windows 10/11 Start Menu and Taskbar indexing
+; Register AppUserModelIDs for Windows 10/11 Start Menu and Search indexing
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Lekhani.IME"; ValueType: string; ValueName: "DisplayName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Lekhani.IME"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\data\icons\lekhani.ico"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Lekhani.Settings"; ValueType: string; ValueName: "DisplayName"; ValueData: "{#MyAppName} Settings"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Lekhani.Settings"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\data\icons\lekhani.ico"; Flags: uninsdeletekey
 ; Autostart on Windows Login if user checked the task
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" --tray"; Tasks: autostart; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\lekhani-settings.exe"; Parameters: "--setup"; Description: "Open {#MyAppName} Setup Wizard & Settings"; Flags: nowait postinstall skipifsilent
