@@ -204,28 +204,39 @@ impl LekhaniSettingsApp {
             card(
                 dark,
                 {
+                    let accent = theme::accent_for_theme(dark);
                     let saved_pct = if self.stats_keystrokes > 0 {
                         ((self.stats_saved as f64 / self.stats_keystrokes as f64) * 100.0).round()
                             as u64
                     } else {
                         0
                     };
-                    let stat_tile = |label: &'static str, value: String| -> Element<'_, Message> {
-                        container(
-                            column![
-                                text(value).size(18),
-                                text(label).size(11).color(muted),
-                            ]
-                            .spacing(2),
-                        )
-                        .padding([8, 12])
-                        .width(Length::Fill)
-                        .style(theme::preview_stage_style(dark))
-                        .into()
+                    let sep = || {
+                        container(iced::widget::Space::with_height(1))
+                            .width(Length::Fill)
+                            .style(theme::hairline_style(dark))
                     };
+                    let stat_tile =
+                        |label: &'static str, value: String, highlight: bool| -> Element<'_, Message> {
+                            let val_txt = if highlight {
+                                text(value).size(18).color(accent)
+                            } else {
+                                text(value).size(18)
+                            };
+                            container(
+                                column![val_txt, text(label).size(11).color(muted)].spacing(2),
+                            )
+                            .padding([9, 12])
+                            .width(Length::Fill)
+                            .style(theme::preview_stage_style(dark))
+                            .into()
+                        };
                     let mut insights = column![
                         row![
-                            text("On-device usage summary").size(12).color(muted).width(Length::Fill),
+                            text("On-device usage summary")
+                                .size(12)
+                                .color(muted)
+                                .width(Length::Fill),
                             button(text("Refresh").size(11))
                                 .padding([4, 10])
                                 .style(theme::pill_button_style(dark, false))
@@ -233,86 +244,104 @@ impl LekhaniSettingsApp {
                         ]
                         .align_y(Alignment::Center),
                         row![
-                            stat_tile("Words Typed", self.stats_words.to_string()),
-                            stat_tile("Keystrokes", self.stats_keystrokes.to_string()),
-                            stat_tile("Saved", format!("{} ({}%)", self.stats_saved, saved_pct)),
-                            stat_tile("Learned Words", self.learned_words_count.to_string()),
-                            stat_tile("Phrases", self.learned_bigrams_count.to_string()),
+                            stat_tile("Words Typed", self.stats_words.to_string(), false),
+                            stat_tile("Keystrokes", self.stats_keystrokes.to_string(), false),
+                            stat_tile(
+                                "Saved",
+                                format!("{} ({}%)", self.stats_saved, saved_pct),
+                                saved_pct > 0,
+                            ),
+                            stat_tile("Learned", self.learned_words_count.to_string(), false),
+                            stat_tile("Phrases", self.learned_bigrams_count.to_string(), false),
                         ]
                         .spacing(8),
                     ]
                     .spacing(10);
 
                     if !self.stats_top_words.is_empty() {
-                        let mut chips = row![].spacing(6).align_y(Alignment::Center);
-                        for (w, cnt) in self.stats_top_words.iter().take(6) {
-                            chips = chips.push(
-                                container(
-                                    text(clean_bengali_marks(&format!("{w} · {cnt}")))
-                                        .size(11.5)
-                                        .shaping(text::Shaping::Advanced),
-                                )
-                                .padding([4, 8])
-                                .style(theme::preview_chip_style(dark, false)),
-                            );
+                        let mut word_rows = column![].spacing(6);
+                        for chunk in self.stats_top_words.iter().take(8).collect::<Vec<_>>().chunks(4) {
+                            let mut r = row![].spacing(6).align_y(Alignment::Center);
+                            for (w, cnt) in chunk {
+                                r = r.push(
+                                    container(
+                                        row![
+                                            text(clean_bengali_marks(w))
+                                                .size(11.5)
+                                                .shaping(text::Shaping::Advanced),
+                                            text(cnt.to_string()).size(10.5).color(muted),
+                                        ]
+                                        .spacing(5)
+                                        .align_y(Alignment::Center),
+                                    )
+                                    .padding([4, 9])
+                                    .style(theme::preview_chip_style(dark, false)),
+                                );
+                            }
+                            word_rows = word_rows.push(r);
                         }
+                        let mut hdr = row![text("Top Words").size(11).color(muted).width(Length::Fill)];
                         if self.stats_emoji_count > 0 {
-                            chips = chips.push(
+                            hdr = hdr.push(
                                 text(format!("+ {} emoji", self.stats_emoji_count))
                                     .size(11)
                                     .color(muted),
                             );
                         }
-                        insights = insights.push(
-                            column![
-                                text("Top Words").size(11).color(muted),
-                                chips,
-                            ]
-                            .spacing(5),
-                        );
+                        insights = insights.push(sep());
+                        insights = insights.push(column![hdr, word_rows].spacing(6));
                     }
 
                     if !self.stats_top_chars.is_empty() {
-                        let mut char_chips = row![].spacing(6).align_y(Alignment::Center);
-                        for (ch, cnt) in self.stats_top_chars.iter().take(8) {
-                            char_chips = char_chips.push(
-                                container(
-                                    text(clean_bengali_marks(&format!("{ch} · {cnt}")))
-                                        .size(11.5)
-                                        .shaping(text::Shaping::Advanced),
-                                )
-                                .padding([3, 8])
-                                .style(theme::preview_chip_style(dark, false)),
-                            );
+                        let mut char_rows = column![].spacing(6);
+                        for chunk in self.stats_top_chars.iter().take(8).collect::<Vec<_>>().chunks(8) {
+                            let mut r = row![].spacing(6).align_y(Alignment::Center);
+                            for (ch, cnt) in chunk {
+                                r = r.push(
+                                    container(
+                                        row![
+                                            text(clean_bengali_marks(&ch.to_string()))
+                                                .size(12)
+                                                .shaping(text::Shaping::Advanced),
+                                            text(cnt.to_string()).size(10.5).color(muted),
+                                        ]
+                                        .spacing(4)
+                                        .align_y(Alignment::Center),
+                                    )
+                                    .padding([3, 8])
+                                    .style(theme::preview_chip_style(dark, false)),
+                                );
+                            }
+                            char_rows = char_rows.push(r);
                         }
+                        insights = insights.push(sep());
                         insights = insights.push(
-                            column![
-                                text("Top Characters").size(11).color(muted),
-                                char_chips,
-                            ]
-                            .spacing(5),
+                            column![text("Top Characters").size(11).color(muted), char_rows]
+                                .spacing(6),
                         );
                     }
 
                     if !self.stats_recent_words.is_empty() {
-                        let mut recent_chips = row![].spacing(6).align_y(Alignment::Center);
-                        for w in self.stats_recent_words.iter().take(6) {
-                            recent_chips = recent_chips.push(
-                                container(
-                                    text(clean_bengali_marks(w))
-                                        .size(11.5)
-                                        .shaping(text::Shaping::Advanced),
-                                )
-                                .padding([3, 8])
-                                .style(theme::preview_chip_style(dark, false)),
-                            );
+                        let mut recent_rows = column![].spacing(6);
+                        for chunk in self.stats_recent_words.iter().take(6).collect::<Vec<_>>().chunks(6) {
+                            let mut r = row![].spacing(6).align_y(Alignment::Center);
+                            for w in chunk {
+                                r = r.push(
+                                    container(
+                                        text(clean_bengali_marks(w))
+                                            .size(11.5)
+                                            .shaping(text::Shaping::Advanced),
+                                    )
+                                    .padding([3, 8])
+                                    .style(theme::preview_chip_style(dark, false)),
+                                );
+                            }
+                            recent_rows = recent_rows.push(r);
                         }
+                        insights = insights.push(sep());
                         insights = insights.push(
-                            column![
-                                text("Recent Words").size(11).color(muted),
-                                recent_chips,
-                            ]
-                            .spacing(5),
+                            column![text("Recent Words").size(11).color(muted), recent_rows]
+                                .spacing(6),
                         );
                     }
                     insights
@@ -320,7 +349,7 @@ impl LekhaniSettingsApp {
             ),
             section_label(dark, "Quick Access"),
             row![
-                card(
+                container(card(
                     dark,
                     column![
                         text("Tools & Conjuncts").size(14),
@@ -331,19 +360,21 @@ impl LekhaniSettingsApp {
                             .on_press(Message::SelectTab(Tab::Tools)),
                     ]
                     .spacing(8)
-                ),
-                card(
+                ))
+                .width(Length::Fill),
+                container(card(
                     dark,
                     column![
                         text("Personal Dictionary").size(14),
-                        text("Custom Banglish shortcuts").size(12).color(muted),
+                        text("Custom shortcuts and learned words").size(12).color(muted),
                         button(text("Open Dictionary").size(12))
                             .padding([6, 12])
                             .style(theme::pill_button_style(dark, false))
                             .on_press(Message::SelectTab(Tab::Dictionary)),
                     ]
                     .spacing(8)
-                ),
+                ))
+                .width(Length::Fill),
             ]
             .spacing(12),
         ]

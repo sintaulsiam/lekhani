@@ -18,22 +18,56 @@ impl LekhaniSettingsApp {
             ("Seq2Seq INT8", "seq2seq_transliterator_int8.bin"),
             ("Embeddings", "bengali_embeddings.bin"),
         ];
-        let model_rows: Vec<Element<'_, Message>> = models
-            .iter()
-            .map(|(label, file)| {
-                let present = data_dir.join(file).is_file();
+        let mut active_count = 0usize;
+        let mut total_bytes = 0u64;
+        let mut model_rows: Vec<Element<'_, Message>> = Vec::with_capacity(models.len() + 1);
+        for (label, file) in &models {
+            let meta = std::fs::metadata(data_dir.join(file)).ok();
+            let present = meta.as_ref().is_some_and(|m| m.is_file());
+            let size_label = if let Some(m) = meta.filter(|m| m.is_file()) {
+                active_count += 1;
+                total_bytes += m.len();
+                let mb = m.len() as f64 / (1024.0 * 1024.0);
+                if mb >= 1.0 {
+                    format!("{mb:.2} MB")
+                } else {
+                    format!("{} KB", (m.len() as f64 / 1024.0).round() as u64)
+                }
+            } else {
+                "—".to_string()
+            };
+            model_rows.push(
                 row![
                     text(*label).size(12.5).width(Length::Fill),
                     text(*file).size(11).color(muted),
+                    text(size_label).size(11).color(muted).width(62),
                     container(text(if present { "Loaded" } else { "Missing" }).size(11))
                         .padding([2, 8])
                         .style(theme::status_badge_style(dark, present)),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center)
-                .into()
-            })
-            .collect();
+                .into(),
+            );
+        }
+        let total_mb = total_bytes as f64 / (1024.0 * 1024.0);
+        model_rows.insert(
+            0,
+            row![
+                text(format!(
+                    "{active_count} / {} models active  •  {total_mb:.1} MB total",
+                    models.len()
+                ))
+                .size(12)
+                .color(if active_count == models.len() {
+                    theme::accent_for_theme(dark)
+                } else {
+                    muted
+                })
+                .width(Length::Fill),
+            ]
+            .into(),
+        );
         column![
             text("Backup & About").size(22),
             section_label(dark, "AI Models Status"),
