@@ -46,10 +46,24 @@ const TOOLTIP_DELAY_MS: u32 = 300;
 const IDLE_DIM_TIMER_ID: usize = 0x2002;
 const IDLE_DIM_DELAY_MS: u32 = 4500;
 const HKL_SYNC_TIMER_ID: usize = 0x2003;
-const HKL_SYNC_INTERVAL_MS: u32 = 100;
+const HKL_SYNC_INTERVAL_MS: u32 = 50;
+const TOPBAR_FADE_TIMER_ID: usize = 0x2004;
+const DD_FADE_TIMER_ID: usize = 0x2005;
+const FADE_TICK_MS: u32 = 16;
 const TOPBAR_ALPHA_ACTIVE: u8 = 255;
-const TOPBAR_ALPHA_DIMMED: u8 = 175;
+const TOPBAR_ALPHA_DIMMED: u8 = 185;
 static LAST_TOPBAR_ALPHA: AtomicU8 = AtomicU8::new(TOPBAR_ALPHA_ACTIVE);
+static TOPBAR_FADE_START_ALPHA: AtomicU8 = AtomicU8::new(TOPBAR_ALPHA_ACTIVE);
+static TOPBAR_FADE_TARGET_ALPHA: AtomicU8 = AtomicU8::new(TOPBAR_ALPHA_ACTIVE);
+static TOPBAR_FADE_START_MS: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+static TOPBAR_FADE_DURATION_MS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(220);
+static DD_FADE_START: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+fn ease_out_cubic(t: f32) -> f32 {
+    let u = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - u * u * u
+}
 
 unsafe fn apply_topbar_alpha(hwnd: HWND, alpha: u8) {
     if LAST_TOPBAR_ALPHA.swap(alpha, Ordering::Relaxed) != alpha {
@@ -57,13 +71,28 @@ unsafe fn apply_topbar_alpha(hwnd: HWND, alpha: u8) {
     }
 }
 
+unsafe fn start_topbar_fade(hwnd: HWND, target: u8, duration_ms: u32) {
+    let current = LAST_TOPBAR_ALPHA.load(Ordering::Relaxed);
+    if current == target
+        && TOPBAR_FADE_TARGET_ALPHA.load(Ordering::Relaxed) == target
+    {
+        return;
+    }
+    TOPBAR_FADE_START_ALPHA.store(current, Ordering::Relaxed);
+    TOPBAR_FADE_TARGET_ALPHA.store(target, Ordering::Relaxed);
+    TOPBAR_FADE_DURATION_MS.store(duration_ms.max(1), Ordering::Relaxed);
+    *TOPBAR_FADE_START_MS.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(std::time::Instant::now());
+    SetTimer(hwnd, TOPBAR_FADE_TIMER_ID, FADE_TICK_MS, None);
+}
+
 unsafe fn wake_topbar_opacity(hwnd: HWND) {
-    apply_topbar_alpha(hwnd, TOPBAR_ALPHA_ACTIVE);
+    start_topbar_fade(hwnd, TOPBAR_ALPHA_ACTIVE, 110);
     SetTimer(hwnd, IDLE_DIM_TIMER_ID, IDLE_DIM_DELAY_MS, None);
 }
 
 // Embedded vector SVGs (pure paths/shapes, rasterized cleanly at exact DPI)
-const SVG_LOGO: &[u8] = include_bytes!("../../../data/icons/ui/logo.svg");
+const SVG_LOGO: &[u8] = include_bytes!("../../../data/icons/lekhani-micro.svg");
 const SVG_CHEVRON: &[u8] = include_bytes!("../../../data/icons/ui/chevron_down.svg");
 const SVG_SPARKLES: &[u8] = include_bytes!("../../../data/icons/ui/sparkles.svg");
 const SVG_KEYBOARD: &[u8] = include_bytes!("../../../data/icons/ui/keyboard.svg");
@@ -193,23 +222,127 @@ fn composite_svg_onto_bgra(
     }
 }
 
-fn fill_solid_rect_bgra(dst_bgra: &mut [u32], dst_size: (i32, i32), rect: RECT, bbggrr: u32) {
-    let (dst_w, dst_h) = dst_size;
-    let r = bbggrr & 0xFF;
-    let g = (bbggrr >> 8) & 0xFF;
-    let b = (bbggrr >> 16) & 0xFF;
-    let px = (0xFF << 24) | (r << 16) | (g << 8) | b;
-    for y in rect.top..rect.bottom {
-        if y < 0 || y >= dst_h {
-            continue;
-        }
-        for x in rect.left..rect.right {
-            if x < 0 || x >= dst_w {
-                continue;
-            }
-            dst_bgra[(y * dst_w + x) as usize] = px;
-        }
+fn draw_aa_round_rect_bgra(
+    dst_bgra: &mut [u32],
+    dst_w: i32,
+    dst_h: i32,
+    rect: RECT,
+    radius: f32,
+    fill_bbggrr: Option<u32>,
+    stroke_bbggrr: Option<u32>,
+    stroke_w: f32,
+) {
+    if dst_w <= 0 || dst_h <= 0 || rect.right <= rect.left || rect.bottom <= rect.top {
+        return;
     }
+    let bytes = unsafe {
+        std::slice::from_raw_parts_mut(dst_bgra.as_mut_ptr() as *mut u8, dst_bgra.len() * 4)
+    };
+    let Some(mut pm) = tiny_skia::PixmapMut::from_bytes(bytes, dst_w as u32, dst_h as u32) else {
+        return;
+    };
+
+    // Build rounded rect path; tiny_skia interprets RGBA, so swap R/B for GDI BGRA DIBs.
+    let inset = if stroke_bbggrr.is_some() {
+        stroke_w * 0.5
+    } else {
+        0.0
+    };
+    let x0 = rect.left as f32 + inset;
+    let y0 = rect.top as f32 + inset;
+    let x1 = rect.right as f32 - inset;
+    let y1 = rect.bottom as f32 - inset;
+    let rw = (x1 - x0).max(0.0);
+    let rh = (y1 - y0).max(0.0);
+    if rw <= 0.0 || rh <= 0.0 {
+        return;
+    }
+    let r = radius.clamp(0.0, (rw * 0.5).min(rh * 0.5));
+    let k = 0.552_284_8 * r;
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(x0 + r, y0);
+    pb.line_to(x1 - r, y0);
+    pb.cubic_to(x1 - r + k, y0, x1, y0 + r - k, x1, y0 + r);
+    pb.line_to(x1, y1 - r);
+    pb.cubic_to(x1, y1 - r + k, x1 - r + k, y1, x1 - r, y1);
+    pb.line_to(x0 + r, y1);
+    pb.cubic_to(x0 + r - k, y1, x0, y1 - r + k, x0, y1 - r);
+    pb.line_to(x0, y0 + r);
+    pb.cubic_to(x0, y0 + r - k, x0 + r - k, y0, x0 + r, y0);
+    pb.close();
+    let Some(path) = pb.finish() else {
+        return;
+    };
+
+    let bbggrr_to_bgra_paint = |c: u32| {
+        let mut paint = tiny_skia::Paint::default();
+        // Store (B, G, R, 255) in tiny_skia RGBA slots so resulting bytes match GDI BGRA.
+        paint.set_color_rgba8(
+            ((c >> 16) & 0xFF) as u8,
+            ((c >> 8) & 0xFF) as u8,
+            (c & 0xFF) as u8,
+            255,
+        );
+        paint.anti_alias = true;
+        paint
+    };
+
+    if let Some(fill) = fill_bbggrr {
+        let paint = bbggrr_to_bgra_paint(fill);
+        pm.fill_path(
+            &path,
+            &paint,
+            tiny_skia::FillRule::Winding,
+            tiny_skia::Transform::identity(),
+            None,
+        );
+    }
+    if let Some(stroke_col) = stroke_bbggrr {
+        let paint = bbggrr_to_bgra_paint(stroke_col);
+        let stroke = tiny_skia::Stroke {
+            width: stroke_w,
+            ..Default::default()
+        };
+        pm.stroke_path(&path, &paint, &stroke, tiny_skia::Transform::identity(), None);
+    }
+}
+
+fn draw_aa_circle_bgra(
+    dst_bgra: &mut [u32],
+    dst_w: i32,
+    dst_h: i32,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    fill_bbggrr: u32,
+) {
+    if dst_w <= 0 || dst_h <= 0 || radius <= 0.0 {
+        return;
+    }
+    let bytes = unsafe {
+        std::slice::from_raw_parts_mut(dst_bgra.as_mut_ptr() as *mut u8, dst_bgra.len() * 4)
+    };
+    let Some(mut pm) = tiny_skia::PixmapMut::from_bytes(bytes, dst_w as u32, dst_h as u32) else {
+        return;
+    };
+    let Some(path) = tiny_skia::PathBuilder::from_circle(cx, cy, radius) else {
+        return;
+    };
+    let mut paint = tiny_skia::Paint::default();
+    paint.set_color_rgba8(
+        ((fill_bbggrr >> 16) & 0xFF) as u8,
+        ((fill_bbggrr >> 8) & 0xFF) as u8,
+        (fill_bbggrr & 0xFF) as u8,
+        255,
+    );
+    paint.anti_alias = true;
+    pm.fill_path(
+        &path,
+        &paint,
+        tiny_skia::FillRule::Winding,
+        tiny_skia::Transform::identity(),
+        None,
+    );
 }
 
 unsafe fn create_topdown_dib(hdc_ref: HDC, w: i32, h: i32) -> Option<(HDC, HBITMAP, *mut u32)> {
@@ -1289,11 +1422,13 @@ unsafe fn open_styled_dropdown(topbar_hwnd: HWND, kind: DropdownKind, anchor_x_r
     apply_window_rounding(
         dd_hwnd,
         dark,
-        if dark { 0x0038_2924 } else { 0x00E1_D5CB },
+        if dark { 0x003E_3636 } else { 0x00E8_E3E0 },
         width,
         height,
         s(8.0),
     );
+    SetLayeredWindowAttributes(dd_hwnd, 0, 0, LWA_ALPHA);
+    *DD_FADE_START.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
     SetWindowPos(
         dd_hwnd,
         HWND_TOPMOST,
@@ -1304,6 +1439,7 @@ unsafe fn open_styled_dropdown(topbar_hwnd: HWND, kind: DropdownKind, anchor_x_r
         SWP_NOACTIVATE | SWP_SHOWWINDOW,
     );
     InvalidateRect(dd_hwnd, std::ptr::null(), 0);
+    SetTimer(dd_hwnd, DD_FADE_TIMER_ID, FADE_TICK_MS, None);
 }
 
 unsafe fn execute_dropdown_action(action: DropdownAction) {
@@ -1423,70 +1559,69 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
     let old_bmp = SelectObject(mem_dc, mem_bmp as _);
 
     let dark = state.dark_mode;
-    let bg_color = if dark { 0x0017_0F0D } else { 0x00FC_FAFB };
-    let border_color = if dark { 0x0038_2924 } else { 0x00E1_D5CB };
-    let hover_bg = if dark { 0x002B_201A } else { 0x00EE_E9E4 };
-    let mode_idle_bg = if dark { 0x0026_1A16 } else { 0x00EC_E8E4 };
-    let text_primary = if dark { 0x00FC_FAF8 } else { 0x0027_1811 };
-    let icon_muted = if dark { 0x00B8_A394 } else { 0x006E_5E54 };
+    // Neutral Win11-style surface palette for crisp contrast over dark/light editors.
+    let bg_color = if dark { 0x0024_1F1F } else { 0x00FA_F9F8 };
+    let border_color = if dark { 0x003E_3636 } else { 0x00E8_E3E0 };
+    let hover_bg = if dark { 0x0036_2E2E } else { 0x00EF_ECEA };
+    let mode_idle_bg = if dark { 0x002E_2727 } else { 0x00EB_E8E6 };
+    let text_primary = if dark { 0x00F6_F4F4 } else { 0x0021_1D1A };
+    let icon_muted = if dark { 0x00B2_A6A6 } else { 0x0061_5955 };
     let grip_col = if state.hover == TopbarZone::Grip || state.dragging {
         if dark {
-            0x00F8_BD38
+            0x0099_D334 // #34D399 emerald
         } else {
-            0x00C7_7802
+            0x0069_9605 // #059669 emerald
         }
     } else if dark {
-        0x007A_685E
+        0x006E_6464
     } else {
-        0x00A8_9B92
+        0x00A6_9E99
     };
-    let accent_blue = if dark { 0x00F8_BD38 } else { 0x00C7_7802 };
-    let ai_bg = if dark { 0x0038_2615 } else { 0x00FE_F1E0 };
+    let accent_blue = if dark { 0x0099_D334 } else { 0x0069_9605 };
+    let ai_bg = if dark { 0x002B_3019 } else { 0x00F2_FBEC };
 
     let s = |v: f32| (v * scale).round() as i32;
-    let inner_r = s(5.0);
+    let inner_r = 6.0 * scale;
+    let stroke_w = scale.max(1.0);
 
     // Clean full-rect background (DWM handles the slightly rounded corners & 1px border on Win11)
     let bg_brush = CreateSolidBrush(bg_color);
     FillRect(mem_dc, &rc, bg_brush);
     DeleteObject(bg_brush as _);
+    GdiFlush();
+
+    let pre_slice = std::slice::from_raw_parts_mut(bits_ptr, (win_w * win_h) as usize);
 
     if !HAS_DWM_CORNERS.load(Ordering::Relaxed) {
-        let border_pen = CreatePen(PS_SOLID, 1, border_color);
-        let null_br = CreateSolidBrush(bg_color);
-        let ob = SelectObject(mem_dc, null_br as _);
-        let op = SelectObject(mem_dc, border_pen as _);
-        RoundRect(mem_dc, 0, 0, win_w, win_h, s(16.0), s(16.0));
-        SelectObject(mem_dc, ob);
-        SelectObject(mem_dc, op);
-        DeleteObject(border_pen as _);
-        DeleteObject(null_br as _);
+        draw_aa_round_rect_bgra(
+            pre_slice,
+            win_w,
+            win_h,
+            rc,
+            8.0 * scale,
+            None,
+            Some(border_color),
+            stroke_w,
+        );
     }
 
     SetBkMode(mem_dc, TRANSPARENT as i32);
 
-    let draw_round_box = |hdc_t: HDC, r_box: RECT, fill: u32, stroke: u32| {
-        let br = CreateSolidBrush(fill);
-        let pn = CreatePen(PS_SOLID, 1, stroke);
-        let pb = SelectObject(hdc_t, br as _);
-        let pp = SelectObject(hdc_t, pn as _);
-        RoundRect(
-            hdc_t,
-            r_box.left,
-            r_box.top,
-            r_box.right,
-            r_box.bottom,
-            inner_r * 2,
-            inner_r * 2,
+    let mut draw_round_box = |r_box: RECT, fill: u32, stroke: Option<u32>| {
+        draw_aa_round_rect_bgra(
+            pre_slice,
+            win_w,
+            win_h,
+            r_box,
+            inner_r,
+            Some(fill),
+            stroke,
+            stroke_w,
         );
-        SelectObject(hdc_t, pb);
-        SelectObject(hdc_t, pp);
-        DeleteObject(br as _);
-        DeleteObject(pn as _);
     };
 
     if state.hover == TopbarZone::Logo {
-        draw_round_box(mem_dc, rects.logo, hover_bg, hover_bg);
+        draw_round_box(rects.logo, hover_bg, None);
     }
 
     // Mode pill (বা / EN)
@@ -1502,11 +1637,11 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         mode_idle_bg
     };
     let mode_stroke = if state.is_bengali {
-        0x0081_B910
+        None
     } else {
-        border_color
+        Some(border_color)
     };
-    draw_round_box(mem_dc, rects.mode, mode_fill, mode_stroke);
+    draw_round_box(rects.mode, mode_fill, mode_stroke);
 
     // Layout selector: clean borderless pill that highlights on hover or when open
     let dd_open_layouts = {
@@ -1514,24 +1649,24 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         dd.visible && dd.kind == DropdownKind::Layouts
     };
     if state.hover == TopbarZone::Layout || dd_open_layouts {
-        draw_round_box(mem_dc, rects.layout, hover_bg, hover_bg);
+        draw_round_box(rects.layout, hover_bg, None);
     }
 
     // Smart AI pill
     if !state.classic_mode {
         let fill = if state.hover == TopbarZone::Ai {
             if dark {
-                0x0048_311B
+                0x0037_4020
             } else {
-                0x00FA_E5CA
+                0x00E4_F5D9
             }
         } else {
             ai_bg
         };
-        let stroke = if dark { 0x0064_4427 } else { 0x00F4_CE9C };
-        draw_round_box(mem_dc, rects.ai, fill, stroke);
+        let stroke = if dark { 0x004E_5C26 } else { 0x00B8_E3C7 };
+        draw_round_box(rects.ai, fill, Some(stroke));
     } else if state.hover == TopbarZone::Ai {
-        draw_round_box(mem_dc, rects.ai, hover_bg, hover_bg);
+        draw_round_box(rects.ai, hover_bg, None);
     }
 
     let dd_open_opts = {
@@ -1539,17 +1674,17 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         dd.visible && dd.kind == DropdownKind::Options
     };
     if state.hover == TopbarZone::Viewer {
-        draw_round_box(mem_dc, rects.viewer, hover_bg, hover_bg);
+        draw_round_box(rects.viewer, hover_bg, None);
     }
     if state.hover == TopbarZone::Settings || dd_open_opts {
-        draw_round_box(mem_dc, rects.settings, hover_bg, hover_bg);
+        draw_round_box(rects.settings, hover_bg, None);
     }
     if state.hover == TopbarZone::Minimize {
-        draw_round_box(mem_dc, rects.minimize, hover_bg, hover_bg);
+        draw_round_box(rects.minimize, hover_bg, None);
     }
     if state.hover == TopbarZone::Close {
         let close_hover_bg = if dark { 0x0026_1F4B } else { 0x00E2_E2FE };
-        draw_round_box(mem_dc, rects.close, close_hover_bg, close_hover_bg);
+        draw_round_box(rects.close, close_hover_bg, None);
     }
 
     // Text rendering (Mode badge + Layout label)
@@ -1666,19 +1801,21 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
     GdiFlush();
     let dst_slice = std::slice::from_raw_parts_mut(bits_ptr, (win_w * win_h) as usize);
 
-    // 1. Crisp 6-dot drag grip (2x3 pixel-aligned 2x2px dots)
-    let dot_sz = s(2.0).max(2);
-    let gx_center = (rects.grip.left + rects.grip.right) / 2;
-    let gy_center = (rects.grip.top + rects.grip.bottom) / 2;
-    for dx in [-s(3.0), s(1.0)] {
-        for dy in [-s(6.0), -s(1.0), s(4.0)] {
-            let dot_rect = RECT {
-                left: gx_center + dx,
-                top: gy_center + dy,
-                right: gx_center + dx + dot_sz,
-                bottom: gy_center + dy + dot_sz,
-            };
-            fill_solid_rect_bgra(dst_slice, (win_w, win_h), dot_rect, grip_col);
+    // 1. Crisp 6-dot drag grip (anti-aliased circles)
+    let dot_r = 1.15 * scale;
+    let gx_center = (rects.grip.left + rects.grip.right) as f32 * 0.5;
+    let gy_center = (rects.grip.top + rects.grip.bottom) as f32 * 0.5;
+    for dx in [-2.2 * scale, 2.2 * scale] {
+        for dy in [-4.5 * scale, 0.0, 4.5 * scale] {
+            draw_aa_circle_bgra(
+                dst_slice,
+                win_w,
+                win_h,
+                gx_center + dx,
+                gy_center + dy,
+                dot_r,
+                grip_col,
+            );
         }
     }
 
@@ -1716,8 +1853,8 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         }),
     );
 
-    // 4. Smart AI (Sparkles SVG, 15x15px)
-    let ico_sz = s(15.0);
+    // 4. Smart AI (Sparkles SVG, 16x16px)
+    let ico_sz = s(16.0);
     let ai_tint = if !state.classic_mode {
         accent_blue
     } else if state.hover == TopbarZone::Ai {
@@ -1820,7 +1957,7 @@ unsafe fn paint_dropdown(hwnd: HWND, hdc: HDC) {
         return;
     }
 
-    let Some((mem_dc, mem_bmp, _)) = create_topdown_dib(hdc, win_w, win_h) else {
+    let Some((mem_dc, mem_bmp, bits_ptr)) = create_topdown_dib(hdc, win_w, win_h) else {
         return;
     };
     let old_bmp = SelectObject(mem_dc, mem_bmp as _);
@@ -1829,31 +1966,34 @@ unsafe fn paint_dropdown(hwnd: HWND, hdc: HDC) {
     let scale = dd.scale.max(1.0);
     let s = |v: f32| (v * scale).round() as i32;
 
-    let bg_color = if dark { 0x001D_120F } else { 0x00FF_FFFF };
-    let border_color = if dark { 0x0038_2924 } else { 0x00E1_D5CB };
-    let sep_color = if dark { 0x0034_241E } else { 0x00F0_E8E2 };
-    let header_color = if dark { 0x00B8_A394 } else { 0x008B_7464 };
-    let item_text = if dark { 0x00E1_D5CB } else { 0x003B_291E };
-    let active_bg = if dark { 0x003A_2716 } else { 0x00FE_F1E0 };
-    let active_fg = if dark { 0x00F8_BD38 } else { 0x00C7_7802 };
-    let hover_bg = if dark { 0x002B_201A } else { 0x00F8_F4F1 };
+    let bg_color = if dark { 0x0024_1F1F } else { 0x00FA_F9F8 };
+    let border_color = if dark { 0x003E_3636 } else { 0x00E8_E3E0 };
+    let sep_color = if dark { 0x0034_2E2E } else { 0x00EC_E8E6 };
+    let header_color = if dark { 0x009E_9494 } else { 0x007A_706A };
+    let item_text = if dark { 0x00F4_F2F2 } else { 0x0021_1D1A };
+    let active_bg = if dark { 0x002B_3019 } else { 0x00F2_FBEC };
+    let active_fg = if dark { 0x0099_D334 } else { 0x0069_9605 };
+    let hover_bg = if dark { 0x0036_2E2E } else { 0x00EF_ECEA };
     let danger_bg = if dark { 0x002B_203E } else { 0x00E2_E2FC };
     let danger_fg = 0x0044_44EF;
 
     let bg_br = CreateSolidBrush(bg_color);
     FillRect(mem_dc, &rc, bg_br);
     DeleteObject(bg_br as _);
+    GdiFlush();
+    let dd_slice = std::slice::from_raw_parts_mut(bits_ptr, (win_w * win_h) as usize);
 
     if !HAS_DWM_CORNERS.load(Ordering::Relaxed) {
-        let border_pn = CreatePen(PS_SOLID, 1, border_color);
-        let null_br = CreateSolidBrush(bg_color);
-        let ob = SelectObject(mem_dc, null_br as _);
-        let op = SelectObject(mem_dc, border_pn as _);
-        RoundRect(mem_dc, 0, 0, win_w, win_h, s(16.0), s(16.0));
-        SelectObject(mem_dc, ob);
-        SelectObject(mem_dc, op);
-        DeleteObject(border_pn as _);
-        DeleteObject(null_br as _);
+        draw_aa_round_rect_bgra(
+            dd_slice,
+            win_w,
+            win_h,
+            rc,
+            8.0 * scale,
+            None,
+            Some(border_color),
+            scale.max(1.0),
+        );
     }
 
     SetBkMode(mem_dc, TRANSPARENT as i32);
@@ -1952,7 +2092,6 @@ unsafe fn paint_dropdown(hwnd: HWND, hdc: HDC) {
         );
     }
 
-    let item_r = s(10.0);
     for (idx, item) in dd.items.iter().enumerate() {
         if item.is_separator {
             let sep_y = (item.rect.top + item.rect.bottom) / 2;
@@ -1980,23 +2119,17 @@ unsafe fn paint_dropdown(hwnd: HWND, hdc: HDC) {
         };
 
         if let Some(fill) = row_bg {
-            let br = CreateSolidBrush(fill);
-            let pn = CreatePen(PS_SOLID, 1, fill);
-            let pb = SelectObject(mem_dc, br as _);
-            let pp = SelectObject(mem_dc, pn as _);
-            RoundRect(
-                mem_dc,
-                item.rect.left,
-                item.rect.top,
-                item.rect.right,
-                item.rect.bottom,
-                item_r,
-                item_r,
+            GdiFlush();
+            draw_aa_round_rect_bgra(
+                dd_slice,
+                win_w,
+                win_h,
+                item.rect,
+                5.0 * scale,
+                Some(fill),
+                None,
+                0.0,
             );
-            SelectObject(mem_dc, pb);
-            SelectObject(mem_dc, pp);
-            DeleteObject(br as _);
-            DeleteObject(pn as _);
         }
 
         let fg = if hovered && item.is_danger {
@@ -2303,6 +2436,23 @@ unsafe extern "system" fn dropdown_wnd_proc(
             }
             0
         }
+        WM_TIMER => {
+            if wparam == DD_FADE_TIMER_ID {
+                let dur_ms = 130.0_f32;
+                let elapsed = DD_FADE_START
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .map(|st| st.elapsed().as_secs_f32() * 1000.0)
+                    .unwrap_or(dur_ms);
+                let t = (elapsed / dur_ms).clamp(0.0, 1.0);
+                let alpha = (ease_out_cubic(t) * 255.0).round() as u8;
+                SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+                if t >= 1.0 {
+                    KillTimer(hwnd, DD_FADE_TIMER_ID);
+                }
+            }
+            0
+        }
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
@@ -2460,7 +2610,22 @@ unsafe extern "system" fn topbar_wnd_proc(
                     (st.dragging, st.hover != TopbarZone::None)
                 };
                 if !dragging && !hovering && !is_dropdown_visible() {
-                    apply_topbar_alpha(hwnd, TOPBAR_ALPHA_DIMMED);
+                    start_topbar_fade(hwnd, TOPBAR_ALPHA_DIMMED, 260);
+                }
+            } else if wparam == TOPBAR_FADE_TIMER_ID {
+                let start_a = TOPBAR_FADE_START_ALPHA.load(Ordering::Relaxed) as f32;
+                let target_a = TOPBAR_FADE_TARGET_ALPHA.load(Ordering::Relaxed) as f32;
+                let dur_ms = TOPBAR_FADE_DURATION_MS.load(Ordering::Relaxed).max(1) as f32;
+                let elapsed = TOPBAR_FADE_START_MS
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .map(|st| st.elapsed().as_secs_f32() * 1000.0)
+                    .unwrap_or(dur_ms);
+                let t = (elapsed / dur_ms).clamp(0.0, 1.0);
+                let cur = (start_a + (target_a - start_a) * ease_out_cubic(t)).round() as u8;
+                apply_topbar_alpha(hwnd, cur);
+                if t >= 1.0 {
+                    KillTimer(hwnd, TOPBAR_FADE_TIMER_ID);
                 }
             }
             0
@@ -2690,6 +2855,7 @@ unsafe extern "system" fn topbar_wnd_proc(
         WM_DESTROY => {
             KillTimer(hwnd, TOOLTIP_TIMER_ID);
             KillTimer(hwnd, IDLE_DIM_TIMER_ID);
+            KillTimer(hwnd, TOPBAR_FADE_TIMER_ID);
             PostQuitMessage(0);
             0
         }
@@ -2784,7 +2950,7 @@ pub fn spawn_windows_topbar(initial_layout: String, initial_visible: bool) {
         LAST_TOPBAR_ALPHA.store(TOPBAR_ALPHA_ACTIVE, Ordering::Relaxed);
 
         let dd_hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
             dd_class.as_ptr(),
             std::ptr::null(),
             WS_POPUP,

@@ -11,9 +11,10 @@ use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateBitmap, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
-    DeleteDC, DeleteObject, DrawTextW, FillRect, GetDC, ReleaseDC, RoundRect, SelectObject,
-    SetBkMode, SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER, TRANSPARENT,
+    CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject,
+    DrawTextW, GdiFlush, GetDC, ReleaseDC, SelectObject, SetBkMode, SetTextColor, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, HBITMAP,
+    TRANSPARENT,
 };
 use windows_sys::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenEventW, SetEvent, EVENT_MODIFY_STATE,
@@ -297,6 +298,55 @@ impl Drop for WindowsTray {
     }
 }
 
+/// Opt into Windows 10/11 dark native popup menus via uxtheme.dll ordinals 135/136
+/// (`SetPreferredAppMode(AllowDark)` + `FlushMenuThemes`). Falls back silently if unavailable.
+unsafe fn enable_dark_menu_theme() {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    let dll: Vec<u16> = "uxtheme.dll\0".encode_utf16().collect();
+    let hmod = LoadLibraryW(dll.as_ptr());
+    if hmod == 0 as _ {
+        return;
+    }
+    type SetPreferredAppModeFn = unsafe extern "system" fn(i32) -> i32;
+    type FlushMenuThemesFn = unsafe extern "system" fn();
+    if let Some(p_mode) = GetProcAddress(hmod, 135usize as *const u8) {
+        let f: SetPreferredAppModeFn = std::mem::transmute(p_mode);
+        let _ = f(1); // AllowDark: follows Windows system light/dark mode
+    }
+    if let Some(p_flush) = GetProcAddress(hmod, 136usize as *const u8) {
+        let f: FlushMenuThemesFn = std::mem::transmute(p_flush);
+        f();
+    }
+}
+
+unsafe fn create_topdown_argb_dib(
+    hdc_ref: isize,
+    size: i32,
+) -> Option<(HBITMAP, *mut u32)> {
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: size,
+            biHeight: -size,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        },
+        bmiColors: [std::mem::zeroed(); 1],
+    };
+    let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+    let hbmp = CreateDIBSection(hdc_ref as _, &bmi, DIB_RGB_COLORS, &mut bits, 0 as _, 0);
+    if hbmp == 0 as _ || bits.is_null() {
+        return None;
+    }
+    Some((hbmp, bits as *mut u32))
+}
+
 unsafe fn create_badge_icon(
     text: &str,
     bg_color: u32,
@@ -313,82 +363,153 @@ unsafe fn create_badge_icon(
         ReleaseDC(0 as _, hdc_screen);
         return 0 as _;
     }
-    let hbm_color = CreateCompatibleBitmap(hdc_screen, size, size);
-    if hbm_color == 0 as _ {
+    // 1. Render anti-aliased rounded squircle with real transparent corners via tiny_skia.
+    let Some((hbm_color, color_ptr)) = create_topdown_argb_dib(hdc_screen as isize, size) else {
         DeleteDC(hdc_mem);
         ReleaseDC(0 as _, hdc_screen);
         return 0 as _;
+    };
+    let count = (size * size) as usize;
+    let color_slice = std::slice::from_raw_parts_mut(color_ptr, count);
+    color_slice.fill(0);
+
+    let bytes =
+        std::slice::from_raw_parts_mut(color_ptr as *mut u8, count * std::mem::size_of::<u32>());
+    if let Some(mut pm) = tiny_skia::PixmapMut::from_bytes(bytes, size as u32, size as u32) {
+        let s = size as f32;
+        let pad = (s * 0.04).max(0.5);
+        let x0 = pad;
+        let y0 = pad;
+        let x1 = s - pad;
+        let y1 = s - pad;
+        let r = (s * 0.24).min((x1 - x0) * 0.5);
+        let k = 0.552_284_8 * r;
+        let mut pb = tiny_skia::PathBuilder::new();
+        pb.move_to(x0 + r, y0);
+        pb.line_to(x1 - r, y0);
+        pb.cubic_to(x1 - r + k, y0, x1, y0 + r - k, x1, y0 + r);
+        pb.line_to(x1, y1 - r);
+        pb.cubic_to(x1, y1 - r + k, x1 - r + k, y1, x1 - r, y1);
+        pb.line_to(x0 + r, y1);
+        pb.cubic_to(x0 + r - k, y1, x0, y1 - r + k, x0, y1 - r);
+        pb.line_to(x0, y0 + r);
+        pb.cubic_to(x0, y0 + r - k, x0 + r - k, y0, x0 + r, y0);
+        pb.close();
+        if let Some(path) = pb.finish() {
+            let mut paint = tiny_skia::Paint::default();
+            // tiny_skia RGBA slots mapped into GDI BGRA byte order.
+            paint.set_color_rgba8(
+                ((bg_color >> 16) & 0xFF) as u8,
+                ((bg_color >> 8) & 0xFF) as u8,
+                (bg_color & 0xFF) as u8,
+                255,
+            );
+            paint.anti_alias = true;
+            pm.fill_path(
+                &path,
+                &paint,
+                tiny_skia::FillRule::Winding,
+                tiny_skia::Transform::identity(),
+                None,
+            );
+        }
     }
-    let old_bmp = SelectObject(hdc_mem, hbm_color as _);
 
-    // Clear and fill badge with solid color (eliminating uninitialized memory)
-    let brush = CreateSolidBrush(bg_color);
-    let old_brush = SelectObject(hdc_mem, brush as _);
-    let full_rect = RECT {
-        left: 0,
-        top: 0,
-        right: size,
-        bottom: size,
-    };
-    FillRect(hdc_mem, &full_rect, brush);
-    RoundRect(hdc_mem, 0, 0, size, size, 6, 6);
-    SelectObject(hdc_mem, old_brush);
-    DeleteObject(brush as _);
+    // 2. Render glyph at 2x supersampled resolution on a black DIB with ANTIALIASED_QUALITY
+    //    and 2x2 box-downsample for silky-smooth curves at 100%-125% DPI (zero RGB fringing).
+    let ss = (size * 2).max(32);
+    let ss_count = (ss * ss) as usize;
+    if let Some((hbm_text, text_ptr)) = create_topdown_argb_dib(hdc_screen as isize, ss) {
+        let text_slice = std::slice::from_raw_parts_mut(text_ptr, ss_count);
+        text_slice.fill(0);
+        let old_bmp = SelectObject(hdc_mem, hbm_text as _);
+        SetBkMode(hdc_mem, TRANSPARENT as _);
+        SetTextColor(hdc_mem, 0x00FFFFFF);
 
-    SetBkMode(hdc_mem, TRANSPARENT as _);
-    SetTextColor(hdc_mem, fg_color);
+        let font_name: Vec<u16> = if is_bengali {
+            "Nirmala UI\0".encode_utf16().collect()
+        } else {
+            "Segoe UI\0".encode_utf16().collect()
+        };
+        let font_size = if is_bengali {
+            -((ss * 72) / 100).max(16)
+        } else {
+            -((ss * 58) / 100).max(14)
+        };
+        let font = CreateFontW(
+            font_size,
+            0,
+            0,
+            0,
+            700,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            4, // ANTIALIASED_QUALITY (grayscale AA, zero RGB fringing on icons)
+            0,
+            font_name.as_ptr(),
+        );
+        let old_font = SelectObject(hdc_mem, font as _);
+        let mut text_utf16: Vec<u16> = text.encode_utf16().collect();
+        let mut draw_rect = RECT {
+            left: 0,
+            top: if is_bengali { -2 } else { 0 },
+            right: ss,
+            bottom: ss,
+        };
+        DrawTextW(
+            hdc_mem,
+            text_utf16.as_mut_ptr(),
+            text_utf16.len() as i32,
+            &mut draw_rect,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+        GdiFlush();
+        SelectObject(hdc_mem, old_font);
+        DeleteObject(font as _);
+        SelectObject(hdc_mem, old_bmp);
 
-    let font_name: Vec<u16> = if is_bengali {
-        "Nirmala UI\0".encode_utf16().collect()
-    } else {
-        "Segoe UI\0".encode_utf16().collect()
-    };
-    let font_size = if is_bengali {
-        -((size * 7) / 10).max(10)
-    } else {
-        -((size * 6) / 10).max(9)
-    };
+        let fr = fg_color & 0xFF;
+        let fg = (fg_color >> 8) & 0xFF;
+        let fb = (fg_color >> 16) & 0xFF;
+        for y in 0..size {
+            let sy = (y * 2) as usize;
+            let row0 = sy * ss as usize;
+            let row1 = (sy + 1) * ss as usize;
+            for x in 0..size {
+                let sx = (x * 2) as usize;
+                let g0 = text_slice[row0 + sx] & 0xFF;
+                let g1 = text_slice[row0 + sx + 1] & 0xFF;
+                let g2 = text_slice[row1 + sx] & 0xFF;
+                let g3 = text_slice[row1 + sx + 1] & 0xFF;
+                let ga = (g0 + g1 + g2 + g3) / 4;
+                if ga == 0 {
+                    continue;
+                }
+                let i = (y * size + x) as usize;
+                let dst = color_slice[i];
+                let da = (dst >> 24) & 0xFF;
+                let dr = (dst >> 16) & 0xFF;
+                let dg = (dst >> 8) & 0xFF;
+                let db = dst & 0xFF;
+                let inv = 255 - ga;
+                let out_a = (ga + (da * inv) / 255).min(255);
+                let out_r = ((fr * ga) / 255 + (dr * inv) / 255).min(255);
+                let out_g = ((fg * ga) / 255 + (dg * inv) / 255).min(255);
+                let out_b = ((fb * ga) / 255 + (db * inv) / 255).min(255);
+                color_slice[i] = (out_a << 24) | (out_r << 16) | (out_g << 8) | out_b;
+            }
+        }
+        DeleteObject(hbm_text as _);
+    }
 
-    let font = CreateFontW(
-        font_size,
-        0,
-        0,
-        0,
-        700,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        5, // CLEARTYPE_QUALITY
-        0,
-        font_name.as_ptr(),
-    );
-    let old_font = SelectObject(hdc_mem, font as _);
-
-    let mut text_utf16: Vec<u16> = text.encode_utf16().collect();
-    let mut draw_rect = RECT {
-        left: 0,
-        top: if is_bengali { -1 } else { 0 },
-        right: size,
-        bottom: size,
-    };
-    DrawTextW(
-        hdc_mem,
-        text_utf16.as_mut_ptr(),
-        text_utf16.len() as i32,
-        &mut draw_rect,
-        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-    );
-
-    SelectObject(hdc_mem, old_font);
-    DeleteObject(font as _);
-    SelectObject(hdc_mem, old_bmp);
     DeleteDC(hdc_mem);
     ReleaseDC(0 as _, hdc_screen);
 
-    // Create 1-bit monochrome mask initialized to 0s (all 0s = 100% opaque badge)
+    // Windows uses the 32-bit DIB alpha channel when hbmMask is all zeros.
     let mask_pitch = ((size + 15) / 16) * 2;
     let mask_bytes = vec![0u8; (mask_pitch * size) as usize];
     let hbm_mask = CreateBitmap(size, size, 1, 1, mask_bytes.as_ptr() as _);
@@ -624,6 +745,7 @@ unsafe fn switch_layout_from_tray(hwnd: HWND, new_layout: &str) {
 }
 
 unsafe fn show_tray_menu(hwnd: HWND) {
+    enable_dark_menu_theme();
     let mut pt = POINT { x: 0, y: 0 };
     GetCursorPos(&mut pt);
 
@@ -635,7 +757,7 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         "Switch to Bengali (F12)\0".encode_utf16().collect()
     };
     let viewer_label: Vec<u16> = "Layout Viewer...\0".encode_utf16().collect();
-    let tools_label: Vec<u16> = "Tools & Conjuncts...\0".encode_utf16().collect();
+    let tools_label: Vec<u16> = "Tools && Conjuncts...\0".encode_utf16().collect();
     let settings_label: Vec<u16> = "Settings...\0".encode_utf16().collect();
     let exit_label: Vec<u16> = "Exit Lekhani\0".encode_utf16().collect();
 
