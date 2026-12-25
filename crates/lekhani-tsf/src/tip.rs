@@ -1171,6 +1171,49 @@ unsafe fn insert_at_selection(ctx: *mut c_void, ec: TfEditCookie, utf16: &[u16])
     }
 }
 
+unsafe fn read_surrounding_in_session(context: *mut c_void, ec: TfEditCookie) -> Option<String> {
+    let ctx_vtbl = *(context as *const *const ITfContextVtbl);
+    let mut sel = TF_SELECTION {
+        range: std::ptr::null_mut(),
+        style: TF_SELECTIONSTYLE {
+            ase: 0,
+            fInterimChar: 0,
+        },
+    };
+    let mut fetched: u32 = 0;
+    if ((*ctx_vtbl).GetSelection)(context, ec, TF_DEFAULT_SELECTION, 1, &mut sel, &mut fetched)
+        == S_OK
+        && fetched > 0
+        && !sel.range.is_null()
+    {
+        let r_vtbl = *(sel.range as *const *const ITfRangeVtbl);
+        let _ = ((*r_vtbl).Collapse)(sel.range, ec, 0); // TF_ANCHOR_START
+        let mut shifted: i32 = 0;
+        let mut out = None;
+        if ((*r_vtbl).ShiftStart)(sel.range, ec, -64, &mut shifted, std::ptr::null()) == S_OK
+            && shifted < 0
+        {
+            let mut buf = [0u16; 96];
+            let mut cch: u32 = 0;
+            if ((*r_vtbl).GetText)(
+                sel.range,
+                ec,
+                0,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                &mut cch,
+            ) == S_OK
+                && cch > 0
+            {
+                out = Some(String::from_utf16_lossy(&buf[..cch as usize]));
+            }
+        }
+        ((*r_vtbl).parent.Release)(sel.range);
+        return out;
+    }
+    None
+}
+
 unsafe extern "system" fn edit_session_do(this: *mut c_void, ec: TfEditCookie) -> HRESULT {
     let es = &*(this as *mut LekhaniEditSession);
     if es.context.is_null() {
@@ -1299,6 +1342,9 @@ unsafe extern "system" fn edit_session_do(this: *mut c_void, ec: TfEditCookie) -
                 }
             } else {
                 insert_at_selection(es.context, ec, &es.text_utf16);
+            }
+            if !es.surrounding_out.is_null() {
+                *es.surrounding_out = read_surrounding_in_session(es.context, ec);
             }
         }
         EditSessionKind::QueryAnchor => {
@@ -1511,6 +1557,48 @@ unsafe fn tsf_set_preedit(
         text,
         EditSessionKind::SetPreedit,
     )
+}
+
+unsafe fn tsf_commit_text_and_read(
+    pic: *mut c_void,
+    client_id: TfClientId,
+    comp_ptr: *mut *mut c_void,
+    text: &str,
+    read_surrounding: bool,
+) -> (Option<[i32; 4]>, Option<String>) {
+    if pic.is_null() || client_id == 0 {
+        return (None, None);
+    }
+    let mut anchor: Option<[i32; 4]> = None;
+    let mut surrounding: Option<String> = None;
+    let utf16: Vec<u16> = text.encode_utf16().collect();
+    let es = Box::into_raw(Box::new(LekhaniEditSession {
+        vtbl: &EDIT_SESSION_VTBL,
+        ref_count: AtomicU32::new(1),
+        context: pic,
+        comp_sink: std::ptr::null_mut(),
+        comp_ptr,
+        text_utf16: utf16,
+        kind: EditSessionKind::CommitAndEnd,
+        anchor_out: &mut anchor as *mut Option<[i32; 4]>,
+        surrounding_out: if read_surrounding {
+            &mut surrounding as *mut Option<String>
+        } else {
+            std::ptr::null_mut()
+        },
+        replace_back: 0,
+    }));
+    let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
+    let mut hr_session: HRESULT = S_OK;
+    let _ = ((*ctx_vtbl).RequestEditSession)(
+        pic,
+        client_id,
+        es as *mut c_void,
+        TF_ES_SYNC | TF_ES_READWRITE,
+        &mut hr_session,
+    );
+    edit_session_release(es as *mut c_void);
+    (anchor, surrounding)
 }
 
 unsafe fn tsf_commit_text(
@@ -1750,37 +1838,45 @@ unsafe extern "system" fn key_sink_on_key_down(
                                 committed.push(' ');
                                 let cid = inner.client_id;
                                 let cp = &mut inner.active_composition as *mut *mut c_void;
-                                let anchor = tsf_commit_text(pic, cid, cp, &committed);
-                                // Retro-correction (পশ্চাৎ-শোধন) in Smart Mode via native TSF range replace
-                                if inner.config_mgr.config.phonetic.enable_retro_correction
+                                let want_retro = inner
+                                    .config_mgr
+                                    .config
+                                    .phonetic
+                                    .enable_retro_correction
                                     && !inner
                                         .config_mgr
                                         .config
-                                        .effective_classic_mode(&inner.active_layout_name)
-                                {
-                                    if let Some(surrounding) = tsf_read_surrounding(pic, cid) {
-                                        let trimmed = surrounding.trim_end();
-                                        let trailing_ws = &surrounding[trimmed.len()..];
-                                        if let Some(corr) =
-                                            inner.session.get_retro_correction(trimmed)
-                                        {
-                                            let back_utf16 = corr.chars_to_backspace as usize
-                                                + trailing_ws.encode_utf16().count();
-                                            let mut repl = corr.text_to_commit;
-                                            repl.push_str(trailing_ws);
-                                            tsf_replace_suffix(pic, cid, back_utf16, &repl);
-                                            if inner.config_mgr.config.general.show_osd {
-                                                ipc_events.push(TsfIpcMessage::Toast {
-                                                    title: "Auto-fixed".to_string(),
-                                                    subtitle: format!(
-                                                        "{} → {}",
-                                                        corr.original_word, corr.replacement_word
-                                                    ),
-                                                });
-                                            }
-                                            inner.session.phonetic.last_committed_word =
-                                                Some(corr.replacement_word);
+                                        .effective_classic_mode(&inner.active_layout_name);
+                                let (anchor, surrounding_opt) = tsf_commit_text_and_read(
+                                    pic,
+                                    cid,
+                                    cp,
+                                    &committed,
+                                    want_retro,
+                                );
+                                // Retro-correction (পশ্চাৎ-শোধন) using surrounding text read in the same edit session
+                                if let Some(surrounding) = surrounding_opt {
+                                    let trimmed = surrounding.trim_end();
+                                    let trailing_ws = &surrounding[trimmed.len()..];
+                                    if let Some(corr) =
+                                        inner.session.get_retro_correction(trimmed)
+                                    {
+                                        let back_utf16 = corr.chars_to_backspace as usize
+                                            + trailing_ws.encode_utf16().count();
+                                        let mut repl = corr.text_to_commit;
+                                        repl.push_str(trailing_ws);
+                                        tsf_replace_suffix(pic, cid, back_utf16, &repl);
+                                        if inner.config_mgr.config.general.show_osd {
+                                            ipc_events.push(TsfIpcMessage::Toast {
+                                                title: "Auto-fixed".to_string(),
+                                                subtitle: format!(
+                                                    "{} → {}",
+                                                    corr.original_word, corr.replacement_word
+                                                ),
+                                            });
                                         }
+                                        inner.session.phonetic.last_committed_word =
+                                            Some(corr.replacement_word);
                                     }
                                 }
                                 if inner.config_mgr.config.ui.show_candidates
