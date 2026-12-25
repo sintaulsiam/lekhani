@@ -1,81 +1,83 @@
 #!/usr/bin/env bash
 # ══════════════════════════════════════════════════════════════════════════════
-# Lekhani Dictionary & Language Model Sync Script
+# Lekhani Dictionary & Model Sync Script (Single Source of Truth: lekhani-engine)
 # ══════════════════════════════════════════════════════════════════════════════
-# Synchronizes trained binary models and dictionary assets between:
-#   • Linux Desktop: /mnt/data/lekhani/data/dictionaries
-#   • Android App:   /mnt/data/lekhani-android/data/dictionaries
+# Synchronizes runtime binary models and dictionary assets from lekhani-engine
+# into this repository's local data/dictionaries/ directory for builds/packaging.
 #
 # Usage:
-#   ./scripts/sync_models.sh          # Sync from Linux -> Android (default)
-#   ./scripts/sync_models.sh --check  # Check if models are in sync (no copy)
-#   ./scripts/sync_models.sh --push   # Push from Android -> Linux
+#   ./scripts/sync_models.sh          # Pull from lekhani-engine -> local (default)
+#   ./scripts/sync_models.sh --check  # Verify MD5 parity without copying
+#   ./scripts/sync_models.sh --push   # Push local -> lekhani-engine
 # ══════════════════════════════════════════════════════════════════════════════
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ANDROID_DIR="$(cd "$SCRIPT_DIR/.." && pwd)/data/dictionaries"
-LINUX_DIR="/mnt/data/lekhani/data/dictionaries"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+LOCAL_DIR="$REPO_ROOT/data/dictionaries"
+ENGINE_DIR="${LEKHANI_ENGINE_DATA:-$REPO_ROOT/../lekhani-engine/data}/dictionaries"
 
 ACTION="${1:---pull}"
 
 SYNC_FILES=(
-    "bengali_lm.bin"
     "dictionary.bin"
     "dictionary.json"
+    "bengali_lm.bin"
+    "english_lm.bin"
+    "english_dict.bin"
+    "bengali_gru_v2.bin"
+    "bengali_vocab_v2.json"
+    "bengali_embeddings.bin"
+    "phonetic_overrides.bin"
+    "phonetic_overrides.json"
+    "pragyan_unit_lm.bin"
+    "seq2seq_transliterator_int8.bin"
     "autocorrect.json"
     "suffix.json"
-    "phonetic_overrides.json"
-    "phonetic_overrides.bin"
+    "rank_weights_v2.json"
 )
 
-echo "╔══════════════════════════════════════════════════════════════════╗"
-echo "║          🔄 Lekhani Model & Dictionary Synchronizer             ║"
-echo "╚══════════════════════════════════════════════════════════════════╝"
-
-if [ ! -d "$LINUX_DIR" ]; then
-    echo "❌ Linux dictionaries directory not found: $LINUX_DIR"
+if [ ! -d "$ENGINE_DIR" ]; then
+    echo "ERROR: lekhani-engine dictionaries directory not found: $ENGINE_DIR" >&2
     exit 1
 fi
 
-if [ ! -d "$ANDROID_DIR" ]; then
-    mkdir -p "$ANDROID_DIR"
-fi
+mkdir -p "$LOCAL_DIR"
 
 check_sync() {
     local all_matched=true
-    printf "\n%-22s | %-12s | %-12s | %-8s\n" "File" "Linux MD5" "Android MD5" "Status"
-    printf -- "-----------------------+--------------+--------------+----------\n"
-    
+    printf "\n%-32s | %-10s | %-10s | %-8s\n" "File" "Engine" "Local" "Status"
+    printf -- "---------------------------------+------------+------------+---------\n"
+
     for file in "${SYNC_FILES[@]}"; do
-        local linux_file="$LINUX_DIR/$file"
-        local android_file="$ANDROID_DIR/$file"
-        
+        local src="$ENGINE_DIR/$file"
+        local dst="$LOCAL_DIR/$file"
+        local e_md5="MISSING"
         local l_md5="MISSING"
-        local a_md5="MISSING"
-        
-        if [ -f "$linux_file" ]; then
-            l_md5=$(md5sum "$linux_file" | awk '{print substr($1,1,10)}')
+
+        if [ -f "$src" ]; then
+            e_md5=$(md5sum "$src" | awk '{print substr($1,1,10)}')
         fi
-        if [ -f "$android_file" ]; then
-            a_md5=$(md5sum "$android_file" | awk '{print substr($1,1,10)}')
+        if [ -f "$dst" ]; then
+            l_md5=$(md5sum "$dst" | awk '{print substr($1,1,10)}')
         fi
-        
+
         local status="MISMATCH"
-        if [ "$l_md5" = "$a_md5" ] && [ "$l_md5" != "MISSING" ]; then
-            status="MATCH ✅"
+        if [ "$e_md5" = "$l_md5" ] && [ "$e_md5" != "MISSING" ]; then
+            status="MATCH"
         else
             all_matched=false
         fi
-        
-        printf "%-22s | %-12s | %-12s | %-8s\n" "$file" "$l_md5" "$a_md5" "$status"
+
+        printf "%-32s | %-10s | %-10s | %-8s\n" "$file" "$e_md5" "$l_md5" "$status"
     done
     echo ""
     if [ "$all_matched" = true ]; then
-        echo "✅ All models and dictionaries are in sync!"
+        echo "OK: All models and dictionaries match lekhani-engine."
     else
-        echo "⚠️ Some files differ or are missing."
+        echo "WARN: Some files differ or are missing."
+        return 1
     fi
 }
 
@@ -84,38 +86,29 @@ case "$ACTION" in
         check_sync
         ;;
     --pull|-p)
-        echo "📥 Pulling models from Linux -> Android ($LINUX_DIR -> $ANDROID_DIR)..."
+        echo "Pulling models from lekhani-engine ($ENGINE_DIR -> $LOCAL_DIR)..."
         for file in "${SYNC_FILES[@]}"; do
-            if [ -f "$LINUX_DIR/$file" ]; then
-                cp -v "$LINUX_DIR/$file" "$ANDROID_DIR/$file"
+            if [ -f "$ENGINE_DIR/$file" ]; then
+                cp -f "$ENGINE_DIR/$file" "$LOCAL_DIR/$file"
             else
-                echo "⚠️ Skip $file (not present in Linux dir)"
+                echo "SKIP: $file (missing in lekhani-engine)"
             fi
         done
-        echo ""
         check_sync
         ;;
     --push)
-        echo "📤 Pushing models from Android -> Linux ($ANDROID_DIR -> $LINUX_DIR)..."
+        echo "Pushing models to lekhani-engine ($LOCAL_DIR -> $ENGINE_DIR)..."
         for file in "${SYNC_FILES[@]}"; do
-            if [ -f "$ANDROID_DIR/$file" ]; then
-                cp -v "$ANDROID_DIR/$file" "$LINUX_DIR/$file"
+            if [ -f "$LOCAL_DIR/$file" ]; then
+                cp -f "$LOCAL_DIR/$file" "$ENGINE_DIR/$file"
             else
-                echo "⚠️ Skip $file (not present in Android dir)"
+                echo "SKIP: $file (missing locally)"
             fi
         done
-        echo ""
         check_sync
         ;;
-    --help|-h)
-        echo "Usage: $0 [--pull | --push | --check]"
-        echo "  --pull   (default) Copy Linux models to Android"
-        echo "  --push   Copy Android models to Linux"
-        echo "  --check  Compare hashes without copying"
-        exit 0
-        ;;
     *)
-        echo "Unknown option: $ACTION"
+        echo "Usage: $0 [--pull|--check|--push]" >&2
         exit 1
         ;;
 esac

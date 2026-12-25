@@ -9,6 +9,10 @@ dist/
 !data/dictionaries/english_dict.bin
 !data/dictionaries/dictionary.bin
 !data/dictionaries/phonetic_overrides.bin
+!data/dictionaries/bengali_embeddings.bin
+!data/dictionaries/bengali_gru_v2.bin
+!data/dictionaries/pragyan_unit_lm.bin
+!data/dictionaries/seq2seq_transliterator_int8.bin
 
 # Training datasets & raw corpora
 data/*.txt
