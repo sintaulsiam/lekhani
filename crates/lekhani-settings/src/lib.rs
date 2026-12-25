@@ -973,14 +973,32 @@ pub fn init_session_from_config(
     layout_mgr: &LayoutManager,
     layout_name: &str,
 ) -> lekhani_core::InputSession {
-    let mut session = lekhani_core::InputSession::new();
     let system_data = ConfigManager::get_system_data_dir();
+    // Ensure in-process hosts (e.g. WINWORD.EXE / Notepad.exe TSF) resolve installed
+    // AI assets via lekhani-ai's env-var overrides when not explicitly configured.
+    if std::env::var_os("LEKHANI_MODELS_DIR").is_none() && system_data.is_dir() {
+        std::env::set_var("LEKHANI_MODELS_DIR", &system_data);
+    }
+    let lm_path = system_data.join("bengali_lm.bin");
+    if std::env::var_os("LEKHANI_LM_PATH").is_none() && lm_path.is_file() {
+        std::env::set_var("LEKHANI_LM_PATH", &lm_path);
+    }
+    let emb_path = system_data.join("bengali_embeddings.bin");
+    if std::env::var_os("LEKHANI_EMBEDDINGS_PATH").is_none() && emb_path.is_file() {
+        std::env::set_var("LEKHANI_EMBEDDINGS_PATH", &emb_path);
+    }
+
+    let mut session = lekhani_core::InputSession::new();
     load_session_database(&mut session, &system_data);
     let _ = session
         .phonetic
         .suggestion_engine
         .load_pragyan_from_dir(&system_data);
     let _ = load_neural_from_dir(&mut session, &system_data);
+    let _ = session
+        .phonetic
+        .suggestion_engine
+        .load_seq2seq_from_dir(&system_data);
     session.load_user_autocorrect(config_mgr.get_user_autocorrect_path());
     session.load_user_learned(config_mgr.get_user_learned_path());
     session.load_stats(config_mgr.get_user_stats_path());
