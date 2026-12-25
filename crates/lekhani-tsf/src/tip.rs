@@ -354,7 +354,7 @@ impl TipInner {
                 }
             }
         }
-        if !force_reload && self.last_config_check.elapsed() < Duration::from_millis(250) {
+        if !force_reload && self.last_config_check.elapsed() < Duration::from_millis(2000) {
             return;
         }
         self.last_config_check = Instant::now();

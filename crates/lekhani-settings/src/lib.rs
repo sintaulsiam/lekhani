@@ -606,6 +606,8 @@ impl ConfigManager {
         if let Ok(toml_str) = toml::to_string_pretty(&self.config) {
             let _ = lekhani_core::atomic_write_secure(&self.config_path, toml_str.as_bytes());
         }
+        #[cfg(target_os = "windows")]
+        let _ = write_shared_ime_state(None, true, SHARED_STATE_SOURCE_GUI);
     }
 
     pub fn get_data_dir(&self) -> &PathBuf {
