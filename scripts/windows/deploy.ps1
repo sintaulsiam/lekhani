@@ -58,6 +58,34 @@ try {
             Copy-Item -Path $exePath -Destination (Join-Path $script:LekhaniInstallDir $exeName) -Force
             Write-Host "[install] Updated $exeName"
         }
+
+        $srcDict = Join-Path $script:LekhaniRepoRoot 'data\dictionaries'
+        $dstDict = Join-Path $script:LekhaniInstallDir 'data\dictionaries'
+        if (Test-Path $srcDict) {
+            New-Item -ItemType Directory -Force -Path $dstDict | Out-Null
+            $copied = 0
+            $skipped = 0
+            $locked = @()
+            Get-ChildItem -File $srcDict | Where-Object {
+                $_.Name -notin @('dictionary.json', 'phonetic_overrides.json')
+            } | ForEach-Object {
+                $targetPath = Join-Path $dstDict $_.Name
+                if ((Test-Path $targetPath) -and ((Get-FileHash $_.FullName -Algorithm SHA256).Hash -eq (Get-FileHash $targetPath -Algorithm SHA256).Hash)) {
+                    $skipped++
+                    return
+                }
+                try {
+                    Copy-Item -Path $_.FullName -Destination $targetPath -Force -ErrorAction Stop
+                    $copied++
+                } catch {
+                    $locked += $_.Name
+                }
+            }
+            Write-Host "[install] Synced runtime models to $dstDict (updated=$copied, unchanged=$skipped)"
+            if ($locked.Count -gt 0) {
+                Write-Warning "[install] Skipped mmap-locked model files (close host apps & rerun): $($locked -join ', ')"
+            }
+        }
     }
 
     if ($CleanOld) { Remove-StaleOldDlls }
