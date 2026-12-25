@@ -1257,6 +1257,32 @@ unsafe extern "system" fn low_level_keyboard_proc(
         }
     }
 
+    // Opt-in Alt+1 / Alt+2 LPS letter-chip swap
+    if real_alt_down && !real_ctrl_down && !shift_down && !win_down && (vk == 0x31 || vk == 0x32) {
+        let mut applied = false;
+        if let Ok(mut guard) = HOOK_STATE.lock() {
+            if let Some(ref mut state) = *guard {
+                if state.config_mgr.config.phonetic.enable_lps_chip_shortcut
+                    && state.uncommitted_units > 0
+                {
+                    let alt_idx = if vk == 0x31 { 0 } else { 1 };
+                    if state.session.apply_lps_chip(alt_idx) {
+                        let new_preedit = state.session.get_preedit_text();
+                        let old_len = state.uncommitted_units;
+                        let new_len = new_preedit.chars().count();
+                        state.uncommitted_units = new_len;
+                        drop(guard);
+                        replace_preedit_atomic(old_len, &new_preedit);
+                        applied = true;
+                    }
+                }
+            }
+        }
+        if applied {
+            return 1;
+        }
+    }
+
     // If a genuine Ctrl, Alt, or Win shortcut is held down, pass through to native OS
     if real_ctrl_down || real_alt_down || win_down {
         if let Ok(mut guard) = HOOK_STATE.lock() {
