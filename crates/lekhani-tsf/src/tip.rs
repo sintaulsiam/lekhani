@@ -295,6 +295,7 @@ pub struct TipInner {
     pub last_config_check: Instant,
     pub last_shared_version: u32,
     pub last_layout_seq: u32,
+    pub last_retro_undo: Option<(String, String)>,
 }
 
 impl Drop for TipInner {
@@ -456,6 +457,7 @@ impl LekhaniTextInputProcessor {
             last_layout_seq: lekhani_settings::read_shared_ime_state()
                 .map(|s| s.layout_seq)
                 .unwrap_or(0),
+            last_retro_undo: None,
         })
     }
 
@@ -994,6 +996,15 @@ unsafe extern "system" fn key_sink_on_test_key_down(
 
     if vk == VK_LEFT || vk == VK_RIGHT {
         *pf_eaten = 0;
+        return S_OK;
+    }
+
+    if vk == VK_BACK
+        && inner.last_retro_undo.is_some()
+        && inner.active_composition.is_null()
+        && !inner.session.is_active()
+    {
+        *pf_eaten = 1;
         return S_OK;
     }
 
@@ -1698,8 +1709,34 @@ unsafe extern "system" fn key_sink_on_key_down(
             deferred_switch_english = Some((layout_name, show_osd));
             eaten = true;
         } else if inner.bengali_active {
+            // Undo last retro-correction immediately on Backspace when idle
+            if vk == VK_BACK
+                && inner.active_composition.is_null()
+                && !inner.session.is_active()
+                && !mods.real_ctrl
+                && !mods.real_alt
+                && !mods.win
+            {
+                if let Some((orig, repl)) = inner.last_retro_undo.take() {
+                    let back_utf16 = repl.encode_utf16().count() + 1;
+                    let mut restored = orig.clone();
+                    restored.push(' ');
+                    tsf_replace_suffix(pic, inner.client_id, back_utf16, &restored);
+                    inner.session.phonetic.last_committed_word = Some(orig.clone());
+                    if inner.config_mgr.config.general.show_osd {
+                        ipc_events.push(TsfIpcMessage::Toast {
+                            title: "Reverted".to_string(),
+                            subtitle: format!("{repl} → {orig}"),
+                        });
+                    }
+                    eaten = true;
+                }
+            } else if vk != VK_SHIFT && vk != VK_CONTROL && vk != VK_MENU {
+                inner.last_retro_undo = None;
+            }
             // Alt+1 / Alt+2 applies the active LPS letter chip in-flight (opt-in)
-            if inner.config_mgr.config.phonetic.enable_lps_chip_shortcut
+            if eaten {
+            } else if inner.config_mgr.config.phonetic.enable_lps_chip_shortcut
                 && mods.real_alt
                 && !mods.real_ctrl
                 && !mods.shift
@@ -1885,7 +1922,9 @@ unsafe extern "system" fn key_sink_on_key_down(
                                             });
                                         }
                                         inner.session.phonetic.last_committed_word =
-                                            Some(corr.replacement_word);
+                                            Some(corr.replacement_word.clone());
+                                        inner.last_retro_undo =
+                                            Some((corr.original_word, corr.replacement_word));
                                     }
                                 }
                                 if inner.config_mgr.config.ui.show_candidates
