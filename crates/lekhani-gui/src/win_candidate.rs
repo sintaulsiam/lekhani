@@ -1079,7 +1079,7 @@ unsafe fn perform_candidate_show(hwnd: HWND) {
 
     let is_prediction = pending.aux_text.is_empty();
     let badge_text = if is_prediction {
-        "প্রস্তাবনা".to_string()
+        "✦".to_string()
     } else {
         pending.aux_text
     };
@@ -1152,8 +1152,17 @@ unsafe fn perform_candidate_show(hwnd: HWND) {
                 aux_utf16.len() as i32,
                 &mut sz_aux,
             );
-            let pad_aux = (10.0 * scale).round() as i32;
-            aux_width = (sz_aux.cx + pad_aux).max((26.0 * scale).round() as i32);
+            let pad_aux = if is_prediction {
+                (8.0 * scale).round() as i32
+            } else {
+                (10.0 * scale).round() as i32
+            };
+            let min_aux = if is_prediction {
+                (22.0 * scale).round() as i32
+            } else {
+                (26.0 * scale).round() as i32
+            };
+            aux_width = (sz_aux.cx + pad_aux).max(min_aux);
             DeleteObject(segoe_font as _);
         }
 
@@ -1707,12 +1716,22 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
 
     // Subtle, borderless aux badge styling
     let is_prediction = data.is_prediction;
-    let aux_bg_color = if dark { 0x002B_201A } else { 0x00F0_EBE6 };
+    let aux_bg_color = if is_prediction {
+        if dark {
+            0x0024_2E1F
+        } else {
+            0x00EC_F5EE
+        }
+    } else if dark {
+        0x002B_201A
+    } else {
+        0x00F0_EBE6
+    };
     let aux_text_color = if is_prediction {
         if dark {
-            0x00A1_E3A6
+            0x0099_D334 // #34D399 emerald
         } else {
-            0x0069_9605
+            0x0069_9605 // #059669 emerald
         }
     } else if dark {
         0x00B8_A394
