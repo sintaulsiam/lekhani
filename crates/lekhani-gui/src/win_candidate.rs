@@ -1088,24 +1088,7 @@ unsafe fn perform_candidate_show(hwnd: HWND) {
     let mut item_widths = Vec::with_capacity(count);
     let hdc_screen = GetDC(0 as _);
     if hdc_screen != 0 as _ {
-        let font_name: Vec<u16> = "Nirmala UI\0".encode_utf16().collect();
-        let font_size = (-13.0 * scale).round() as i32;
-        let font = CreateFontW(
-            font_size,
-            0,
-            0,
-            0,
-            500,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            4, // ANTIALIASED_QUALITY
-            0,
-            font_name.as_ptr(),
-        );
+        let (font, segoe_font) = get_cached_candidate_fonts(scale);
         let old_font = SelectObject(hdc_screen, font as _);
 
         for (i, c) in display_cands.iter().enumerate() {
@@ -1125,24 +1108,6 @@ unsafe fn perform_candidate_show(hwnd: HWND) {
         }
 
         if !badge_text.is_empty() {
-            let segoe_name: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
-            let segoe_size = (-11.0 * scale).round() as i32;
-            let segoe_font = CreateFontW(
-                segoe_size,
-                0,
-                0,
-                0,
-                600,
-                0,
-                0,
-                0,
-                1,
-                0,
-                0,
-                4, // ANTIALIASED_QUALITY
-                0,
-                segoe_name.as_ptr(),
-            );
             SelectObject(hdc_screen, segoe_font as _);
             let aux_utf16: Vec<u16> = badge_text.encode_utf16().collect();
             let mut sz_aux: SIZE = std::mem::zeroed();
@@ -1163,11 +1128,9 @@ unsafe fn perform_candidate_show(hwnd: HWND) {
                 (26.0 * scale).round() as i32
             };
             aux_width = (sz_aux.cx + pad_aux).max(min_aux);
-            DeleteObject(segoe_font as _);
         }
 
         SelectObject(hdc_screen, old_font);
-        DeleteObject(font as _);
         ReleaseDC(0 as _, hdc_screen);
     } else {
         let fallback_w = (54.0 * scale).round() as i32;
@@ -1617,6 +1580,57 @@ unsafe fn apply_dwm_modern_styling(hwnd: HWND, dark: bool) -> bool {
     has_dwm_corners
 }
 
+/// Caches `(Nirmala UI 13pt, Segoe UI 11pt)` HFONT handles keyed by rounded DPI percent
+/// so fast typing doesn't call `CreateFontW` / `DeleteObject` on every paint and measure pass.
+unsafe fn get_cached_candidate_fonts(scale: f32) -> (isize, isize) {
+    static FONT_CACHE: std::sync::OnceLock<Mutex<std::collections::HashMap<u32, (isize, isize)>>> =
+        std::sync::OnceLock::new();
+    let key = (scale * 100.0).round() as u32;
+    let cache = FONT_CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    let mut map = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&pair) = map.get(&key) {
+        return pair;
+    }
+    let font_name: Vec<u16> = "Nirmala UI\0".encode_utf16().collect();
+    let font_size = (-13.0 * scale).round() as i32;
+    let nirmala = CreateFontW(
+        font_size,
+        0,
+        0,
+        0,
+        500,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        4, // ANTIALIASED_QUALITY
+        0,
+        font_name.as_ptr(),
+    ) as isize;
+    let segoe_name: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
+    let segoe_size = (-11.0 * scale).round() as i32;
+    let segoe = CreateFontW(
+        segoe_size,
+        0,
+        0,
+        0,
+        600,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        4, // ANTIALIASED_QUALITY
+        0,
+        segoe_name.as_ptr(),
+    ) as isize;
+    map.insert(key, (nirmala, segoe));
+    (nirmala, segoe)
+}
+
 unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
     let data = {
         let guard = CANDIDATE_DATA.lock().unwrap_or_else(|e| e.into_inner());
@@ -1695,45 +1709,8 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
 
     SetBkMode(mem_dc, TRANSPARENT as _);
 
-    // Prefer Nirmala UI (standard Indic font on Windows 10/11)
-    let font_name: Vec<u16> = "Nirmala UI\0".encode_utf16().collect();
-    let font_size = (-13.0 * scale).round() as i32;
-    let font = CreateFontW(
-        font_size,
-        0,
-        0,
-        0,
-        500,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        4, // ANTIALIASED_QUALITY
-        0,
-        font_name.as_ptr(),
-    );
-
-    // Segoe UI font for English phonetic input / Prediction badge
-    let segoe_name: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
-    let segoe_size = (-11.0 * scale).round() as i32;
-    let segoe_font = CreateFontW(
-        segoe_size,
-        0,
-        0,
-        0,
-        600,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        4, // ANTIALIASED_QUALITY
-        0,
-        segoe_name.as_ptr(),
-    );
+    // Reuse DPI-cached HFONT handles (no per-paint CreateFontW / DeleteObject churn).
+    let (font, segoe_font) = get_cached_candidate_fonts(scale);
 
     let count = data.candidates.len().min(5);
     let mut cur_x = (5.0 * scale).round() as i32;
@@ -1960,8 +1937,6 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
     }
 
     SelectObject(mem_dc, old_font);
-    DeleteObject(font as _);
-    DeleteObject(segoe_font as _);
 
     // Blit from double-buffered memory DC to screen HDC in one atomic hardware operation
     BitBlt(hdc, 0, 0, win_w, win_h, mem_dc, 0, 0, SRCCOPY);
