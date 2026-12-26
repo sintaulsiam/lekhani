@@ -100,14 +100,9 @@ unsafe fn apply_dwm_osd_styling(hwnd: HWND, dark: bool, is_bengali: bool) -> boo
                 has_dwm_corners = true;
             }
 
-            // DWMWA_BORDER_COLOR (34): Emerald accent when Bengali is active, slate otherwise
-            let border_color: u32 = if is_bengali {
-                0x0081B910 // #10B981
-            } else if dark {
-                0x0046372C
-            } else {
-                0x00E1D5CB
-            };
+            // DWMWA_BORDER_COLOR (34): Subtle neutral border matching Topbar & Candidate strip.
+            let _ = is_bengali;
+            let border_color: u32 = if dark { 0x0046372C } else { 0x00E1D5CB };
             set_attr(
                 hwnd,
                 34,
@@ -223,8 +218,20 @@ impl OsdWindow {
 
 unsafe fn perform_osd_show(hwnd: HWND) {
     let scale = (get_osd_dpi(hwnd) as f32 / 96.0).max(1.0);
-    let width = (240.0 * scale).round() as i32;
-    let height = (54.0 * scale).round() as i32;
+    let (title_text, sub_text) = {
+        let guard = OSD_DATA.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .as_ref()
+            .map(|d| (d.title.clone(), d.subtitle.clone()))
+            .unwrap_or_default()
+    };
+    let clean_sub = sub_text
+        .strip_prefix("Lekhani • ")
+        .or_else(|| sub_text.strip_prefix("Lekhani TSF • "))
+        .unwrap_or(&sub_text);
+    let est_chars = title_text.chars().count() + clean_sub.chars().count();
+    let width = ((72.0 + est_chars as f32 * 6.8).clamp(150.0, 320.0) * scale).round() as i32;
+    let height = (36.0 * scale).round() as i32;
 
     // Target the active monitor where the foreground window is located
     let fg_hwnd = GetForegroundWindow();
@@ -360,109 +367,110 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
     windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut client_rect);
 
     let dark = OSD_DARK_MODE.load(Ordering::SeqCst);
+    let win_w = client_rect.right - client_rect.left;
+    let win_h = client_rect.bottom - client_rect.top;
+    if win_w <= 0 || win_h <= 0 {
+        return;
+    }
     let bg_color = if dark { 0x001D1411 } else { 0x00FCFAF8 };
+    let border_color = if dark { 0x0046372C } else { 0x00E1D5CB };
+
+    // Top-down 32-bit BGRA DIB for anti-aliased status dot and subtle border.
+    let mem_dc = windows_sys::Win32::Graphics::Gdi::CreateCompatibleDC(hdc);
+    if mem_dc == 0 as _ {
+        return;
+    }
+    let bmi = windows_sys::Win32::Graphics::Gdi::BITMAPINFO {
+        bmiHeader: windows_sys::Win32::Graphics::Gdi::BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<windows_sys::Win32::Graphics::Gdi::BITMAPINFOHEADER>()
+                as u32,
+            biWidth: win_w,
+            biHeight: -win_h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: windows_sys::Win32::Graphics::Gdi::BI_RGB,
+            ..std::mem::zeroed()
+        },
+        bmiColors: [std::mem::zeroed(); 1],
+    };
+    let mut dib_bits: *mut std::ffi::c_void = std::ptr::null_mut();
+    let mem_bmp = windows_sys::Win32::Graphics::Gdi::CreateDIBSection(
+        mem_dc,
+        &bmi,
+        windows_sys::Win32::Graphics::Gdi::DIB_RGB_COLORS,
+        &mut dib_bits,
+        0 as _,
+        0,
+    );
+    if mem_bmp == 0 as _ || dib_bits.is_null() {
+        if mem_bmp != 0 as _ {
+            DeleteObject(mem_bmp as _);
+        }
+        windows_sys::Win32::Graphics::Gdi::DeleteDC(mem_dc);
+        return;
+    }
+    let old_bmp = SelectObject(mem_dc, mem_bmp as _);
+    let px_slice: &mut [u32] =
+        std::slice::from_raw_parts_mut(dib_bits as *mut u32, (win_w * win_h) as usize);
     let bg_brush = CreateSolidBrush(bg_color);
-    FillRect(hdc, &client_rect, bg_brush);
+    FillRect(mem_dc, &client_rect, bg_brush);
     DeleteObject(bg_brush as _);
 
-    // Accent border fallback only when Windows 10 lacks DWM rounded frame corners
     if !OSD_HAS_DWM_CORNERS.load(Ordering::SeqCst) {
-        let border_color = if data.is_bengali {
-            0x0081B910 // Emerald green (#10B981)
-        } else if dark {
-            0x0046372C
-        } else {
-            0x00E1D5CB
-        };
-
-        let border_radius = (10.0 * scale).round() as i32;
-        let inner_radius = (8.0 * scale).round() as i32;
-
-        let border_brush = CreateSolidBrush(border_color);
-        let old_brush = SelectObject(hdc, border_brush as _);
-        RoundRect(
-            hdc,
-            client_rect.left,
-            client_rect.top,
-            client_rect.right,
-            client_rect.bottom,
-            border_radius,
-            border_radius,
+        crate::win_gfx::draw_aa_round_rect_bgra(
+            px_slice,
+            win_w,
+            win_h,
+            client_rect,
+            8.0 * scale,
+            None,
+            Some(border_color),
+            1.0,
         );
-        SelectObject(hdc, old_brush);
-        DeleteObject(border_brush as _);
-
-        let inner_brush = CreateSolidBrush(bg_color);
-        let old_inner = SelectObject(hdc, inner_brush as _);
-        RoundRect(
-            hdc,
-            client_rect.left + 1,
-            client_rect.top + 1,
-            client_rect.right - 1,
-            client_rect.bottom - 1,
-            inner_radius,
-            inner_radius,
-        );
-        SelectObject(hdc, old_inner);
-        DeleteObject(inner_brush as _);
     }
 
-    SetBkMode(hdc, TRANSPARENT as _);
+    // Small anti-aliased status dot on the left (emerald for Bengali, muted slate for English).
+    let dot_color = if data.is_bengali {
+        if dark {
+            0x0099_D334 // #34D399 emerald
+        } else {
+            0x0069_9605 // #059669 emerald
+        }
+    } else if dark {
+        0x008A_7A70
+    } else {
+        0x00A8_9990
+    };
+    let dot_x = 16.0 * scale;
+    let dot_y = win_h as f32 * 0.5;
+    crate::win_gfx::draw_aa_circle_bgra(px_slice, win_w, win_h, dot_x, dot_y, 3.6 * scale, dot_color);
 
-    // Primary Title (e.g. "বাংলা" or "English")
-    let font_name: Vec<u16> = if data.is_bengali {
+    SetBkMode(mem_dc, TRANSPARENT as _);
+
+    let title_font_name: Vec<u16> = if data.is_bengali {
         "Nirmala UI\0".encode_utf16().collect()
     } else {
         "Segoe UI\0".encode_utf16().collect()
     };
-    let font_size_title = (-18.0 * scale).round() as i32;
     let title_font = CreateFontW(
-        font_size_title,
+        (-13.0 * scale).round() as i32,
         0,
         0,
         0,
-        700,
+        600,
         0,
         0,
         0,
         1,
         0,
         0,
-        4, // ANTIALIASED_QUALITY
+        4,
         0,
-        font_name.as_ptr(),
+        title_font_name.as_ptr(),
     );
-    let old_font = SelectObject(hdc, title_font as _);
-
-    if data.is_bengali {
-        SetTextColor(hdc, if dark { 0x00A1E3A6 } else { 0x00699605 });
-    } else {
-        SetTextColor(hdc, if dark { 0x00F4D6CD } else { 0x002A170F });
-    }
-
-    let mut title_utf16: Vec<u16> = data.title.encode_utf16().collect();
-    let pad_x = (8.0 * scale).round() as i32;
-    let title_h = (24.0 * scale).round() as i32;
-    let pad_top = (4.0 * scale).round() as i32;
-    let mut title_rect = RECT {
-        left: client_rect.left + pad_x,
-        top: client_rect.top + pad_top,
-        right: client_rect.right - pad_x,
-        bottom: client_rect.top + pad_top + title_h,
-    };
-    DrawTextW(
-        hdc,
-        title_utf16.as_mut_ptr(),
-        title_utf16.len() as i32,
-        &mut title_rect,
-        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-    );
-
-    // Subtitle (e.g. "Avro Phonetic" or "Standard US")
     let sub_name: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
-    let font_size_sub = (-11.0 * scale).round() as i32;
     let sub_font = CreateFontW(
-        font_size_sub,
+        (-11.5 * scale).round() as i32,
         0,
         0,
         0,
@@ -473,29 +481,78 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
         1,
         0,
         0,
-        4, // ANTIALIASED_QUALITY
+        4,
         0,
         sub_name.as_ptr(),
     );
-    SelectObject(hdc, sub_font as _);
-    SetTextColor(hdc, if dark { 0x00B8A394 } else { 0x00695547 });
 
-    let mut sub_utf16: Vec<u16> = data.subtitle.encode_utf16().collect();
-    let mut sub_rect = RECT {
-        left: client_rect.left + pad_x,
-        top: title_rect.bottom,
-        right: client_rect.right - pad_x,
-        bottom: client_rect.bottom - pad_top,
+    let clean_sub = data
+        .subtitle
+        .strip_prefix("Lekhani • ")
+        .or_else(|| data.subtitle.strip_prefix("Lekhani TSF • "))
+        .unwrap_or(&data.subtitle);
+
+    let old_font = SelectObject(mem_dc, title_font as _);
+    SetTextColor(mem_dc, if dark { 0x00F5_F4F4 } else { 0x001E_1A18 });
+    let mut title_utf16: Vec<u16> = data.title.encode_utf16().collect();
+    let mut title_sz = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
+    windows_sys::Win32::Graphics::Gdi::GetTextExtentPoint32W(
+        mem_dc,
+        title_utf16.as_ptr(),
+        title_utf16.len() as i32,
+        &mut title_sz,
+    );
+    let left_x = (28.0 * scale).round() as i32;
+    let mut title_rect = RECT {
+        left: left_x,
+        top: 0,
+        right: left_x + title_sz.cx + (4.0 * scale).round() as i32,
+        bottom: win_h,
     };
     DrawTextW(
-        hdc,
-        sub_utf16.as_mut_ptr(),
-        sub_utf16.len() as i32,
-        &mut sub_rect,
-        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        mem_dc,
+        title_utf16.as_mut_ptr(),
+        title_utf16.len() as i32,
+        &mut title_rect,
+        windows_sys::Win32::Graphics::Gdi::DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
 
-    SelectObject(hdc, old_font);
+    if !clean_sub.is_empty() {
+        SelectObject(mem_dc, sub_font as _);
+        SetTextColor(mem_dc, if dark { 0x00A1_9894 } else { 0x006B_605B });
+        let combined = format!("·  {clean_sub}");
+        let mut sub_utf16: Vec<u16> = combined.encode_utf16().collect();
+        let mut sub_rect = RECT {
+            left: title_rect.right + (4.0 * scale).round() as i32,
+            top: 0,
+            right: win_w - (12.0 * scale).round() as i32,
+            bottom: win_h,
+        };
+        DrawTextW(
+            mem_dc,
+            sub_utf16.as_mut_ptr(),
+            sub_utf16.len() as i32,
+            &mut sub_rect,
+            windows_sys::Win32::Graphics::Gdi::DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+    }
+
+    SelectObject(mem_dc, old_font);
     DeleteObject(title_font as _);
     DeleteObject(sub_font as _);
+
+    let _ = windows_sys::Win32::Graphics::Gdi::BitBlt(
+        hdc,
+        0,
+        0,
+        win_w,
+        win_h,
+        mem_dc,
+        0,
+        0,
+        windows_sys::Win32::Graphics::Gdi::SRCCOPY,
+    );
+    SelectObject(mem_dc, old_bmp);
+    DeleteObject(mem_bmp as _);
+    windows_sys::Win32::Graphics::Gdi::DeleteDC(mem_dc);
 }
