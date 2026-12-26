@@ -54,12 +54,11 @@ fn get_global_resources() -> &'static RwLock<GlobalSharedResources> {
         let system_data = ConfigManager::get_system_data_dir();
         let user_ac = config_mgr.get_user_autocorrect_path();
         let user_learned = config_mgr.get_user_learned_path();
-        let stats_path = config_mgr.get_user_stats_path();
         lekhani_settings::load_session_database(&mut session_template, &system_data);
         session_template.load_user_autocorrect(&user_ac);
         session_template.load_user_learned(&user_learned);
         lekhani_settings::load_bigram_memory(&config_mgr);
-        session_template.load_stats(&stats_path);
+        // Keep per-process stats starting at 0 so delta-merge flush never doubles on-disk totals.
         config_mgr.config.apply_to_session(&mut session_template);
 
         let active_name = &config_mgr.config.general.active_layout;

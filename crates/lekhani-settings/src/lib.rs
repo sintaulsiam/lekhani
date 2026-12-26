@@ -1206,7 +1206,8 @@ pub fn init_session_from_config(
     session.load_user_autocorrect(config_mgr.get_user_autocorrect_path());
     session.load_user_learned(config_mgr.get_user_learned_path());
     load_bigram_memory(config_mgr);
-    session.load_stats(config_mgr.get_user_stats_path());
+    // Keep per-process session stats starting at 0 so `flush_learned_async` only adds
+    // new deltas onto `stats.json` (loading disk totals here caused exponential 2^N doubling!).
     config_mgr.config.apply_to_session(&mut session);
 
     if let Some(info) = layout_mgr.get_layout(layout_name) {

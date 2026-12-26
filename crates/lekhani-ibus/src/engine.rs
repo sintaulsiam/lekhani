@@ -156,12 +156,11 @@ impl LekhaniIBusEngine {
         let system_data = ConfigManager::get_system_data_dir();
         let user_ac = config_mgr.get_user_autocorrect_path();
         let user_learned = config_mgr.get_user_learned_path();
-        let stats_path = config_mgr.get_user_stats_path();
         lekhani_settings::load_session_database(&mut session, &system_data);
         session.load_user_autocorrect(&user_ac);
         session.load_user_learned(&user_learned);
         lekhani_settings::load_bigram_memory(&config_mgr);
-        session.load_stats(&stats_path);
+        // Keep per-process stats starting at 0 so delta-merge flush never doubles on-disk totals.
         config_mgr.config.apply_to_session(&mut session);
 
         // Load active layout
