@@ -903,6 +903,13 @@ impl LekhaniSettingsApp {
             }
             #[cfg(target_os = "windows")]
             Message::ToggleWindowsPreferTsf(v) => {
+                if v && !lekhani_settings::is_windows_tsf_registered() {
+                    self.status_note =
+                        "TSF is not registered — staying in Compatibility Hook".to_string();
+                    self.status_anim = 0.0;
+                    self.last_tick = None;
+                    return Task::none();
+                }
                 self.config_mgr.config.platform.windows.prefer_tsf = v;
                 self.save_and_sync();
                 self.platform_diag = detect_platform_diagnostics(&self.config_mgr.config);
