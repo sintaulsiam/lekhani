@@ -152,7 +152,7 @@ jobs:
 
       - name: Compile Release Binaries
         run: |
-          cargo build --release -p lekhani-cli -p lekhani-gui -p lekhani-ffi -p lekhani-tsf
+          cargo build --release -p lekhani-cli -p lekhani-gui -p lekhani-settings-app -p lekhani-ffi -p lekhani-tsf
 
       - name: Build Inno Setup Installer
         uses: Minionguyjpro/Inno-Setup-Action@v1.2.2
@@ -169,6 +169,7 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path "$portable/data"
           Copy-Item -Force "target/release/lekhani-gui.exe" -Destination "$portable/"
+          Copy-Item -Force "target/release/lekhani-settings.exe" -Destination "$portable/"
           Copy-Item -Force "target/release/lekhani.exe" -Destination "$portable/"
           if (Test-Path "target/release/lekhani_tsf.dll") {
             Copy-Item -Force "target/release/lekhani_tsf.dll" -Destination "$portable/"

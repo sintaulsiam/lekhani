@@ -167,10 +167,7 @@ pub fn layouts_match(a: &str, b: &str) -> bool {
     }
     let is_lps_a = na.contains("lps") || na.contains("lekhaniphonetic");
     let is_lps_b = nb.contains("lps") || nb.contains("lekhaniphonetic");
-    if is_lps_a && is_lps_b {
-        return true;
-    }
-    false
+    is_lps_a && is_lps_b
 }
 
 pub fn short_layout_label(name: &str) -> String {

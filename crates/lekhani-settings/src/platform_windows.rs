@@ -49,13 +49,17 @@ pub const WINDOWS_SHARED_STATE_NAME: &str = "Local\\LekhaniSharedStateV1\0";
 pub const WINDOWS_SHARED_STATE_NAME: &str = "Local\\LekhaniDevSharedStateV1\0";
 
 #[cfg(not(debug_assertions))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub const WINDOWS_TSF_CLSID_STR: &str = "{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}";
 #[cfg(debug_assertions)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub const WINDOWS_TSF_CLSID_STR: &str = "{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}";
 
 #[cfg(not(debug_assertions))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub const WINDOWS_TSF_PROFILE_GUID_STR: &str = "{9B24D980-A4D2-475C-9A81-A6B4628DF801}";
 #[cfg(debug_assertions)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub const WINDOWS_TSF_PROFILE_GUID_STR: &str = "{9B24D981-A4D2-475C-9A81-A6B4628DF801}";
 pub const SHARED_STATE_SOURCE_GUI: u32 = 1;
 pub const SHARED_STATE_SOURCE_TSF: u32 = 2;
