@@ -1631,6 +1631,9 @@ impl LekhaniSettingsApp {
                             Message::ToggleShowOsd,
                         ),
                         per_app_row,
+                        text(format!("Input engine: {}", self.platform_diag.active_ime))
+                            .size(11)
+                            .color(muted),
                     ]
                     .spacing(10);
                     win_col.into()

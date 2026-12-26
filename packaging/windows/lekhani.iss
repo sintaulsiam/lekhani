@@ -45,7 +45,6 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "autostart"; Description: "Automatically launch Lekhani when Windows starts"; GroupDescription: "Startup Options:"
 
 [Files]
 Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -70,8 +69,6 @@ Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Lekhani.IME"; ValueType: st
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Lekhani.IME"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\data\icons\lekhani.ico"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Lekhani.Settings"; ValueType: string; ValueName: "DisplayName"; ValueData: "{#MyAppName} Settings"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Lekhani.Settings"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\data\icons\lekhani.ico"; Flags: uninsdeletekey
-; Autostart on Windows Login if user checked the task
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"""; Tasks: autostart; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent runasoriginaluser
