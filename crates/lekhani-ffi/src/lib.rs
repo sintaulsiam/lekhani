@@ -1101,7 +1101,9 @@ mod tests {
 
         let mut seed: u64 = 0x517C_C1B7_2722_0A95;
         let mut next_u32 = || {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             (seed >> 32) as u32
         };
 

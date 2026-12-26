@@ -1132,7 +1132,10 @@ unsafe fn collapse_and_select_end(ctx: *mut c_void, ec: TfEditCookie, range: *mu
     let _ = ((*ctx_vtbl).SetSelection)(ctx, ec, 1, &sel);
 }
 
-unsafe fn normalize_rect_to_physical_dpi(hwnd: windows_sys::Win32::Foundation::HWND, rc: &mut RECT) -> f32 {
+unsafe fn normalize_rect_to_physical_dpi(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    rc: &mut RECT,
+) -> f32 {
     use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 
@@ -1148,10 +1151,8 @@ unsafe fn normalize_rect_to_physical_dpi(hwnd: windows_sys::Win32::Foundation::H
             user32,
             c"LogicalToPhysicalPointForPerMonitorDPI".as_ptr() as *const u8,
         ) {
-            type L2PFn = unsafe extern "system" fn(
-                windows_sys::Win32::Foundation::HWND,
-                *mut POINT,
-            ) -> BOOL;
+            type L2PFn =
+                unsafe extern "system" fn(windows_sys::Win32::Foundation::HWND, *mut POINT) -> BOOL;
             let l2p: L2PFn = std::mem::transmute(p_l2p);
             let mut tl = POINT {
                 x: rc.left,

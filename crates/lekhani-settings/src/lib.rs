@@ -16,13 +16,13 @@ pub use platform_linux::{
 };
 pub use platform_windows::{
     ensure_user_tsf_profile_enabled, is_windows_autostart_enabled,
-    is_windows_per_app_input_method_enabled,
-    is_windows_service_running, is_windows_tsf_registered, open_windows_keyboard_settings,
-    read_shared_ime_state, set_windows_autostart, start_windows_service, stop_windows_service,
-    take_settings_tab_request, write_settings_tab_request, write_shared_ime_state,
-    SharedImeStateSnapshot, TsfIpcMessage, SHARED_STATE_SOURCE_GUI, SHARED_STATE_SOURCE_TSF,
-    WINDOWS_GUI_EXIT_EVENT, WINDOWS_GUI_MUTEX, WINDOWS_SETTINGS_MUTEX, WINDOWS_SETTINGS_WAKE_EVENT,
-    WINDOWS_SETTINGS_WINDOW_TITLE, WINDOWS_TSF_IPC_MAGIC, WINDOWS_TSF_IPC_WINDOW,
+    is_windows_per_app_input_method_enabled, is_windows_service_running, is_windows_tsf_registered,
+    open_windows_keyboard_settings, read_shared_ime_state, set_windows_autostart,
+    start_windows_service, stop_windows_service, take_settings_tab_request,
+    write_settings_tab_request, write_shared_ime_state, SharedImeStateSnapshot, TsfIpcMessage,
+    SHARED_STATE_SOURCE_GUI, SHARED_STATE_SOURCE_TSF, WINDOWS_GUI_EXIT_EVENT, WINDOWS_GUI_MUTEX,
+    WINDOWS_SETTINGS_MUTEX, WINDOWS_SETTINGS_WAKE_EVENT, WINDOWS_SETTINGS_WINDOW_TITLE,
+    WINDOWS_TSF_IPC_MAGIC, WINDOWS_TSF_IPC_WINDOW,
 };
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
