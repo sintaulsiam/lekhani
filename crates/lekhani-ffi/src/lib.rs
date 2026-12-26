@@ -221,34 +221,7 @@ pub extern "C" fn lekhani_engine_free(ctx: *mut LekhaniEngineContext) {
     if !ctx.is_null() {
         unsafe {
             let engine = &mut *ctx;
-            let is_dirty = engine
-                .session
-                .phonetic
-                .suggestion_engine
-                .database
-                .learner
-                .read()
-                .map(|l| l.dirty)
-                .unwrap_or(false);
-            let user_learned = engine.config_mgr.get_user_learned_path();
-            let stats_path = engine.config_mgr.get_user_stats_path();
-            let stats_clone = engine.session.get_stats();
-            let learner_arc = engine
-                .session
-                .phonetic
-                .suggestion_engine
-                .database
-                .learner
-                .clone();
-            std::thread::spawn(move || {
-                let _ = stats_clone.save_to_path(&stats_path);
-                if is_dirty {
-                    if let Ok(mut l) = learner_arc.write() {
-                        let _ = l.save_to_path(&user_learned);
-                    }
-                }
-                lekhani_settings::save_bigram_memory_if_dirty(&user_learned);
-            });
+            lekhani_settings::flush_learned_async(&engine.session, &engine.config_mgr);
             drop(Box::from_raw(ctx));
         }
     }
