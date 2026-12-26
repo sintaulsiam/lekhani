@@ -94,7 +94,8 @@ pub unsafe fn register_server(hmodule: *mut c_void) -> HRESULT {
 
     // Register TSF Language Profile (visible in Win+Space & Language Bar)
     let profile_desc: Vec<u16> = format!("{LEKHANI_PROFILE_DESC}\0").encode_utf16().collect();
-    let icon_path: Vec<u16> = module_path[..len as usize].to_vec();
+    let mut icon_path: Vec<u16> = module_path[..len as usize].to_vec();
+    icon_path.push(0);
     let mut profiles: *mut c_void = ptr::null_mut();
     let hr_prof = CoCreateInstance(
         &CLSID_TF_InputProcessorProfiles,
@@ -115,7 +116,7 @@ pub unsafe fn register_server(hmodule: *mut c_void) -> HRESULT {
             profile_desc.as_ptr(),
             (profile_desc.len() - 1) as u32,
             icon_path.as_ptr(),
-            icon_path.len() as u32,
+            (icon_path.len() - 1) as u32,
             0,
         );
         let _ = ((*vtbl).EnableLanguageProfile)(
