@@ -95,6 +95,7 @@ unsafe fn wake_topbar_opacity(hwnd: HWND) {
 const SVG_LOGO: &[u8] = include_bytes!("../../../data/icons/lekhani-micro.svg");
 const SVG_CHEVRON: &[u8] = include_bytes!("../../../data/icons/ui/chevron_down.svg");
 const SVG_SPARKLES: &[u8] = include_bytes!("../../../data/icons/ui/sparkles.svg");
+const SVG_SPARKLES_OFF: &[u8] = include_bytes!("../../../data/icons/ui/sparkles_off.svg");
 const SVG_KEYBOARD: &[u8] = include_bytes!("../../../data/icons/ui/keyboard.svg");
 const SVG_SETTINGS: &[u8] = include_bytes!("../../../data/icons/ui/settings.svg");
 const SVG_MINIMIZE: &[u8] = include_bytes!("../../../data/icons/ui/minimize.svg");
@@ -110,6 +111,7 @@ enum SvgIcon {
     Settings = 5,
     Minimize = 6,
     Close = 7,
+    SparklesOff = 8,
 }
 
 impl SvgIcon {
@@ -118,6 +120,7 @@ impl SvgIcon {
             SvgIcon::Logo => SVG_LOGO,
             SvgIcon::Chevron => SVG_CHEVRON,
             SvgIcon::Sparkles => SVG_SPARKLES,
+            SvgIcon::SparklesOff => SVG_SPARKLES_OFF,
             SvgIcon::Keyboard => SVG_KEYBOARD,
             SvgIcon::Settings => SVG_SETTINGS,
             SvgIcon::Minimize => SVG_MINIMIZE,
@@ -1531,8 +1534,8 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         draw_round_box(rects.layout, hover_bg, None);
     }
 
-    // Smart AI pill — neutral monochrome active state (no leftover green border)
-    if !state.classic_mode {
+    // Smart AI pill — quiet default (unboxed) when ON; highlight only when disabled (Classic Mode)
+    if state.classic_mode {
         let fill = if state.hover == TopbarZone::Ai {
             if dark {
                 0x0040_3D3C
@@ -1732,20 +1735,20 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         }),
     );
 
-    // 4. Smart AI (Sparkles SVG, 14x14px for optical balance inside the 26px pill)
+    // 4. Smart AI (Sparkles SVG unboxed when ON; SparklesOff with diagonal slash when Classic/OFF)
     let ico_sz = s(16.0);
     let ai_ico_sz = s(14.0);
-    let ai_tint = if !state.classic_mode {
-        accent_blue
+    let (ai_icon, ai_tint) = if state.classic_mode {
+        (SvgIcon::SparklesOff, accent_blue)
     } else if state.hover == TopbarZone::Ai {
-        text_primary
+        (SvgIcon::Sparkles, text_primary)
     } else {
-        icon_muted
+        (SvgIcon::Sparkles, icon_muted)
     };
     center_composite(
         dst_slice,
         rects.ai,
-        SvgIcon::Sparkles,
+        ai_icon,
         ai_ico_sz,
         ai_ico_sz,
         Some(ai_tint),
