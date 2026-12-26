@@ -233,10 +233,31 @@ impl LekhaniSettingsApp {
                             .size(12)
                             .color(muted)
                             .width(Length::Fill),
-                        button(text("Refresh").size(11))
-                            .padding([4, 10])
-                            .style(theme::pill_button_style(dark, false))
-                            .on_press(Message::RefreshStats),
+                        if self.confirm_reset_stats {
+                            row![
+                                button(text("Cancel").size(11))
+                                    .padding([4, 8])
+                                    .style(theme::pill_button_style(dark, false))
+                                    .on_press(Message::CancelDangerConfirm),
+                                button(text("Confirm Reset").size(11))
+                                    .padding([4, 10])
+                                    .style(theme::danger_button_style(dark))
+                                    .on_press(Message::ResetStats),
+                            ]
+                            .spacing(6)
+                        } else {
+                            row![
+                                button(text("Reset Stats").size(11))
+                                    .padding([4, 10])
+                                    .style(theme::pill_button_style(dark, false))
+                                    .on_press(Message::RequestResetStats),
+                                button(text("Refresh").size(11))
+                                    .padding([4, 10])
+                                    .style(theme::pill_button_style(dark, false))
+                                    .on_press(Message::RefreshStats),
+                            ]
+                            .spacing(6)
+                        },
                     ]
                     .align_y(Alignment::Center),
                     row![

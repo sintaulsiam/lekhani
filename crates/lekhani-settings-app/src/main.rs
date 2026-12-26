@@ -217,6 +217,8 @@ enum Message {
     RemoveDictEntry(String),
     RemoveLearnedWord(String),
     RefreshStats,
+    RequestResetStats,
+    ResetStats,
     BijoyInputChanged(String),
     ConvertUnicodeToBijoy,
     ConvertBijoyToUnicode,
@@ -339,6 +341,7 @@ struct LekhaniSettingsApp {
     pub viewer_layout: String,
     pub viewer_mode: i32,
     pub confirm_reset_memory: bool,
+    pub confirm_reset_stats: bool,
     pub confirm_restore_defaults: bool,
     pub confirm_reset_prefs: bool,
     pub confirm_clear_dict: bool,
@@ -524,6 +527,7 @@ impl LekhaniSettingsApp {
                 viewer_layout,
                 viewer_mode: 0,
                 confirm_reset_memory: false,
+                confirm_reset_stats: false,
                 confirm_restore_defaults: false,
                 confirm_reset_prefs: false,
                 confirm_clear_dict: false,
@@ -1120,9 +1124,24 @@ impl LekhaniSettingsApp {
             }
             Message::CancelDangerConfirm => {
                 self.confirm_reset_memory = false;
+                self.confirm_reset_stats = false;
                 self.confirm_restore_defaults = false;
                 self.confirm_reset_prefs = false;
                 self.confirm_clear_dict = false;
+            }
+            Message::RequestResetStats => {
+                self.confirm_reset_stats = true;
+                self.confirm_reset_memory = false;
+                self.confirm_restore_defaults = false;
+                self.confirm_reset_prefs = false;
+                self.confirm_clear_dict = false;
+            }
+            Message::ResetStats => {
+                self.confirm_reset_stats = false;
+                let stats_path = self.config_mgr.get_user_stats_path();
+                let _ = std::fs::remove_file(&stats_path);
+                self.reload_insights_snapshot();
+                self.status_note = "Typing stats reset (learned words kept)".to_string();
             }
             Message::OpenUrl(url) => {
                 #[cfg(target_os = "linux")]
