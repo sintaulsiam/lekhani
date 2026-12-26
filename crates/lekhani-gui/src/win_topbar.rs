@@ -15,8 +15,8 @@ use windows_sys::Win32::Graphics::Gdi::{
     CreateRoundRectRgn, CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect,
     GdiFlush, GetDC, GetMonitorInfoW, GetTextExtentPoint32W, InvalidateRect, MonitorFromPoint,
     ReleaseDC, RoundRect, SelectObject, SetBkMode, SetTextColor, SetWindowRgn, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CENTER, DT_LEFT, DT_RIGHT, DT_SINGLELINE,
-    DT_VCENTER, HBITMAP, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
+    DT_SINGLELINE, DT_VCENTER, HBITMAP, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
     PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -1854,8 +1854,7 @@ unsafe fn paint_dropdown(hwnd: HWND, hdc: HDC) {
     let sep_color = if dark { 0x0034_2E2E } else { 0x00EC_E8E6 };
     let header_color = if dark { 0x009E_9494 } else { 0x007A_706A };
     let item_text = if dark { 0x00F4_F2F2 } else { 0x0021_1D1A };
-    let active_bg = if dark { 0x002B_3019 } else { 0x00F2_FBEC };
-    let active_fg = if dark { 0x0099_D334 } else { 0x0069_9605 };
+    let check_fg = if dark { 0x00E4_E2E0 } else { 0x0027_2524 };
     let hover_bg = if dark { 0x0036_2E2E } else { 0x00EF_ECEA };
     let danger_bg = if dark { 0x002B_203E } else { 0x00E2_E2FC };
     let danger_fg = 0x0044_44EF;
@@ -1993,8 +1992,6 @@ unsafe fn paint_dropdown(hwnd: HWND, hdc: HDC) {
         let hovered = dd.hover_idx == Some(idx);
         let row_bg = if hovered && item.is_danger {
             Some(danger_bg)
-        } else if item.checked {
-            Some(active_bg)
         } else if hovered {
             Some(hover_bg)
         } else {
@@ -2017,8 +2014,6 @@ unsafe fn paint_dropdown(hwnd: HWND, hdc: HDC) {
 
         let fg = if hovered && item.is_danger {
             danger_fg
-        } else if item.checked {
-            active_fg
         } else if hovered {
             if dark {
                 0x00FC_FAF8
@@ -2029,14 +2024,7 @@ unsafe fn paint_dropdown(hwnd: HWND, hdc: HDC) {
             item_text
         };
 
-        SelectObject(
-            mem_dc,
-            if item.checked {
-                bold_font as _
-            } else {
-                reg_font as _
-            },
-        );
+        SelectObject(mem_dc, reg_font as _);
         SetTextColor(mem_dc, fg);
         let mut txt_rc = RECT {
             left: item.rect.left + s(10.0),
@@ -2050,10 +2038,12 @@ unsafe fn paint_dropdown(hwnd: HWND, hdc: HDC) {
             label_w.as_mut_ptr(),
             -1,
             &mut txt_rc,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
 
         if item.checked {
+            SelectObject(mem_dc, bold_font as _);
+            SetTextColor(mem_dc, check_fg);
             let mut chk_rc = RECT {
                 left: item.rect.right - s(22.0),
                 top: item.rect.top,
