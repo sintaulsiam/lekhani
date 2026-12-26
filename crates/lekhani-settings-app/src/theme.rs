@@ -6,16 +6,16 @@ pub fn build_theme(dark: bool) -> Theme {
         iced::theme::Palette {
             background: Color::from_rgb8(0x0D, 0x10, 0x15),
             text: Color::from_rgb8(0xEC, 0xEF, 0xF4),
-            primary: Color::from_rgb8(0x10, 0xB9, 0x81),
-            success: Color::from_rgb8(0x10, 0xB9, 0x81),
+            primary: Color::from_rgb8(0x12, 0xA1, 0x73),
+            success: Color::from_rgb8(0x12, 0xA1, 0x73),
             danger: Color::from_rgb8(0xEF, 0x44, 0x44),
         }
     } else {
         iced::theme::Palette {
             background: Color::from_rgb8(0xF4, 0xF5, 0xF7),
             text: Color::from_rgb8(0x0F, 0x17, 0x2A),
-            primary: Color::from_rgb8(0x05, 0x96, 0x69),
-            success: Color::from_rgb8(0x05, 0x96, 0x69),
+            primary: Color::from_rgb8(0x0A, 0x87, 0x5E),
+            success: Color::from_rgb8(0x0A, 0x87, 0x5E),
             danger: Color::from_rgb8(0xDC, 0x26, 0x26),
         }
     };
@@ -31,14 +31,14 @@ pub fn build_theme(dark: bool) -> Theme {
 }
 
 pub fn accent() -> Color {
-    Color::from_rgb8(0x10, 0xB9, 0x81)
+    Color::from_rgb8(0x12, 0xA1, 0x73)
 }
 
 pub fn accent_for_theme(dark: bool) -> Color {
     if dark {
-        Color::from_rgb8(0x10, 0xB9, 0x81)
+        Color::from_rgb8(0x12, 0xA1, 0x73)
     } else {
-        Color::from_rgb8(0x05, 0x96, 0x69)
+        Color::from_rgb8(0x0A, 0x87, 0x5E)
     }
 }
 

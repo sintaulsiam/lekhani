@@ -1447,17 +1447,17 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
     let icon_muted = if dark { 0x00B2_A6A6 } else { 0x0061_5955 };
     let grip_col = if state.hover == TopbarZone::Grip || state.dragging {
         if dark {
-            0x0099_D334 // #34D399 emerald
+            0x00D4_D2D0
         } else {
-            0x0069_9605 // #059669 emerald
+            0x004A_4846
         }
     } else if dark {
         0x006E_6464
     } else {
         0x00A6_9E99
     };
-    let accent_blue = if dark { 0x0099_D334 } else { 0x0069_9605 };
-    let ai_bg = if dark { 0x002B_3019 } else { 0x00F2_FBEC };
+    let accent_blue = if dark { 0x00E4_E2E0 } else { 0x0027_2524 };
+    let ai_bg = if dark { 0x0033_3030 } else { 0x00EC_EAEA };
 
     let s = |v: f32| (v * scale).round() as i32;
     let inner_r = 6.0 * scale;
@@ -1503,12 +1503,12 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         draw_round_box(rects.logo, hover_bg, None);
     }
 
-    // Mode pill (বা / EN)
+    // Mode pill (বা / EN) — calm refined emerald when active (no neon glare).
     let mode_fill = if state.is_bengali {
         if state.hover == TopbarZone::Mode {
-            0x0092_C720
+            0x006E_941C
         } else {
-            0x0081_B910 // #10B981 Emerald
+            0x005D_8015 // Calm deep emerald #15805D
         }
     } else if state.hover == TopbarZone::Mode {
         hover_bg
