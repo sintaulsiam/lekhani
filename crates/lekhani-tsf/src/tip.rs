@@ -6,7 +6,7 @@
 #![cfg(windows)]
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use windows_sys::core::{GUID, HRESULT};
@@ -1062,6 +1062,7 @@ enum EditSessionKind {
 struct LekhaniEditSession {
     vtbl: *const ITfEditSessionVtbl,
     ref_count: AtomicU32,
+    alive: AtomicBool,
     context: *mut c_void,
     comp_sink: *mut c_void,
     comp_ptr: *mut *mut c_void,
@@ -1239,7 +1240,7 @@ unsafe fn read_surrounding_in_session(context: *mut c_void, ec: TfEditCookie) ->
 
 unsafe extern "system" fn edit_session_do(this: *mut c_void, ec: TfEditCookie) -> HRESULT {
     let es = &*(this as *mut LekhaniEditSession);
-    if es.context.is_null() {
+    if !es.alive.load(Ordering::Acquire) || es.context.is_null() {
         return S_OK;
     }
     let comp_slot = es.comp_ptr;
@@ -1358,11 +1359,11 @@ unsafe extern "system" fn edit_session_do(this: *mut c_void, ec: TfEditCookie) -
                     }
                     ((*r_vtbl).parent.Release)(comp_range);
                 }
-                let _ = ((*c_vtbl).EndComposition)(active_comp, ec);
-                ((*c_vtbl).parent.Release)(active_comp);
                 if !comp_slot.is_null() {
                     *comp_slot = std::ptr::null_mut();
                 }
+                let _ = ((*c_vtbl).EndComposition)(active_comp, ec);
+                ((*c_vtbl).parent.Release)(active_comp);
             } else {
                 insert_at_selection(es.context, ec, &es.text_utf16);
             }
@@ -1501,6 +1502,7 @@ unsafe fn run_edit_session(
     let es = Box::into_raw(Box::new(LekhaniEditSession {
         vtbl: &EDIT_SESSION_VTBL,
         ref_count: AtomicU32::new(1),
+        alive: AtomicBool::new(true),
         context: pic,
         comp_sink,
         comp_ptr,
@@ -1520,6 +1522,7 @@ unsafe fn run_edit_session(
     };
     let _ =
         ((*ctx_vtbl).RequestEditSession)(pic, client_id, es as *mut c_void, flags, &mut hr_session);
+    (*es).alive.store(false, Ordering::Release);
     edit_session_release(es as *mut c_void);
     anchor
 }
@@ -1532,6 +1535,7 @@ unsafe fn tsf_read_surrounding(pic: *mut c_void, client_id: TfClientId) -> Optio
     let es = Box::into_raw(Box::new(LekhaniEditSession {
         vtbl: &EDIT_SESSION_VTBL,
         ref_count: AtomicU32::new(1),
+        alive: AtomicBool::new(true),
         context: pic,
         comp_sink: std::ptr::null_mut(),
         comp_ptr: std::ptr::null_mut(),
@@ -1550,6 +1554,7 @@ unsafe fn tsf_read_surrounding(pic: *mut c_void, client_id: TfClientId) -> Optio
         TF_ES_SYNC | TF_ES_READ,
         &mut hr_session,
     );
+    (*es).alive.store(false, Ordering::Release);
     edit_session_release(es as *mut c_void);
     surrounding
 }
@@ -1567,6 +1572,7 @@ unsafe fn tsf_replace_suffix(
     let es = Box::into_raw(Box::new(LekhaniEditSession {
         vtbl: &EDIT_SESSION_VTBL,
         ref_count: AtomicU32::new(1),
+        alive: AtomicBool::new(true),
         context: pic,
         comp_sink: std::ptr::null_mut(),
         comp_ptr: std::ptr::null_mut(),
@@ -1585,6 +1591,7 @@ unsafe fn tsf_replace_suffix(
         TF_ES_SYNC | TF_ES_READWRITE,
         &mut hr_session,
     );
+    (*es).alive.store(false, Ordering::Release);
     edit_session_release(es as *mut c_void);
 }
 
@@ -1621,6 +1628,7 @@ unsafe fn tsf_commit_text_and_read(
     let es = Box::into_raw(Box::new(LekhaniEditSession {
         vtbl: &EDIT_SESSION_VTBL,
         ref_count: AtomicU32::new(1),
+        alive: AtomicBool::new(true),
         context: pic,
         comp_sink: std::ptr::null_mut(),
         comp_ptr,
@@ -1643,6 +1651,7 @@ unsafe fn tsf_commit_text_and_read(
         TF_ES_SYNC | TF_ES_READWRITE,
         &mut hr_session,
     );
+    (*es).alive.store(false, Ordering::Release);
     edit_session_release(es as *mut c_void);
     (anchor, surrounding)
 }
@@ -2268,17 +2277,18 @@ unsafe extern "system" fn comp_sink_on_composition_terminated(
     let offset = std::mem::offset_of!(LekhaniTextInputProcessor, lp_comp_sink_vtbl);
     let base = (this as *mut u8).sub(offset) as *mut LekhaniTextInputProcessor;
     let mut cleared = false;
-    {
-        let mut inner = (*base).inner.lock().unwrap_or_else(|e| e.into_inner());
+    if let Ok(mut inner) = (*base).inner.try_lock() {
         if !inner.active_composition.is_null()
             && (p_composition.is_null() || p_composition == inner.active_composition)
         {
-            let c_vtbl = *(inner.active_composition as *const *const IUnknownVtbl);
-            ((*c_vtbl).Release)(inner.active_composition);
+            let comp = inner.active_composition;
             inner.active_composition = std::ptr::null_mut();
             inner.last_anchor = None;
             inner.session.clear_context();
             cleared = true;
+            drop(inner);
+            let c_vtbl = *(comp as *const *const IUnknownVtbl);
+            ((*c_vtbl).Release)(comp);
         }
     }
     if cleared {
