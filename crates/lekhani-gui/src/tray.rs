@@ -146,7 +146,7 @@ impl LekhaniDbusMenu {
         _property_names: Vec<String>,
     ) -> (u32, MenuItemTuple) {
         let rev = self.revision.load(std::sync::atomic::Ordering::Relaxed);
-        let layout = self.active_layout.read().unwrap().clone();
+        let layout = self.active_layout.read().unwrap_or_else(|e| e.into_inner()).clone();
         (rev, build_menu_item(parent_id, &layout))
     }
 
@@ -155,7 +155,7 @@ impl LekhaniDbusMenu {
         ids: Vec<i32>,
         _property_names: Vec<String>,
     ) -> Vec<(i32, HashMap<String, OwnedValue>)> {
-        let layout = self.active_layout.read().unwrap().clone();
+        let layout = self.active_layout.read().unwrap_or_else(|e| e.into_inner()).clone();
         ids.into_iter()
             .map(|id| {
                 let (_, props, _) = build_menu_item(id, &layout);
@@ -165,7 +165,7 @@ impl LekhaniDbusMenu {
     }
 
     fn get_property(&self, id: i32, name: &str) -> zbus::fdo::Result<OwnedValue> {
-        let layout = self.active_layout.read().unwrap().clone();
+        let layout = self.active_layout.read().unwrap_or_else(|e| e.into_inner()).clone();
         let (_, mut props, _) = build_menu_item(id, &layout);
         props
             .remove(name)
@@ -230,7 +230,7 @@ impl LekhaniTray {
 
     #[zbus(property)]
     fn title(&self) -> String {
-        let layout = self.active_layout.read().unwrap();
+        let layout = self.active_layout.read().unwrap_or_else(|e| e.into_inner());
         format!("Lekhani ({})", *layout)
     }
 
@@ -291,7 +291,7 @@ impl LekhaniTray {
     #[allow(clippy::type_complexity)]
     #[zbus(property)]
     fn tool_tip(&self) -> ToolTipData {
-        let layout = self.active_layout.read().unwrap();
+        let layout = self.active_layout.read().unwrap_or_else(|e| e.into_inner());
         (
             "lekhani".to_string(),
             Vec::new(),
