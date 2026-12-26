@@ -1132,6 +1132,54 @@ unsafe fn collapse_and_select_end(ctx: *mut c_void, ec: TfEditCookie, range: *mu
     let _ = ((*ctx_vtbl).SetSelection)(ctx, ec, 1, &sel);
 }
 
+unsafe fn normalize_rect_to_physical_dpi(hwnd: windows_sys::Win32::Foundation::HWND, rc: &mut RECT) -> f32 {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+
+    let mut scale = 1.0_f32;
+    if hwnd == 0 as _ {
+        return scale;
+    }
+
+    let user32_name: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+    let user32 = GetModuleHandleW(user32_name.as_ptr());
+    if !user32.is_null() {
+        if let Some(p_l2p) = GetProcAddress(
+            user32,
+            c"LogicalToPhysicalPointForPerMonitorDPI".as_ptr() as *const u8,
+        ) {
+            type L2PFn = unsafe extern "system" fn(
+                windows_sys::Win32::Foundation::HWND,
+                *mut POINT,
+            ) -> BOOL;
+            let l2p: L2PFn = std::mem::transmute(p_l2p);
+            let mut tl = POINT {
+                x: rc.left,
+                y: rc.top,
+            };
+            let mut br = POINT {
+                x: rc.right,
+                y: rc.bottom,
+            };
+            if l2p(hwnd, &mut tl) != 0 && l2p(hwnd, &mut br) != 0 {
+                rc.left = tl.x;
+                rc.top = tl.y;
+                rc.right = br.x;
+                rc.bottom = br.y;
+            }
+        }
+        if let Some(p_dpi) = GetProcAddress(user32, c"GetDpiForWindow".as_ptr() as *const u8) {
+            type GetDpiFn = unsafe extern "system" fn(windows_sys::Win32::Foundation::HWND) -> u32;
+            let get_dpi: GetDpiFn = std::mem::transmute(p_dpi);
+            let dpi = get_dpi(hwnd);
+            if dpi > 0 {
+                scale = (dpi as f32 / 96.0).max(1.0);
+            }
+        }
+    }
+    scale
+}
+
 unsafe fn query_range_ext(
     ctx: *mut c_void,
     ec: TfEditCookie,
@@ -1154,15 +1202,24 @@ unsafe fn query_range_ext(
     };
     let mut clipped: BOOL = 0;
     let hr = ((*view_vtbl).GetTextExt)(view, ec, range, &mut rc, &mut clipped);
+    let mut view_hwnd: windows_sys::Win32::Foundation::HWND = 0 as _;
+    let _ = ((*view_vtbl).GetWnd)(view, &mut view_hwnd);
     ((*view_vtbl).parent.Release)(view);
     if hr == S_OK && rc.right >= rc.left && rc.bottom >= rc.top && (rc.left != 0 || rc.top != 0) {
+        let scale = normalize_rect_to_physical_dpi(view_hwnd, &mut rc);
         let h = rc.bottom - rc.top;
         // CUAS / IMM32 bridges (e.g. Qt) can return a 0-height point rect from CFS_POINT,
-        // or fall back to an entire multi-line box (> 96px). Normalize 0-height points to a single line.
-        if h > 96 {
+        // or fall back to an entire multi-line box. Scale thresholds to the host view's DPI.
+        let max_line_h = (96.0 * scale).round() as i32;
+        if h > max_line_h {
             return None;
         }
-        let bottom = if h == 0 { rc.top + 22 } else { rc.bottom };
+        let default_h = (22.0 * scale).round() as i32;
+        let bottom = if h == 0 {
+            rc.top + default_h
+        } else {
+            rc.bottom
+        };
         Some([rc.left, rc.top, rc.right.max(rc.left + 2), bottom])
     } else {
         None
