@@ -9,7 +9,7 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM}
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateRoundRectRgn, CreateSolidBrush, DeleteObject, DrawTextW,
     EndPaint, FillRect, GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MonitorFromWindow,
-    RoundRect, SelectObject, SetBkMode, SetTextColor, SetWindowRgn, DT_CENTER, DT_SINGLELINE,
+    SelectObject, SetBkMode, SetTextColor, SetWindowRgn, DT_SINGLELINE,
     DT_VCENTER, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, PAINTSTRUCT,
     TRANSPARENT,
 };
@@ -230,8 +230,8 @@ unsafe fn perform_osd_show(hwnd: HWND) {
         .or_else(|| sub_text.strip_prefix("Lekhani TSF • "))
         .unwrap_or(&sub_text);
     let est_chars = title_text.chars().count() + clean_sub.chars().count();
-    let width = ((72.0 + est_chars as f32 * 6.8).clamp(150.0, 320.0) * scale).round() as i32;
-    let height = (36.0 * scale).round() as i32;
+    let width = ((92.0 + est_chars as f32 * 6.8).clamp(164.0, 340.0) * scale).round() as i32;
+    let height = (40.0 * scale).round() as i32;
 
     // Target the active monitor where the foreground window is located
     let fg_hwnd = GetForegroundWindow();
@@ -429,23 +429,84 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
         );
     }
 
-    // Small anti-aliased status dot on the left (emerald for Bengali, muted slate for English).
-    let dot_color = if data.is_bengali {
+    // Compact anti-aliased mini badge on the left (matches Topbar pill: বা / EN).
+    let badge_w = (26.0 * scale).round() as i32;
+    let badge_h = (22.0 * scale).round() as i32;
+    let badge_x = (9.0 * scale).round() as i32;
+    let badge_y = (win_h - badge_h) / 2;
+    let badge_rect = RECT {
+        left: badge_x,
+        top: badge_y,
+        right: badge_x + badge_w,
+        bottom: badge_y + badge_h,
+    };
+    let badge_bg = if data.is_bengali {
         if dark {
-            0x0099_D334 // #34D399 emerald
+            0x006A_9610 // Calm emerald #10966A (matches Topbar & Candidate strip)
         } else {
-            0x0069_9605 // #059669 emerald
+            0x0069_9605 // #059669
         }
     } else if dark {
-        0x008A_7A70
+        0x0039_2E2A
     } else {
-        0x00A8_9990
+        0x00F0_EAE6
     };
-    let dot_x = 16.0 * scale;
-    let dot_y = win_h as f32 * 0.5;
-    crate::win_gfx::draw_aa_circle_bgra(px_slice, win_w, win_h, dot_x, dot_y, 3.6 * scale, dot_color);
+    crate::win_gfx::draw_aa_round_rect_bgra(
+        px_slice,
+        win_w,
+        win_h,
+        badge_rect,
+        5.0 * scale,
+        Some(badge_bg),
+        None,
+        0.0,
+    );
 
     SetBkMode(mem_dc, TRANSPARENT as _);
+
+    let badge_font_name: Vec<u16> = if data.is_bengali {
+        "Nirmala UI\0".encode_utf16().collect()
+    } else {
+        "Segoe UI\0".encode_utf16().collect()
+    };
+    let badge_font = CreateFontW(
+        (-11.0 * scale).round() as i32,
+        0,
+        0,
+        0,
+        700,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        4,
+        0,
+        badge_font_name.as_ptr(),
+    );
+    let old_font = SelectObject(mem_dc, badge_font as _);
+    SetTextColor(
+        mem_dc,
+        if data.is_bengali {
+            0x00FF_FFFF
+        } else if dark {
+            0x00E8_E4E2
+        } else {
+            0x002A_221E
+        },
+    );
+    let mut badge_utf16: Vec<u16> = if data.is_bengali { "বা" } else { "EN" }
+        .encode_utf16()
+        .collect();
+    let mut badge_draw = badge_rect;
+    DrawTextW(
+        mem_dc,
+        badge_utf16.as_mut_ptr(),
+        badge_utf16.len() as i32,
+        &mut badge_draw,
+        windows_sys::Win32::Graphics::Gdi::DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+    );
 
     let title_font_name: Vec<u16> = if data.is_bengali {
         "Nirmala UI\0".encode_utf16().collect()
@@ -492,7 +553,7 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
         .or_else(|| data.subtitle.strip_prefix("Lekhani TSF • "))
         .unwrap_or(&data.subtitle);
 
-    let old_font = SelectObject(mem_dc, title_font as _);
+    SelectObject(mem_dc, title_font as _);
     SetTextColor(mem_dc, if dark { 0x00F5_F4F4 } else { 0x001E_1A18 });
     let mut title_utf16: Vec<u16> = data.title.encode_utf16().collect();
     let mut title_sz = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
@@ -502,7 +563,7 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
         title_utf16.len() as i32,
         &mut title_sz,
     );
-    let left_x = (28.0 * scale).round() as i32;
+    let left_x = badge_rect.right + (9.0 * scale).round() as i32;
     let mut title_rect = RECT {
         left: left_x,
         top: 0,
@@ -538,6 +599,7 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
     }
 
     SelectObject(mem_dc, old_font);
+    DeleteObject(badge_font as _);
     DeleteObject(title_font as _);
     DeleteObject(sub_font as _);
 
