@@ -251,6 +251,39 @@ impl LekhaniSettingsApp {
                 col = col.push(settings_group(dark, learned_items));
             }
         }
+
+        if !self.observing_words.is_empty() {
+            let threshold = self.auto_learn_threshold.max(1);
+            col = col.push(crate::widgets::section_label(
+                dark,
+                "Observing (Pending Auto-Learn)",
+            ));
+            let mut obs_items: Vec<Element<'_, Message>> = self
+                .observing_words
+                .iter()
+                .filter(|(w, _)| {
+                    learned_query.is_empty() || w.to_lowercase().contains(&learned_query)
+                })
+                .take(40)
+                .map(|(w, count)| {
+                    row![
+                        text(clean_bengali_marks(w))
+                            .size(13)
+                            .shaping(text::Shaping::Advanced)
+                            .width(Length::Fill),
+                        text(format!("{count}/{threshold}"))
+                            .size(12)
+                            .color(theme::muted_text(dark)),
+                    ]
+                    .align_y(Alignment::Center)
+                    .into()
+                })
+                .collect();
+            if !obs_items.is_empty() {
+                obs_items.shrink_to_fit();
+                col = col.push(settings_group(dark, obs_items));
+            }
+        }
         col.into()
     }
 }

@@ -345,6 +345,8 @@ struct LekhaniSettingsApp {
     learned_words_count: usize,
     learned_bigrams_count: usize,
     pub learned_words: Vec<String>,
+    pub observing_words: Vec<(String, u32)>,
+    pub auto_learn_threshold: u32,
     pub stats_keystrokes: u64,
     pub stats_words: u64,
     pub stats_saved: u64,
@@ -446,14 +448,18 @@ impl LekhaniSettingsApp {
         session.load_user_learned(config_mgr.get_user_learned_path());
         session.load_stats(config_mgr.get_user_stats_path());
         let user_dict = read_sorted_user_dict(&session);
-        let (learned_words_count, learned_bigrams_count, learned_words) = {
+        let (
+            learned_words_count,
+            learned_bigrams_count,
+            learned_words,
+            observing_words,
+            auto_learn_threshold,
+        ) = {
             let db = &session.phonetic.suggestion_engine.database;
             if let Ok(l) = db.learner.read() {
-                let mut words: Vec<String> = l.learned_words.iter().cloned().collect();
-                words.sort();
-                (l.learned_words.len(), l.user_bigrams.len(), words)
+                snapshot_learner_memory(&l)
             } else {
-                (0, 0, Vec::new())
+                (0, 0, Vec::new(), Vec::new(), 3)
             }
         };
         let stats =
@@ -509,6 +515,8 @@ impl LekhaniSettingsApp {
                 learned_words_count,
                 learned_bigrams_count,
                 learned_words,
+                observing_words,
+                auto_learn_threshold,
                 stats_keystrokes,
                 stats_words,
                 stats_saved,
@@ -566,11 +574,12 @@ impl LekhaniSettingsApp {
             .learner
             .read()
         {
-            let mut words: Vec<String> = l.learned_words.iter().cloned().collect();
-            words.sort();
-            self.learned_words_count = l.learned_words.len();
-            self.learned_bigrams_count = l.user_bigrams.len();
+            let (lw_count, lb_count, words, obs, thr) = snapshot_learner_memory(&l);
+            self.learned_words_count = lw_count;
+            self.learned_bigrams_count = lb_count;
             self.learned_words = words;
+            self.observing_words = obs;
+            self.auto_learn_threshold = thr;
         }
         let stats =
             lekhani_core::ngram::UserStats::load_from_path(self.config_mgr.get_user_stats_path());
@@ -1196,6 +1205,7 @@ impl LekhaniSettingsApp {
                 self.learned_words_count = 0;
                 self.learned_bigrams_count = 0;
                 self.learned_words.clear();
+                self.observing_words.clear();
                 self.status_note = "Cleared learned typing memory".to_string();
             }
             Message::RemoveLearnedWord(word) => {
@@ -1208,15 +1218,15 @@ impl LekhaniSettingsApp {
                     .learner
                     .write()
                 {
-                    if l.learned_words.remove(&word) {
-                        l.dirty = true;
+                    if l.delete_user_word(&word) {
                         let _ = l.save_to_path(&learned_path);
                     }
-                    self.learned_words_count = l.learned_words.len();
-                    self.learned_bigrams_count = l.user_bigrams.len();
-                    let mut words: Vec<String> = l.learned_words.iter().cloned().collect();
-                    words.sort();
+                    let (lw_count, lb_count, words, obs, thr) = snapshot_learner_memory(&l);
+                    self.learned_words_count = lw_count;
+                    self.learned_bigrams_count = lb_count;
                     self.learned_words = words;
+                    self.observing_words = obs;
+                    self.auto_learn_threshold = thr;
                 }
                 self.status_note = format!("Removed learned word: {word}");
             }
@@ -1952,4 +1962,36 @@ fn windows_wake_subscription() -> impl iced::futures::Stream<Item = Message> {
         });
         std::future::pending::<()>().await;
     })
+}
+
+fn snapshot_learner_memory(
+    l: &lekhani_core::phonetic::learner::AutonomousLearner,
+) -> (usize, usize, Vec<String>, Vec<(String, u32)>, u32) {
+    let threshold = l.auto_learn_threshold.max(1);
+    let mut learned: Vec<String> = l
+        .learned_words
+        .iter()
+        .filter(|w| !l.custom_user_words.contains(*w))
+        .cloned()
+        .collect();
+    learned.sort();
+    let mut observing: Vec<(String, u32)> = l
+        .observed_counts
+        .iter()
+        .filter(|(w, &count)| {
+            count > 0
+                && count < threshold
+                && !l.learned_words.contains(*w)
+                && !l.custom_user_words.contains(*w)
+        })
+        .map(|(w, &count)| (w.clone(), count))
+        .collect();
+    observing.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    (
+        learned.len(),
+        l.user_bigrams.len(),
+        learned,
+        observing,
+        threshold,
+    )
 }
