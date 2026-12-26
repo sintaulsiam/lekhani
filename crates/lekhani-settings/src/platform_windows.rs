@@ -11,6 +11,7 @@ pub const WINDOWS_GUI_MUTEX: &str = "Local\\LekhaniGuiSingleton\0";
 pub const WINDOWS_GUI_EXIT_EVENT: &str = "Local\\LekhaniGuiExitEvent\0";
 pub const WINDOWS_TSF_IPC_WINDOW: &str = "LekhaniCandidateIpc\0";
 pub const WINDOWS_TSF_IPC_MAGIC: usize = 0x4C4B_5453; // 'LKTS'
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub const WINDOWS_SHARED_STATE_NAME: &str = "Local\\LekhaniSharedStateV1\0";
 pub const SHARED_STATE_SOURCE_GUI: u32 = 1;
 pub const SHARED_STATE_SOURCE_TSF: u32 = 2;
