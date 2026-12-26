@@ -36,8 +36,10 @@ pub const WINDOWS_GUI_EXIT_EVENT: &str = "Local\\LekhaniGuiExitEvent\0";
 pub const WINDOWS_GUI_EXIT_EVENT: &str = "Local\\LekhaniDevGuiExitEvent\0";
 
 #[cfg(not(debug_assertions))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub const WINDOWS_STATS_WRITE_MUTEX: &str = "Local\\LekhaniStatsWriteMutex\0";
 #[cfg(debug_assertions)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub const WINDOWS_STATS_WRITE_MUTEX: &str = "Local\\LekhaniDevStatsWriteMutex\0";
 
 #[cfg(not(debug_assertions))]
