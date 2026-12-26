@@ -155,7 +155,7 @@ pub fn settings_group<'a>(dark: bool, rows: Vec<Element<'a, Message>>) -> Elemen
         .into()
 }
 
-fn radio_dot<'a>(dark: bool, active: bool) -> Element<'a, Message> {
+pub fn radio_dot<'a>(dark: bool, active: bool) -> Element<'a, Message> {
     let inner: Element<'_, Message> = if active {
         container(iced::widget::Space::new(6, 6))
             .style(theme::radio_fill_style(dark))

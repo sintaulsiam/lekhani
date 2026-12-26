@@ -1327,13 +1327,13 @@ impl LekhaniSettingsApp {
 
         let step_titles = [
             "Choose your layout",
-            "Toggle shortcut",
+            "Shortcut & smart typing",
             #[cfg(target_os = "windows")]
-            "Windows language bar & switching",
+            "Appearance & Windows setup",
             #[cfg(target_os = "linux")]
-            "Linux IME & desktop setup",
+            "Appearance & Linux IME setup",
             #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-            "System preferences",
+            "Appearance & preferences",
             "Try typing",
         ];
 
@@ -1373,12 +1373,17 @@ impl LekhaniSettingsApp {
         let slide: Element<'_, Message> = match step {
             0 => {
                 let layouts = [
-                    ("Avro Phonetic", "Phonetic • ami → আমি"),
+                    ("Avro Phonetic", "Classic phonetic • ami → আমি"),
+                    (
+                        "Lekhani Phonetic (LPS)",
+                        "Zero-case phonetic • ' locks & clusters",
+                    ),
                     ("Probhat", "Fixed keymap • classic"),
                     ("National (Jatiya)", "Fixed keymap • Bangladesh standard"),
                     ("Unijoy", "Fixed keymap • Bijoy-style"),
+                    ("Lekhani Probaho", "Fixed keymap • ergonomic"),
                 ];
-                let mut grid = column![].spacing(10);
+                let mut grid = column![].spacing(9);
                 for pair in layouts.chunks(2) {
                     let row_el = iced::widget::Row::with_children(
                         pair.iter()
@@ -1388,18 +1393,23 @@ impl LekhaniSettingsApp {
                                     &cfg.general.active_layout,
                                 );
                                 button(
-                                    column![
-                                        text(*name).size(13),
-                                        text(*desc)
-                                            .size(11)
-                                            .shaping(iced::widget::text::Shaping::Advanced)
-                                            .color(muted),
+                                    row![
+                                        crate::widgets::radio_dot(dark, active),
+                                        column![
+                                            text(*name).size(13),
+                                            text(*desc)
+                                                .size(11)
+                                                .shaping(iced::widget::text::Shaping::Advanced)
+                                                .color(muted),
+                                        ]
+                                        .spacing(2),
                                     ]
-                                    .spacing(3),
+                                    .spacing(10)
+                                    .align_y(Alignment::Center),
                                 )
                                 .width(Length::Fill)
-                                .padding([12, 14])
-                                .style(theme::pill_button_style(dark, active))
+                                .padding([11, 13])
+                                .style(theme::selectable_tile_style(dark, active))
                                 .on_press(Message::SelectLayout((*name).to_string()))
                                 .into()
                             })
@@ -1413,11 +1423,9 @@ impl LekhaniSettingsApp {
                     text("Pick the Bengali keyboard layout you're most comfortable with.")
                         .size(13)
                         .color(muted),
-                    Space::with_height(4),
                     grid,
-                    Space::with_height(4),
-                    text("You can add custom layouts or switch anytime with Ctrl+F12.")
-                        .size(12)
+                    text("You can switch layouts anytime with Ctrl+F12.")
+                        .size(11.5)
                         .color(muted),
                 ]
                 .spacing(10)
@@ -1425,35 +1433,92 @@ impl LekhaniSettingsApp {
             }
             1 => {
                 let shortcut_opts = [
-                    ("F12", "Fast single-key toggle (recommended)"),
+                    ("F12", "Fast single-key toggle"),
                     ("Ctrl+Space", "Classic IME shortcut"),
                     ("Shift+Space", "Easy thumb toggle"),
+                    ("Right Alt", "One-hand switch"),
                 ];
-                let mut col = column![
-                    text("Choose the hotkey to switch between English and Bengali.")
+                let mut shortcut_grid = column![].spacing(8);
+                for pair in shortcut_opts.chunks(2) {
+                    let row_el = iced::widget::Row::with_children(
+                        pair.iter()
+                            .map(|(key, desc)| {
+                                let active = cfg.general.toggle_key.eq_ignore_ascii_case(key);
+                                button(
+                                    row![
+                                        crate::widgets::radio_dot(dark, active),
+                                        column![
+                                            text(*key).size(13),
+                                            text(*desc).size(11).color(muted),
+                                        ]
+                                        .spacing(2),
+                                    ]
+                                    .spacing(10)
+                                    .align_y(Alignment::Center),
+                                )
+                                .width(Length::Fill)
+                                .padding([10, 12])
+                                .style(theme::selectable_tile_style(dark, active))
+                                .on_press(Message::SetToggleKey(key.to_string()))
+                                .into()
+                            })
+                            .collect::<Vec<Element<'_, Message>>>(),
+                    )
+                    .spacing(10);
+                    shortcut_grid = shortcut_grid.push(row_el);
+                }
+
+                let classic = self.is_classic();
+                let mode_seg = container(
+                    row![
+                        button(text("Smart AI").size(12))
+                            .padding([5, 14])
+                            .style(theme::segment_button_style(dark, !classic))
+                            .on_press(Message::SetClassicMode(false)),
+                        button(text("Classic").size(12))
+                            .padding([5, 14])
+                            .style(theme::segment_button_style(dark, classic))
+                            .on_press(Message::SetClassicMode(true)),
+                    ]
+                    .spacing(2),
+                )
+                .padding(2)
+                .style(theme::segmented_track_style(dark));
+
+                column![
+                    text("Choose how to switch between English and Bengali.")
                         .size(13)
                         .color(muted),
-                    Space::with_height(6),
-                ]
-                .spacing(10);
-                for (key, desc) in shortcut_opts {
-                    let active = cfg.general.toggle_key.eq_ignore_ascii_case(key);
-                    col = col.push(
-                        button(
-                            row![
-                                text(key).size(13).width(120),
-                                text(desc).size(12).color(muted),
-                            ]
-                            .spacing(12)
-                            .align_y(Alignment::Center),
-                        )
+                    shortcut_grid,
+                    container(Space::with_height(1))
                         .width(Length::Fill)
-                        .padding([12, 16])
-                        .style(theme::pill_button_style(dark, active))
-                        .on_press(Message::SetToggleKey(key.to_string())),
-                    );
-                }
-                col.into()
+                        .style(theme::hairline_style(dark)),
+                    row![
+                        column![
+                            text("Typing Engine").size(13),
+                            text(if classic {
+                                "Strict phonetic rules only (zero AI)"
+                            } else {
+                                "Context-aware ranking & neural predictions"
+                            })
+                            .size(11)
+                            .color(muted),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        mode_seg,
+                    ]
+                    .align_y(Alignment::Center),
+                    crate::widgets::toggle_with_desc(
+                        dark,
+                        "Suggest Next Words",
+                        "Show word predictions after pressing Space",
+                        cfg.phonetic.enable_predictive_next_words,
+                        Message::TogglePredictiveNext,
+                    ),
+                ]
+                .spacing(10)
+                .into()
             }
             2 => {
                 #[cfg(target_os = "windows")]
@@ -1461,6 +1526,23 @@ impl LekhaniSettingsApp {
                     let mode = cfg.platform.windows.indicator_mode;
                     let mut win_col = column![
                         crate::widgets::indicator_mode_picker_row(dark, mode),
+                        container(Space::with_height(1))
+                            .width(Length::Fill)
+                            .style(theme::hairline_style(dark)),
+                        crate::widgets::toggle_with_desc(
+                            dark,
+                            "Start Lekhani with Windows",
+                            "Launch automatically when you sign in",
+                            cfg.platform.windows.start_with_windows,
+                            Message::ToggleWindowsAutostart,
+                        ),
+                        crate::widgets::toggle_with_desc(
+                            dark,
+                            "Show Mode Toast (OSD)",
+                            "Briefly flash বাংলা / English on mode switch",
+                            cfg.general.show_osd,
+                            Message::ToggleShowOsd,
+                        ),
                         crate::widgets::toggle_with_desc(
                             dark,
                             "Remember input mode per window",
@@ -1469,18 +1551,18 @@ impl LekhaniSettingsApp {
                             Message::ToggleWindowsRememberWindowMode,
                         ),
                     ]
-                    .spacing(12);
+                    .spacing(10);
                     if cfg.platform.windows.remember_window_mode
                         && !lekhani_settings::is_windows_per_app_input_method_enabled()
                     {
                         win_col = win_col.push(
                             row![
                                 text("Windows per-app switching is OFF — enable it for per-window memory.")
-                                    .size(12)
+                                    .size(11.5)
                                     .color(muted)
                                     .width(Length::Fill),
                                 button(text("Open Windows Settings").size(12))
-                                    .padding([6, 12])
+                                    .padding([5, 10])
                                     .style(theme::pill_button_style(dark, false))
                                     .on_press(Message::OpenWindowsKeyboardSettings),
                             ]
@@ -1519,6 +1601,13 @@ impl LekhaniSettingsApp {
                         backend_row,
                         crate::widgets::toggle_with_desc(
                             dark,
+                            "Show Mode Toast (OSD)",
+                            "Briefly flash বাংলা / English on mode switch",
+                            cfg.general.show_osd,
+                            Message::ToggleShowOsd,
+                        ),
+                        crate::widgets::toggle_with_desc(
+                            dark,
                             "Start optional standalone tray on login",
                             "Leave off when using Fcitx5's built-in tray icon",
                             cfg.platform.linux.autostart,
@@ -1537,7 +1626,7 @@ impl LekhaniSettingsApp {
                         .spacing(10)
                         .align_y(Alignment::Center),
                     ]
-                    .spacing(12)
+                    .spacing(10)
                     .into()
                 }
                 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
@@ -1548,60 +1637,78 @@ impl LekhaniSettingsApp {
                         .into()
                 }
             }
-            _ => column![
-                text("Test phonetic typing right here — try 'ami bangla' or 'amar desh'.")
-                    .size(13)
-                    .color(muted),
-                Space::with_height(6),
-                iced::widget::text_input("Type 'ami bangla' to preview...", &self.test_input)
-                    .style(theme::input_style(dark))
-                    .on_input(Message::TestInputChanged)
-                    .padding([10, 12])
-                    .size(14),
-                Space::with_height(4),
-                container(
-                    text(if self.test_output.is_empty() {
-                        "Preview appears here"
-                    } else {
-                        &self.test_output
-                    })
-                    .size(20)
-                    .shaping(iced::widget::text::Shaping::Advanced)
-                    .color(if self.test_output.is_empty() {
-                        muted
-                    } else {
-                        accent
-                    }),
-                )
-                .padding([12, 16])
-                .width(Length::Fill)
-                .style(theme::group_style(dark)),
-                if !self.test_candidates.is_empty() {
-                    let cand_pills = iced::widget::Row::with_children(
-                        self.test_candidates
-                            .iter()
-                            .take(5)
-                            .enumerate()
-                            .map(|(i, c)| {
-                                container(
-                                    text(format!("{} {}", i + 1, c))
-                                        .size(12)
-                                        .shaping(iced::widget::text::Shaping::Advanced),
-                                )
+            _ => {
+                let samples = ["ami bangla", "amar desh", "biggan", "bhalobashi"];
+                let sample_row = iced::widget::Row::with_children(
+                    samples
+                        .iter()
+                        .map(|s| {
+                            button(text(*s).size(11.5))
                                 .padding([4, 10])
-                                .style(theme::preview_chip_style(dark, i == 0))
+                                .style(theme::pill_button_style(dark, false))
+                                .on_press(Message::TestInputChanged((*s).to_string()))
                                 .into()
-                            })
-                            .collect::<Vec<Element<'_, Message>>>(),
+                        })
+                        .collect::<Vec<Element<'_, Message>>>(),
+                )
+                .spacing(6);
+
+                column![
+                    text("Test phonetic typing right here — click a sample or type your own.")
+                        .size(13)
+                        .color(muted),
+                    row![text("Try:").size(11.5).color(muted), sample_row]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                    iced::widget::text_input("Type 'ami bangla' to preview...", &self.test_input)
+                        .style(theme::input_style(dark))
+                        .on_input(Message::TestInputChanged)
+                        .padding([10, 12])
+                        .size(14),
+                    container(
+                        text(if self.test_output.is_empty() {
+                            "Preview appears here"
+                        } else {
+                            &self.test_output
+                        })
+                        .size(22)
+                        .shaping(iced::widget::text::Shaping::Advanced)
+                        .color(if self.test_output.is_empty() {
+                            muted
+                        } else {
+                            accent
+                        }),
                     )
-                    .spacing(6);
-                    Element::from(cand_pills)
-                } else {
-                    Space::with_height(0).into()
-                },
-            ]
-            .spacing(10)
-            .into(),
+                    .padding([14, 16])
+                    .width(Length::Fill)
+                    .style(theme::group_style(dark)),
+                    if !self.test_candidates.is_empty() {
+                        let cand_pills = iced::widget::Row::with_children(
+                            self.test_candidates
+                                .iter()
+                                .take(5)
+                                .enumerate()
+                                .map(|(i, c)| {
+                                    container(
+                                        text(format!("{} {}", i + 1, c))
+                                            .size(12)
+                                            .shaping(iced::widget::text::Shaping::Advanced),
+                                    )
+                                    .padding([4, 10])
+                                    .style(theme::preview_chip_style(dark, i == 0))
+                                    .into()
+                                })
+                                .collect::<Vec<Element<'_, Message>>>(),
+                        )
+                        .spacing(6);
+                        Element::from(cand_pills)
+                    } else {
+                        Space::with_height(0).into()
+                    },
+                ]
+                .spacing(10)
+                .into()
+            }
         };
 
         let back_btn: Element<'_, Message> = if step > 0 {
