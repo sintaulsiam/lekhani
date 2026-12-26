@@ -71,7 +71,23 @@ Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Lekhani.IME"; ValueType: st
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Lekhani.Settings"; ValueType: string; ValueName: "DisplayName"; ValueData: "{#MyAppName} Settings"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Lekhani.Settings"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\data\icons\lekhani.ico"; Flags: uninsdeletekey
 ; Autostart on Windows Login if user checked the task
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" --tray"; Tasks: autostart; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"""; Tasks: autostart; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+
+[Code]
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  LegacyUnins: String;
+  ResultCode: Integer;
+begin
+  if CurStep = ssInstall then
+  begin
+    LegacyUnins := ExpandConstant('{localappdata}\Programs\{#MyAppName}\unins000.exe');
+    if FileExists(LegacyUnins) and (CompareText(ExpandConstant('{app}'), ExpandConstant('{localappdata}\Programs\{#MyAppName}')) <> 0) then
+    begin
+      Exec(LegacyUnins, '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    end;
+  end;
+end;

@@ -635,6 +635,74 @@ pub fn is_windows_tsf_registered() -> bool {
     }
 }
 
+/// Ensures the current logged-in user's `HKCU` profile has `Enable=1` and is listed via
+/// `InstallLayoutOrTip`. Needed when an admin-elevated installer registered TSF under a
+/// different admin account's `HKCU`.
+pub fn ensure_user_tsf_profile_enabled() {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::{FreeLibrary, ERROR_SUCCESS};
+        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+        use windows_sys::Win32::System::Registry::{
+            RegCloseKey, RegCreateKeyW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+            REG_DWORD,
+        };
+        let subkey = format!(
+            "SOFTWARE\\Microsoft\\CTF\\TIP\\{WINDOWS_TSF_CLSID_STR}\\LanguageProfile\\0x00000845\\{WINDOWS_TSF_PROFILE_GUID_STR}"
+        );
+        let subkey_w: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+        let val_w: Vec<u16> = "Enable\0".encode_utf16().collect();
+        unsafe {
+            let mut hkey: HKEY = std::ptr::null_mut();
+            if RegCreateKeyW(HKEY_CURRENT_USER, subkey_w.as_ptr(), &mut hkey) != ERROR_SUCCESS {
+                return;
+            }
+            let mut data: u32 = 0;
+            let mut data_len: u32 = std::mem::size_of::<u32>() as u32;
+            let mut reg_type: u32 = 0;
+            let already_enabled = RegQueryValueExW(
+                hkey,
+                val_w.as_ptr(),
+                std::ptr::null(),
+                &mut reg_type,
+                (&mut data as *mut u32) as *mut u8,
+                &mut data_len,
+            ) == ERROR_SUCCESS
+                && data == 1;
+            if already_enabled {
+                RegCloseKey(hkey);
+                return;
+            }
+            let one: u32 = 1;
+            let _ = RegSetValueExW(
+                hkey,
+                val_w.as_ptr(),
+                0,
+                REG_DWORD,
+                (&one as *const u32) as *const u8,
+                std::mem::size_of::<u32>() as u32,
+            );
+            RegCloseKey(hkey);
+
+            let lib_name: Vec<u16> = "input.dll\0".encode_utf16().collect();
+            let lib = LoadLibraryW(lib_name.as_ptr());
+            if !lib.is_null() {
+                if let Some(proc_ptr) =
+                    GetProcAddress(lib, c"InstallLayoutOrTip".as_ptr() as *const u8)
+                {
+                    type InstallLayoutOrTipFn = unsafe extern "system" fn(*const u16, u32) -> i32;
+                    let func: InstallLayoutOrTipFn = std::mem::transmute(proc_ptr);
+                    let tip_id =
+                        format!("0845:{WINDOWS_TSF_CLSID_STR}{WINDOWS_TSF_PROFILE_GUID_STR}\0");
+                    let tip_w: Vec<u16> = tip_id.encode_utf16().collect();
+                    let _ = func(tip_w.as_ptr(), 0);
+                }
+                FreeLibrary(lib);
+            }
+        }
+    }
+}
+
 fn settings_tab_request_path() -> PathBuf {
     if let Some(p) = ProjectDirs::from("io.github", "lekhani", APP_PROJECT_NAME) {
         let dir = p.data_dir().to_path_buf();

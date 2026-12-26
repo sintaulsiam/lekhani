@@ -294,6 +294,7 @@ fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std:
         );
     }
     if use_tsf {
+        lekhani_settings::ensure_user_tsf_profile_enabled();
         win_hook::spawn_pure_tsf_shell(current_layout.clone(), win_tray_handle.clone());
     } else {
         win_hook::spawn_windows_hook(current_layout.clone(), win_tray_handle.clone());
