@@ -1531,18 +1531,18 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         draw_round_box(rects.layout, hover_bg, None);
     }
 
-    // Smart AI pill
+    // Smart AI pill — neutral monochrome active state (no leftover green border)
     if !state.classic_mode {
         let fill = if state.hover == TopbarZone::Ai {
             if dark {
-                0x0037_4020
+                0x0040_3D3C
             } else {
-                0x00E4_F5D9
+                0x00E2_DFDC
             }
         } else {
             ai_bg
         };
-        let stroke = if dark { 0x004E_5C26 } else { 0x00B8_E3C7 };
+        let stroke = if dark { 0x0050_4C4A } else { 0x00D4_D0CC };
         draw_round_box(rects.ai, fill, Some(stroke));
     } else if state.hover == TopbarZone::Ai {
         draw_round_box(rects.ai, hover_bg, None);
@@ -1732,8 +1732,9 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         }),
     );
 
-    // 4. Smart AI (Sparkles SVG, 16x16px)
+    // 4. Smart AI (Sparkles SVG, 14x14px for optical balance inside the 26px pill)
     let ico_sz = s(16.0);
+    let ai_ico_sz = s(14.0);
     let ai_tint = if !state.classic_mode {
         accent_blue
     } else if state.hover == TopbarZone::Ai {
@@ -1745,8 +1746,8 @@ unsafe fn paint_topbar(hwnd: HWND, hdc: HDC) {
         dst_slice,
         rects.ai,
         SvgIcon::Sparkles,
-        ico_sz,
-        ico_sz,
+        ai_ico_sz,
+        ai_ico_sz,
         Some(ai_tint),
     );
 
