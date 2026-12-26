@@ -216,7 +216,7 @@ unsafe fn is_rect_plausible(rc: RECT, fg_valid: bool, fg_rect: RECT) -> bool {
     if !fg_valid {
         return true;
     }
-    let margin = 80;
+    let margin = 120;
     rc.left >= fg_rect.left - margin
         && rc.left <= fg_rect.right + margin
         && rc.top >= fg_rect.top - margin
@@ -594,7 +594,7 @@ fn place_popup_non_overlapping(
     work: RECT,
     scale: f32,
 ) -> (i32, i32) {
-    let margin = 8;
+    let margin = (8.0 * scale).round() as i32;
     let gap = (6.0 * scale).round() as i32;
 
     let mut x = anchor.left;
