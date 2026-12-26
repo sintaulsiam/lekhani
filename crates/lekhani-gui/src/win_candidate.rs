@@ -1690,12 +1690,14 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
     let px_slice: &mut [u32] =
         std::slice::from_raw_parts_mut(dib_bits as *mut u32, (win_w * win_h) as usize);
 
-    // Theme colors (in 0x00BBGGRR format for GDI), unified with Topbar (#11141D / #F9FAFC):
-    let bg_color = if dark { 0x001D_1411 } else { 0x00FC_F9F9 };
-    let border_color = if dark { 0x0046_372C } else { 0x00E1_D5CB };
-    let active_pill_color = if dark { 0x006A_9610 } else { 0x0069_9605 }; // Calm emerald #10966A / #059669
-    let active_text_color = 0x00FF_FFFF;
-    let inactive_text_color = if dark { 0x00F1_E9E2 } else { 0x0027_1811 };
+    // Theme colors (0x00BBGGRR for GDI), matching Option B native Win11 monochrome OSD:
+    let bg_color = if dark { 0x0024_2020 } else { 0x00FC_FCFD };
+    let border_color = if dark { 0x003D_3A3A } else { 0x00E4_E4E7 };
+    let active_pill_color = if dark { 0x0039_3435 } else { 0x00EE_ECEB };
+    let active_text_color = if dark { 0x00FF_FFFF } else { 0x0011_1827 };
+    let inactive_text_color = if dark { 0x00D1_CAC7 } else { 0x003B_4148 };
+    let index_active_color = if dark { 0x00A6_A19F } else { 0x006B_7280 };
+    let index_inactive_color = if dark { 0x0078_7270 } else { 0x009C_A3AF };
 
     let bg_brush = CreateSolidBrush(bg_color);
     FillRect(mem_dc, &client_rect, bg_brush);
@@ -1917,23 +1919,104 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
             SetTextColor(mem_dc, inactive_text_color);
         }
 
-        let label = format!("{} {}", i + 1, data.candidates[i]);
-        let mut label_utf16: Vec<u16> = label.encode_utf16().collect();
-
-        let mut text_rect = item_rect;
-        let align_flags = if data.horizontal {
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE
+        let is_sel = i == data.selected_index;
+        let word_color = if is_sel {
+            active_text_color
         } else {
-            text_rect.left += (8.0 * scale).round() as i32;
-            DT_VCENTER | DT_SINGLELINE
+            inactive_text_color
         };
-        DrawTextW(
-            mem_dc,
-            label_utf16.as_mut_ptr(),
-            label_utf16.len() as i32,
-            &mut text_rect,
-            align_flags,
-        );
+        let idx_color = if is_sel {
+            index_active_color
+        } else {
+            index_inactive_color
+        };
+
+        if data.horizontal {
+            let idx_str = format!("{}", i + 1);
+            let mut idx_utf16: Vec<u16> = idx_str.encode_utf16().collect();
+            let mut word_utf16: Vec<u16> = data.candidates[i].encode_utf16().collect();
+
+            SelectObject(mem_dc, segoe_font as _);
+            let mut idx_sz = SIZE { cx: 0, cy: 0 };
+            GetTextExtentPoint32W(
+                mem_dc,
+                idx_utf16.as_ptr(),
+                idx_utf16.len() as i32,
+                &mut idx_sz,
+            );
+            SelectObject(mem_dc, font as _);
+            let mut word_sz = SIZE { cx: 0, cy: 0 };
+            GetTextExtentPoint32W(
+                mem_dc,
+                word_utf16.as_ptr(),
+                word_utf16.len() as i32,
+                &mut word_sz,
+            );
+            let gap = (4.0 * scale).round() as i32;
+            let total_w = idx_sz.cx + gap + word_sz.cx;
+            let start_x = item_rect.left + ((item_rect.right - item_rect.left) - total_w) / 2;
+
+            SelectObject(mem_dc, segoe_font as _);
+            SetTextColor(mem_dc, idx_color);
+            let mut idx_rect = RECT {
+                left: start_x,
+                top: item_rect.top,
+                right: start_x + idx_sz.cx,
+                bottom: item_rect.bottom,
+            };
+            DrawTextW(
+                mem_dc,
+                idx_utf16.as_mut_ptr(),
+                idx_utf16.len() as i32,
+                &mut idx_rect,
+                DT_VCENTER | DT_SINGLELINE,
+            );
+
+            SelectObject(mem_dc, font as _);
+            SetTextColor(mem_dc, word_color);
+            let mut word_rect = RECT {
+                left: start_x + idx_sz.cx + gap,
+                top: item_rect.top,
+                right: item_rect.right,
+                bottom: item_rect.bottom,
+            };
+            DrawTextW(
+                mem_dc,
+                word_utf16.as_mut_ptr(),
+                word_utf16.len() as i32,
+                &mut word_rect,
+                DT_VCENTER | DT_SINGLELINE,
+            );
+        } else {
+            // Option 1 — Vertical Editorial List: Bengali word on left, quiet keycap digit on right.
+            let mut word_utf16: Vec<u16> = data.candidates[i].encode_utf16().collect();
+            let mut word_rect = item_rect;
+            word_rect.left += (9.0 * scale).round() as i32;
+            word_rect.right -= (22.0 * scale).round() as i32;
+            SelectObject(mem_dc, font as _);
+            SetTextColor(mem_dc, word_color);
+            DrawTextW(
+                mem_dc,
+                word_utf16.as_mut_ptr(),
+                word_utf16.len() as i32,
+                &mut word_rect,
+                DT_VCENTER | DT_SINGLELINE,
+            );
+
+            let idx_str = format!("{}", i + 1);
+            let mut idx_utf16: Vec<u16> = idx_str.encode_utf16().collect();
+            let mut idx_rect = item_rect;
+            idx_rect.right -= (9.0 * scale).round() as i32;
+            SelectObject(mem_dc, segoe_font as _);
+            SetTextColor(mem_dc, idx_color);
+            DrawTextW(
+                mem_dc,
+                idx_utf16.as_mut_ptr(),
+                idx_utf16.len() as i32,
+                &mut idx_rect,
+                windows_sys::Win32::Graphics::Gdi::DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+            );
+        }
     }
 
     SelectObject(mem_dc, old_font);
