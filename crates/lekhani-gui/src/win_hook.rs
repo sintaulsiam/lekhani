@@ -533,7 +533,10 @@ impl HookState {
     fn cycle_layout(&mut self) -> String {
         // Automatically commit any in-flight composing word before cycling
         if self.uncommitted_units > 0 {
-            if let Some(committed) = self.session.commit(self.session.get_selected_index()) {
+            let sel = self.session.get_selected_index();
+            if let Some(committed) =
+                lekhani_settings::commit_with_bigram_memory(&mut self.session, sel)
+            {
                 self.on_commit();
                 self.replace_preedit(&committed);
                 self.clear_uncommitted();
@@ -935,7 +938,7 @@ pub fn commit_candidate_by_index(idx: usize) {
         if let Some(ref mut state) = *guard {
             let candidates = state.session.get_candidates();
             if idx < candidates.len() {
-                if let Some(committed) = state.session.commit(idx) {
+                if let Some(committed) = lekhani_settings::commit_with_bigram_memory(&mut state.session,idx) {
                     state.on_commit();
                     state.replace_preedit(&committed);
                     state.clear_uncommitted();
@@ -1045,7 +1048,8 @@ unsafe extern "system" fn win_event_foreground_proc(
     if let Ok(mut guard) = HOOK_STATE.lock() {
         if let Some(ref mut state) = *guard {
             if state.uncommitted_units > 0 || state.session.is_prediction_mode() {
-                state.session.commit(state.session.get_selected_index());
+                let sel = state.session.get_selected_index();
+                lekhani_settings::commit_with_bigram_memory(&mut state.session, sel);
                 state.on_commit();
                 state.clear_uncommitted();
                 if let Some(ref win) = state.candidate_win {
@@ -1146,7 +1150,8 @@ unsafe extern "system" fn low_level_mouse_proc(
         if let Ok(mut guard) = HOOK_STATE.lock() {
             if let Some(ref mut state) = *guard {
                 if state.uncommitted_units > 0 || state.session.is_prediction_mode() {
-                    state.session.commit(state.session.get_selected_index());
+                    let sel = state.session.get_selected_index();
+                lekhani_settings::commit_with_bigram_memory(&mut state.session, sel);
                     state.on_commit();
                     state.clear_uncommitted();
                     if let Some(ref win) = state.candidate_win {
@@ -1324,7 +1329,8 @@ unsafe extern "system" fn low_level_keyboard_proc(
             // Left / Right Arrow while composing:
             // Commit active candidate, close suggestion window, and pass through to OS so the text cursor moves naturally!
             if vk == VK_LEFT || vk == VK_RIGHT {
-                state.session.commit(state.session.get_selected_index());
+                let sel = state.session.get_selected_index();
+                lekhani_settings::commit_with_bigram_memory(&mut state.session, sel);
                 state.on_commit();
                 state.clear_uncommitted();
                 if let Some(ref win) = state.candidate_win {
@@ -1455,6 +1461,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
                 state.replace_preedit(&candidate);
                 if state.session.active_layout_type == ActiveLayoutType::Phonetic {
                     let aux = state.session.get_auxiliary_text();
+                    lekhani_settings::boost_session_bigram_memory(&mut state.session);
                     state.update_candidate_window(
                         &aux,
                         state.session.get_candidates(),
@@ -1480,7 +1487,9 @@ unsafe extern "system" fn low_level_keyboard_proc(
     // Handle Space
     if vk == VK_SPACE {
         if state.uncommitted_units > 0 {
-            let committed_word = state.session.commit(state.session.get_selected_index());
+            let sel = state.session.get_selected_index();
+            let committed_word =
+                lekhani_settings::commit_with_bigram_memory(&mut state.session, sel);
             state.on_commit();
             state.clear_uncommitted();
             inject_unicode_str(" ");
@@ -1544,7 +1553,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
         } else if state.session.is_prediction_mode() {
             if state.session.is_prediction_navigated() {
                 let idx = state.session.get_selected_index();
-                if let Some(committed) = state.session.commit(idx) {
+                if let Some(committed) = lekhani_settings::commit_with_bigram_memory(&mut state.session,idx) {
                     state.on_commit();
                     inject_unicode_str(&committed);
                     inject_unicode_str(" ");
@@ -1580,7 +1589,8 @@ unsafe extern "system" fn low_level_keyboard_proc(
         crate::win_candidate::clear_mouse_click();
         crate::win_topbar::dismiss_dropdown();
         if state.uncommitted_units > 0 {
-            state.session.commit(state.session.get_selected_index());
+            let sel = state.session.get_selected_index();
+                lekhani_settings::commit_with_bigram_memory(&mut state.session, sel);
             state.on_commit();
             state.clear_uncommitted();
             if let Some(ref win) = state.candidate_win {
@@ -1589,7 +1599,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
         } else if state.session.is_prediction_mode() {
             if state.session.is_prediction_navigated() {
                 let idx = state.session.get_selected_index();
-                if let Some(committed) = state.session.commit(idx) {
+                if let Some(committed) = lekhani_settings::commit_with_bigram_memory(&mut state.session,idx) {
                     state.on_commit();
                     inject_unicode_str(&committed);
                     if let Some(ref win) = state.candidate_win {
@@ -1660,6 +1670,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
                 state.replace_preedit(&candidate);
                 if state.session.active_layout_type == ActiveLayoutType::Phonetic {
                     let aux = state.session.get_auxiliary_text();
+                    lekhani_settings::boost_session_bigram_memory(&mut state.session);
                     state.update_candidate_window(
                         &aux,
                         state.session.get_candidates(),
@@ -1671,7 +1682,8 @@ unsafe extern "system" fn low_level_keyboard_proc(
                 return 1;
             }
         } else if state.uncommitted_units > 0 {
-            state.session.commit(state.session.get_selected_index());
+            let sel = state.session.get_selected_index();
+                lekhani_settings::commit_with_bigram_memory(&mut state.session, sel);
             state.on_commit();
             state.clear_uncommitted();
             if let Some(ref win) = state.candidate_win {
@@ -1679,7 +1691,8 @@ unsafe extern "system" fn low_level_keyboard_proc(
             }
         }
     } else if state.uncommitted_units > 0 {
-        state.session.commit(state.session.get_selected_index());
+        let sel = state.session.get_selected_index();
+                lekhani_settings::commit_with_bigram_memory(&mut state.session, sel);
         state.on_commit();
         state.clear_uncommitted();
         if let Some(ref win) = state.candidate_win {

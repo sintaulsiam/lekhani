@@ -94,7 +94,11 @@ impl IBusEngineState {
     }
 
     pub fn commit(&mut self, idx: usize) -> Option<String> {
-        let committed = self.session.commit(idx)?;
+        let committed = if !self.is_private_field && !self.is_sensitive_field {
+            lekhani_settings::commit_with_bigram_memory(&mut self.session, idx)?
+        } else {
+            self.session.commit(idx)?
+        };
         if !self.is_private_field && !self.is_sensitive_field {
             self.commit_count += 1;
             if self.commit_count.is_multiple_of(60) {
@@ -319,7 +323,12 @@ impl LekhaniIBusEngine {
             let alt_idx = if keyval == IBUS_KEY_1 { 0 } else { 1 };
             if st.session.apply_lps_chip(alt_idx) {
                 let preedit = st.session.get_preedit_text();
-                let cands = st.session.get_candidates();
+                let cands = {
+                    if !st.is_private_field && !st.is_sensitive_field {
+                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                    }
+                    st.session.get_candidates()
+                };
                 let aux = st.session.get_auxiliary_text();
                 let show_cands = st.config_mgr.config.ui.show_candidates;
                 let _ = Self::update_preedit_text(
@@ -356,7 +365,12 @@ impl LekhaniIBusEngine {
                             && st.config_mgr.config.phonetic.enable_predictive_next_words
                         {
                             st.session.populate_predictions();
-                            let cands = st.session.get_candidates();
+                            let cands = {
+                    if !st.is_private_field && !st.is_sensitive_field {
+                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                    }
+                    st.session.get_candidates()
+                };
                             sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                         } else {
                             sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
@@ -374,7 +388,12 @@ impl LekhaniIBusEngine {
                 let handled = st.session.process_backspace();
                 if st.session.is_active() {
                     let preedit = st.session.get_preedit_text();
-                    let cands = st.session.get_candidates();
+                    let cands = {
+                    if !st.is_private_field && !st.is_sensitive_field {
+                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                    }
+                    st.session.get_candidates()
+                };
                     let sel = st.session.get_selected_index() as u32;
                     let show_cands = st.config_mgr.config.ui.show_candidates;
                     let _ = Self::update_preedit_text(
@@ -411,7 +430,12 @@ impl LekhaniIBusEngine {
                                 && st.config_mgr.config.phonetic.enable_predictive_next_words
                             {
                                 st.session.populate_predictions();
-                                let cands = st.session.get_candidates();
+                                let cands = {
+                    if !st.is_private_field && !st.is_sensitive_field {
+                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                    }
+                    st.session.get_candidates()
+                };
                                 sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                             } else {
                                 sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
@@ -434,7 +458,12 @@ impl LekhaniIBusEngine {
                             && st.config_mgr.config.phonetic.enable_predictive_next_words
                         {
                             st.session.populate_predictions();
-                            let cands = st.session.get_candidates();
+                            let cands = {
+                    if !st.is_private_field && !st.is_sensitive_field {
+                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                    }
+                    st.session.get_candidates()
+                };
                             sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                         } else {
                             sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
@@ -459,7 +488,12 @@ impl LekhaniIBusEngine {
                                 && st.config_mgr.config.phonetic.enable_predictive_next_words
                             {
                                 st.session.populate_predictions();
-                                let cands = st.session.get_candidates();
+                                let cands = {
+                    if !st.is_private_field && !st.is_sensitive_field {
+                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                    }
+                    st.session.get_candidates()
+                };
                                 sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                             } else {
                                 sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
@@ -482,7 +516,12 @@ impl LekhaniIBusEngine {
                             && st.config_mgr.config.phonetic.enable_predictive_next_words
                         {
                             st.session.populate_predictions();
-                            let cands = st.session.get_candidates();
+                            let cands = {
+                    if !st.is_private_field && !st.is_sensitive_field {
+                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                    }
+                    st.session.get_candidates()
+                };
                             sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                         } else {
                             sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
@@ -512,7 +551,12 @@ impl LekhaniIBusEngine {
                     && (st.session.is_active() || st.session.is_prediction_mode())
                 {
                     st.session.select_next();
-                    let cands = st.session.get_candidates();
+                    let cands = {
+                    if !st.is_private_field && !st.is_sensitive_field {
+                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                    }
+                    st.session.get_candidates()
+                };
                     let sel = st.session.get_selected_index() as u32;
                     sync_ibus_lookup_and_aux(&emitter, true, cands, sel, None).await;
                     return Ok(true);
@@ -524,7 +568,12 @@ impl LekhaniIBusEngine {
                     && (st.session.is_active() || st.session.is_prediction_mode())
                 {
                     st.session.select_prev();
-                    let cands = st.session.get_candidates();
+                    let cands = {
+                    if !st.is_private_field && !st.is_sensitive_field {
+                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                    }
+                    st.session.get_candidates()
+                };
                     let sel = st.session.get_selected_index() as u32;
                     sync_ibus_lookup_and_aux(&emitter, true, cands, sel, None).await;
                     return Ok(true);
@@ -541,7 +590,12 @@ impl LekhaniIBusEngine {
                     } else {
                         st.session.select_next();
                     }
-                    let cands = st.session.get_candidates();
+                    let cands = {
+                    if !st.is_private_field && !st.is_sensitive_field {
+                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                    }
+                    st.session.get_candidates()
+                };
                     let sel = st.session.get_selected_index() as u32;
                     sync_ibus_lookup_and_aux(&emitter, true, cands, sel, None).await;
                     return Ok(true);
@@ -586,7 +640,12 @@ impl LekhaniIBusEngine {
                         && st.config_mgr.config.phonetic.enable_predictive_next_words
                     {
                         st.session.populate_predictions();
-                        let cands = st.session.get_candidates();
+                        let cands = {
+                    if !st.is_private_field && !st.is_sensitive_field {
+                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                    }
+                    st.session.get_candidates()
+                };
                         sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                     } else {
                         sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;

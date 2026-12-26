@@ -1034,6 +1034,58 @@ pub fn lookup_bigram_choice(prev_word: Option<&str>, raw_input: &str) -> Option<
     bigram_memory_store().lookup(prev_word, raw_input, &lower)
 }
 
+/// Promotes a remembered contextual `(prev_word, raw_input) -> choice` candidate
+/// to index `0` inside `session.phonetic.current_candidates` so the UI and commit index
+/// always stay in sync.
+pub fn boost_session_bigram_memory(session: &mut lekhani_core::InputSession) {
+    if session.active_layout_type != lekhani_core::ActiveLayoutType::Phonetic
+        || session.is_prediction_mode()
+        || session.phonetic.current_candidates.len() < 2
+    {
+        return;
+    }
+    let raw = session.get_auxiliary_text().to_string();
+    let prev = session.phonetic.last_committed_word.as_deref();
+    if let Some(preferred) = lookup_bigram_choice(prev, &raw) {
+        if let Some(pos) = session
+            .phonetic
+            .current_candidates
+            .iter()
+            .position(|c| c == &preferred)
+        {
+            if pos > 0 {
+                let item = session.phonetic.current_candidates.remove(pos);
+                session.phonetic.current_candidates.insert(0, item);
+            }
+        }
+    }
+}
+
+/// Commits candidate `idx`, recording `(prev_word, raw_input) -> chosen` into
+/// `BigramMemoryStore` when committing an active phonetic word with a preceding word.
+pub fn commit_with_bigram_memory(
+    session: &mut lekhani_core::InputSession,
+    idx: usize,
+) -> Option<String> {
+    let should_record = session.active_layout_type == lekhani_core::ActiveLayoutType::Phonetic
+        && !session.is_prediction_mode();
+    let (prev_word, raw_input) = if should_record {
+        let raw = session.get_auxiliary_text().to_string();
+        if raw.is_empty() {
+            (None, String::new())
+        } else {
+            (session.phonetic.last_committed_word.clone(), raw)
+        }
+    } else {
+        (None, String::new())
+    };
+    let committed = session.commit(idx)?;
+    if let Some(prev) = prev_word {
+        record_bigram_choice(&prev, &raw_input, &committed);
+    }
+    Some(committed)
+}
+
 /// Saves `BigramMemoryStore` beside `user_learned` if dirty.
 pub fn save_bigram_memory_if_dirty(user_learned: &std::path::Path) {
     let store = bigram_memory_store();
@@ -1435,5 +1487,29 @@ mod tests {
         cfg.clear_layout_override("Avro Phonetic");
         assert!(!cfg.has_layout_override("Avro Phonetic"));
         assert!(!cfg.effective_classic_mode("Avro Phonetic"));
+    }
+
+    #[test]
+    fn test_bigram_memory_record_lookup_and_clear() {
+        bigram_memory_store().clear();
+        record_bigram_choice("আমি", "pora", "পড়া");
+        assert_eq!(
+            lookup_bigram_choice(Some("আমি"), "pora").as_deref(),
+            Some("পড়া")
+        );
+        // Case-insensitive raw input match
+        assert_eq!(
+            lookup_bigram_choice(Some("আমি"), "PORA").as_deref(),
+            Some("পড়া")
+        );
+        // Different previous word must NOT leak
+        assert_eq!(lookup_bigram_choice(Some("জামা"), "pora"), None);
+        assert_eq!(lookup_bigram_choice(None, "pora"), None);
+        assert!(bigram_memory_store().is_dirty());
+
+        // Clear wipes memory and resets dirty flag
+        bigram_memory_store().clear();
+        assert_eq!(lookup_bigram_choice(Some("আমি"), "pora"), None);
+        assert!(!bigram_memory_store().is_dirty());
     }
 }

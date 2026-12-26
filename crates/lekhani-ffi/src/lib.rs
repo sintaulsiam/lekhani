@@ -145,7 +145,7 @@ impl LekhaniEngineContext {
 
     /// Commit candidate and flush learning & stats to disk for real-time telemetry
     pub fn commit(&mut self, idx: usize) -> Option<String> {
-        let committed = self.session.commit(idx)?;
+        let committed = lekhani_settings::commit_with_bigram_memory(&mut self.session, idx)?;
         self.commit_count += 1;
         if self.commit_count.is_multiple_of(5) {
             lekhani_settings::flush_learned_async(&self.session, &self.config_mgr);
@@ -197,6 +197,7 @@ impl LekhaniEngineContext {
 
         self.last_candidates.clear();
         if show_cands {
+            lekhani_settings::boost_session_bigram_memory(&mut self.session);
             for cand in self.session.get_candidates() {
                 if let Ok(c_str) = CString::new(cand.as_str()) {
                     self.last_candidates.push(c_str);

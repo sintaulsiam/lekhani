@@ -395,6 +395,7 @@ impl TipInner {
             self.last_anchor = None;
             return None;
         }
+        lekhani_settings::boost_session_bigram_memory(&mut self.session);
         let cands = self.session.get_candidates();
         if cands.is_empty() {
             self.last_anchor = None;
@@ -1694,7 +1695,7 @@ unsafe extern "system" fn key_sink_on_key_down(
         if vk == VK_F12 && (mods.real_ctrl || mods.shift) && !mods.real_alt && !mods.win {
             if !inner.active_composition.is_null() {
                 let sel = inner.session.get_selected_index();
-                if let Some(committed) = inner.session.commit(sel) {
+                if let Some(committed) = lekhani_settings::commit_with_bigram_memory(&mut inner.session,sel) {
                     inner.on_commit();
                     let cid = inner.client_id;
                     let cp = &mut inner.active_composition as *mut *mut c_void;
@@ -1719,7 +1720,7 @@ unsafe extern "system" fn key_sink_on_key_down(
         } else if is_toggle_key(vk, &mods, &inner.config_mgr.config.general.toggle_key) {
             if !inner.active_composition.is_null() {
                 let sel = inner.session.get_selected_index();
-                if let Some(committed) = inner.session.commit(sel) {
+                if let Some(committed) = lekhani_settings::commit_with_bigram_memory(&mut inner.session,sel) {
                     inner.on_commit();
                     let cid = inner.client_id;
                     let cp = &mut inner.active_composition as *mut *mut c_void;
@@ -1791,7 +1792,7 @@ unsafe extern "system" fn key_sink_on_key_down(
             {
                 let idx = (vk - 0x31) as usize;
                 if idx < inner.session.get_candidates().len().min(5) {
-                    if let Some(committed) = inner.session.commit(idx) {
+                    if let Some(committed) = lekhani_settings::commit_with_bigram_memory(&mut inner.session,idx) {
                         inner.on_commit();
                         let cid = inner.client_id;
                         let cp = &mut inner.active_composition as *mut *mut c_void;
@@ -1821,7 +1822,7 @@ unsafe extern "system" fn key_sink_on_key_down(
             {
                 if !inner.active_composition.is_null() {
                     let sel = inner.session.get_selected_index();
-                    let committed = inner.session.commit(sel).unwrap_or_default();
+                    let committed = lekhani_settings::commit_with_bigram_memory(&mut inner.session,sel).unwrap_or_default();
                     let cid = inner.client_id;
                     let cp = &mut inner.active_composition as *mut *mut c_void;
                     tsf_commit_text(pic, cid, cp, &committed);
@@ -1832,7 +1833,7 @@ unsafe extern "system" fn key_sink_on_key_down(
             } else if vk == VK_LEFT || vk == VK_RIGHT {
                 if !inner.active_composition.is_null() {
                     let sel = inner.session.get_selected_index();
-                    if let Some(committed) = inner.session.commit(sel) {
+                    if let Some(committed) = lekhani_settings::commit_with_bigram_memory(&mut inner.session,sel) {
                         inner.on_commit();
                         let cid = inner.client_id;
                         let cp = &mut inner.active_composition as *mut *mut c_void;
@@ -1848,7 +1849,7 @@ unsafe extern "system" fn key_sink_on_key_down(
                     && (0x31..=0x35).contains(&vk)
                 {
                     let idx = (vk - 0x31) as usize;
-                    if let Some(committed) = inner.session.commit(idx) {
+                    if let Some(committed) = lekhani_settings::commit_with_bigram_memory(&mut inner.session,idx) {
                         inner.on_commit();
                         let cid = inner.client_id;
                         let cp = &mut inner.active_composition as *mut *mut c_void;
@@ -1893,7 +1894,7 @@ unsafe extern "system" fn key_sink_on_key_down(
                         }
                         VK_RETURN => {
                             let sel = inner.session.get_selected_index();
-                            if let Some(committed) = inner.session.commit(sel) {
+                            if let Some(committed) = lekhani_settings::commit_with_bigram_memory(&mut inner.session,sel) {
                                 inner.on_commit();
                                 let cid = inner.client_id;
                                 let cp = &mut inner.active_composition as *mut *mut c_void;
@@ -1904,7 +1905,7 @@ unsafe extern "system" fn key_sink_on_key_down(
                         }
                         VK_SPACE => {
                             let sel = inner.session.get_selected_index();
-                            if let Some(mut committed) = inner.session.commit(sel) {
+                            if let Some(mut committed) = lekhani_settings::commit_with_bigram_memory(&mut inner.session,sel) {
                                 inner.on_commit();
                                 committed.push(' ');
                                 let cid = inner.client_id;
@@ -2027,7 +2028,7 @@ unsafe extern "system" fn key_sink_on_key_down(
                     }
                     VK_SPACE if inner.session.is_prediction_navigated() => {
                         let idx = inner.session.get_selected_index();
-                        if let Some(mut committed) = inner.session.commit(idx) {
+                        if let Some(mut committed) = lekhani_settings::commit_with_bigram_memory(&mut inner.session,idx) {
                             inner.on_commit();
                             committed.push(' ');
                             let cid = inner.client_id;
@@ -2052,7 +2053,7 @@ unsafe extern "system" fn key_sink_on_key_down(
                     }
                     VK_RETURN if inner.session.is_prediction_navigated() => {
                         let idx = inner.session.get_selected_index();
-                        if let Some(committed) = inner.session.commit(idx) {
+                        if let Some(committed) = lekhani_settings::commit_with_bigram_memory(&mut inner.session,idx) {
                             inner.on_commit();
                             let cid = inner.client_id;
                             let cp = &mut inner.active_composition as *mut *mut c_void;
@@ -2109,7 +2110,7 @@ unsafe extern "system" fn key_sink_on_key_down(
                         }
                     } else if !inner.active_composition.is_null() {
                         let sel = inner.session.get_selected_index();
-                        let committed = inner.session.commit(sel).unwrap_or_default();
+                        let committed = lekhani_settings::commit_with_bigram_memory(&mut inner.session,sel).unwrap_or_default();
                         let cid = inner.client_id;
                         let cp = &mut inner.active_composition as *mut *mut c_void;
                         tsf_commit_text(pic, cid, cp, &committed);
