@@ -1075,9 +1075,17 @@ unsafe fn perform_candidate_show(hwnd: HWND) {
     let dpi_hwnd = if fg_hwnd != 0 as _ { fg_hwnd } else { hwnd };
     let scale = (get_window_dpi(dpi_hwnd) as f32 / 96.0).max(1.0);
     let display_cands = pending.candidates;
-    let count = display_cands.len().max(1);
-
     let is_prediction = pending.aux_text.is_empty();
+    let display_cands = if is_prediction {
+        lekhani_settings::filter_prediction_candidates(&display_cands)
+    } else {
+        display_cands
+    };
+    if display_cands.is_empty() {
+        ShowWindow(hwnd, SW_HIDE);
+        return;
+    }
+    let count = display_cands.len().max(1);
     let badge_text = if is_prediction {
         "✦".to_string()
     } else {

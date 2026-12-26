@@ -942,6 +942,33 @@ pub fn load_session_database<P: AsRef<std::path::Path>>(
         .phonetic
         .suggestion_engine
         .load_seq2seq_from_dir(dir);
+    let pro_path = dir.join("transformer_pro_int8.bin");
+    if pro_path.is_file() {
+        let _ = session
+            .phonetic
+            .suggestion_engine
+            .load_pro_transformer_from_path(&pro_path);
+    }
+}
+
+/// Filters out empty, pure-punctuation, or stray single-char ASCII tokens from post-Space
+/// next-word prediction strips so only meaningful words appear.
+pub fn filter_prediction_candidates(cands: &[String]) -> Vec<String> {
+    cands
+        .iter()
+        .filter(|s| {
+            let t = s.trim();
+            if t.is_empty() {
+                return false;
+            }
+            let char_count = t.chars().count();
+            if char_count == 1 && t.is_ascii() {
+                return false;
+            }
+            !t.chars().all(|c| c.is_ascii_punctuation())
+        })
+        .cloned()
+        .collect()
 }
 
 /// Loads `bengali_gru_v2.bin` + `bengali_vocab_v2.json` from `dir` into `session`
@@ -1007,12 +1034,56 @@ pub fn flush_learned_async(session: &lekhani_core::InputSession, config_mgr: &Co
         .name("lekhani-persist".to_string())
         .spawn(move || {
             if has_stats {
-                let on_disk = lekhani_core::ngram::UserStats::load_from_path(&stats_path);
-                // Guard against an older/smaller session snapshot wiping accumulated stats.
-                if stats_clone.total_keystrokes >= on_disk.total_keystrokes
-                    && stats_clone.total_words_typed >= on_disk.total_words_typed
-                {
-                    let _ = stats_clone.save_to_path(&stats_path);
+                static LAST_FLUSHED: std::sync::OnceLock<
+                    std::sync::Mutex<Option<lekhani_core::ngram::UserStats>>,
+                > = std::sync::OnceLock::new();
+                let baseline_mtx = LAST_FLUSHED.get_or_init(|| std::sync::Mutex::new(None));
+                let mut baseline_guard = baseline_mtx.lock().unwrap_or_else(|e| e.into_inner());
+                let mut on_disk = lekhani_core::ngram::UserStats::load_from_path(&stats_path);
+
+                let prev = baseline_guard.as_ref();
+                let dk = stats_clone
+                    .total_keystrokes
+                    .saturating_sub(prev.map_or(0, |p| p.total_keystrokes));
+                let dw = stats_clone
+                    .total_words_typed
+                    .saturating_sub(prev.map_or(0, |p| p.total_words_typed));
+                let ds = stats_clone
+                    .keystrokes_saved
+                    .saturating_sub(prev.map_or(0, |p| p.keystrokes_saved));
+
+                if dk > 0 || dw > 0 || ds > 0 {
+                    on_disk.total_keystrokes += dk;
+                    on_disk.total_words_typed += dw;
+                    on_disk.keystrokes_saved += ds;
+                    for (w, &cur_cnt) in &stats_clone.top_words {
+                        let prev_cnt = prev
+                            .and_then(|p| p.top_words.get(w))
+                            .copied()
+                            .unwrap_or(0);
+                        let delta = cur_cnt.saturating_sub(prev_cnt);
+                        if delta > 0 {
+                            *on_disk.top_words.entry(w.clone()).or_insert(0) += delta;
+                        }
+                    }
+                    for (&ch, &cur_cnt) in &stats_clone.char_frequencies {
+                        let prev_cnt = prev
+                            .and_then(|p| p.char_frequencies.get(&ch))
+                            .copied()
+                            .unwrap_or(0);
+                        let delta = cur_cnt.saturating_sub(prev_cnt);
+                        if delta > 0 {
+                            *on_disk.char_frequencies.entry(ch).or_insert(0) += delta;
+                        }
+                    }
+                    for (w, &ts) in &stats_clone.word_last_seen {
+                        let entry = on_disk.word_last_seen.entry(w.clone()).or_insert(0);
+                        if ts > *entry {
+                            *entry = ts;
+                        }
+                    }
+                    let _ = on_disk.save_to_path(&stats_path);
+                    *baseline_guard = Some(stats_clone);
                 }
             }
             if is_dirty {

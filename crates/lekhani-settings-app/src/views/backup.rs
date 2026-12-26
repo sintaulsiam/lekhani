@@ -10,22 +10,29 @@ impl LekhaniSettingsApp {
         let muted = theme::muted_text(dark);
         let data_dir = lekhani_settings::ConfigManager::get_system_data_dir();
         let models = [
-            ("Dictionary", "dictionary.bin"),
-            ("Bengali LM", "bengali_lm.bin"),
-            ("English LM", "english_lm.bin"),
-            ("Pragyan Unit LM", "pragyan_unit_lm.bin"),
-            ("MicroGRU Neural", "bengali_gru_v2.bin"),
-            ("Seq2Seq INT8", "seq2seq_transliterator_int8.bin"),
-            ("Embeddings", "bengali_embeddings.bin"),
+            ("Dictionary", "dictionary.bin", false),
+            ("Bengali LM", "bengali_lm.bin", false),
+            ("English LM", "english_lm.bin", false),
+            ("Pragyan Unit LM", "pragyan_unit_lm.bin", false),
+            ("MicroGRU Neural", "bengali_gru_v2.bin", false),
+            ("Seq2Seq INT8", "seq2seq_transliterator_int8.bin", false),
+            ("Embeddings", "bengali_embeddings.bin", false),
+            ("Pro Transformer", "transformer_pro_int8.bin", true),
         ];
         let mut active_count = 0usize;
+        let mut required_count = 0usize;
         let mut total_bytes = 0u64;
         let mut model_rows: Vec<Element<'_, Message>> = Vec::with_capacity(models.len() + 1);
-        for (label, file) in &models {
+        for (label, file, is_optional) in &models {
+            if !*is_optional {
+                required_count += 1;
+            }
             let meta = std::fs::metadata(data_dir.join(file)).ok();
             let present = meta.as_ref().is_some_and(|m| m.is_file());
             let size_label = if let Some(m) = meta.filter(|m| m.is_file()) {
-                active_count += 1;
+                if !*is_optional {
+                    active_count += 1;
+                }
                 total_bytes += m.len();
                 let mb = m.len() as f64 / (1024.0 * 1024.0);
                 if mb >= 1.0 {
@@ -36,12 +43,19 @@ impl LekhaniSettingsApp {
             } else {
                 "—".to_string()
             };
+            let badge_label = if present {
+                "Loaded"
+            } else if *is_optional {
+                "Optional"
+            } else {
+                "Missing"
+            };
             model_rows.push(
                 row![
                     text(*label).size(12.5).width(Length::Fill),
                     text(*file).size(11).color(muted),
                     text(size_label).size(11).color(muted).width(62),
-                    container(text(if present { "Loaded" } else { "Missing" }).size(11))
+                    container(text(badge_label).size(11))
                         .padding([2, 8])
                         .style(theme::status_badge_style(dark, present)),
                 ]
@@ -55,11 +69,10 @@ impl LekhaniSettingsApp {
             0,
             row![
                 text(format!(
-                    "{active_count} / {} models active  •  {total_mb:.1} MB total",
-                    models.len()
+                    "{active_count} / {required_count} core models active  •  {total_mb:.1} MB total"
                 ))
                 .size(12)
-                .color(if active_count == models.len() {
+                .color(if active_count == required_count {
                     theme::accent_for_theme(dark)
                 } else {
                     muted
