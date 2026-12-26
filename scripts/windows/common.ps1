@@ -6,7 +6,7 @@ $script:LekhaniInstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Lekhani'
 $script:LekhaniCertSubject = 'CN=Lekhani Local Code Signing, O=Lekhani'
 $script:LekhaniIsccPath   = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'
 $script:LekhaniIssPath    = Join-Path $script:LekhaniRepoRoot 'packaging\windows\lekhani.iss'
-$script:LekhaniInstaller  = Join-Path $script:LekhaniRepoRoot 'dist\Lekhani-v1.2.0-Setup.exe'
+$script:LekhaniInstaller  = Join-Path $script:LekhaniRepoRoot 'dist\Lekhani-v1.2.1-Setup.exe'
 
 function Get-LekhaniSigningCert {
     $cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert -ErrorAction SilentlyContinue |
