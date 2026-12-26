@@ -797,6 +797,7 @@ unsafe extern "system" fn tip_deactivate(this: *mut c_void) -> HRESULT {
             inner.active_composition = std::ptr::null_mut();
         }
         inner.last_anchor = None;
+        inner.last_retro_undo = None;
         inner.bengali_active = false;
         inner.session.clear_context();
         let tm = inner.thread_mgr;
@@ -850,6 +851,7 @@ unsafe extern "system" fn key_sink_on_set_focus(this: *mut c_void, f_foreground:
         if f_foreground == 0 {
             inner.session.clear_context();
             inner.last_anchor = None;
+            inner.last_retro_undo = None;
             vec![
                 TsfIpcMessage::TipFocus {
                     fg_hwnd: 0,
