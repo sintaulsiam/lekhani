@@ -20,7 +20,8 @@ use windows_sys::Win32::Graphics::Gdi::{
     PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    GetAsyncKeyState, GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE,
+    TRACKMOUSEEVENT, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos,
@@ -49,6 +50,9 @@ const HKL_SYNC_TIMER_ID: usize = 0x2003;
 const HKL_SYNC_INTERVAL_MS: u32 = 50;
 const TOPBAR_FADE_TIMER_ID: usize = 0x2004;
 const DD_FADE_TIMER_ID: usize = 0x2005;
+const DD_OUTSIDE_TIMER_ID: usize = 0x2006;
+const DD_OUTSIDE_POLL_MS: u32 = 40;
+static DD_PREV_BTN_DOWN: AtomicBool = AtomicBool::new(false);
 const FADE_TICK_MS: u32 = 16;
 const TOPBAR_ALPHA_ACTIVE: u8 = 255;
 const TOPBAR_ALPHA_DIMMED: u8 = 185;
@@ -905,6 +909,7 @@ unsafe fn hide_dropdown_now() {
             if GetCapture() == dd_hwnd {
                 ReleaseCapture();
             }
+            KillTimer(dd_hwnd, DD_OUTSIDE_TIMER_ID);
             ShowWindow(dd_hwnd, SW_HIDE);
         }
     }
@@ -1321,7 +1326,11 @@ unsafe fn open_styled_dropdown(topbar_hwnd: HWND, kind: DropdownKind, anchor_x_r
         SWP_NOACTIVATE | SWP_SHOWWINDOW,
     );
     InvalidateRect(dd_hwnd, std::ptr::null(), 0);
+    let btn_down = (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0
+        || (GetAsyncKeyState(VK_RBUTTON as i32) as u16 & 0x8000) != 0;
+    DD_PREV_BTN_DOWN.store(btn_down, Ordering::Relaxed);
     SetTimer(dd_hwnd, DD_FADE_TIMER_ID, FADE_TICK_MS, None);
+    SetTimer(dd_hwnd, DD_OUTSIDE_TIMER_ID, DD_OUTSIDE_POLL_MS, None);
 }
 
 unsafe fn execute_dropdown_action(action: DropdownAction) {
@@ -2185,6 +2194,7 @@ unsafe extern "system" fn dropdown_wnd_proc(
             if GetCapture() == hwnd {
                 ReleaseCapture();
             }
+            KillTimer(hwnd, DD_OUTSIDE_TIMER_ID);
             ShowWindow(hwnd, SW_HIDE);
             if TOPBAR_VISIBLE.load(Ordering::SeqCst) {
                 if let Ok(guard) = TOPBAR_HWND.lock() {
@@ -2322,6 +2332,42 @@ unsafe extern "system" fn dropdown_wnd_proc(
                 SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
                 if t >= 1.0 {
                     KillTimer(hwnd, DD_FADE_TIMER_ID);
+                }
+            } else if wparam == DD_OUTSIDE_TIMER_ID {
+                let esc_down = (GetAsyncKeyState(VK_ESCAPE as i32) as u16 & 0x8000) != 0;
+                if esc_down {
+                    hide_dropdown_now();
+                    return 0;
+                }
+                let btn_down = (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0
+                    || (GetAsyncKeyState(VK_RBUTTON as i32) as u16 & 0x8000) != 0;
+                let was_down = DD_PREV_BTN_DOWN.swap(btn_down, Ordering::Relaxed);
+                if btn_down && !was_down {
+                    let mut pt = POINT { x: 0, y: 0 };
+                    GetCursorPos(&mut pt);
+                    let mut dd_rc: RECT = std::mem::zeroed();
+                    let in_dd = GetWindowRect(hwnd, &mut dd_rc) != 0
+                        && pt.x >= dd_rc.left
+                        && pt.x < dd_rc.right
+                        && pt.y >= dd_rc.top
+                        && pt.y < dd_rc.bottom;
+                    let in_tb = if let Ok(guard) = TOPBAR_HWND.lock() {
+                        if let Some(tb) = *guard {
+                            let mut tb_rc: RECT = std::mem::zeroed();
+                            GetWindowRect(tb as HWND, &mut tb_rc) != 0
+                                && pt.x >= tb_rc.left
+                                && pt.x < tb_rc.right
+                                && pt.y >= tb_rc.top
+                                && pt.y < tb_rc.bottom
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+                    if !in_dd && !in_tb {
+                        hide_dropdown_now();
+                    }
                 }
             }
             0
