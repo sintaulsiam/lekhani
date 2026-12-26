@@ -146,7 +146,7 @@ impl LekhaniEngineContext {
     pub fn commit(&mut self, idx: usize) -> Option<String> {
         let committed = self.session.commit(idx)?;
         self.commit_count += 1;
-        if self.commit_count.is_multiple_of(60) {
+        if self.commit_count.is_multiple_of(5) {
             lekhani_settings::flush_learned_async(&self.session, &self.config_mgr);
         }
         Some(committed)

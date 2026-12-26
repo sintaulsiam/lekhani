@@ -442,7 +442,7 @@ impl HookState {
 
     fn on_commit(&mut self) {
         self.commit_counter += 1;
-        if self.commit_counter.is_multiple_of(60) {
+        if self.commit_counter.is_multiple_of(5) {
             self.flush_learned();
         }
     }
