@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::CloseHandle;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject,
     DrawTextW, GdiFlush, GetDC, ReleaseDC, SelectObject, SetBkMode, SetTextColor, BITMAPINFO,
@@ -24,14 +24,14 @@ use windows_sys::Win32::UI::Shell::{
     NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, AppendMenuW, BringWindowToTop, CreateIconIndirect, CreatePopupMenu,
-    CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW,
-    FindWindowW, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics,
+    AllowSetForegroundWindow, BringWindowToTop, CreateIconIndirect,
+    CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW,
+    FindWindowW, GetForegroundWindow, GetMessageW, GetSystemMetrics,
     GetWindowThreadProcessId, IsIconic, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassExW,
-    RegisterWindowMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, TrackPopupMenu, HICON,
-    HWND_NOTOPMOST, HWND_TOPMOST, ICONINFO, IDI_APPLICATION, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
-    MF_STRING, MF_UNCHECKED, MSG, SM_CXSMICON, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE,
-    SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK,
+    RegisterWindowMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, HICON,
+    HWND_NOTOPMOST, HWND_TOPMOST, ICONINFO, IDI_APPLICATION,
+    MSG, SM_CXSMICON, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE,
+    SW_SHOW, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK,
     WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW,
 };
 
@@ -745,82 +745,18 @@ unsafe fn switch_layout_from_tray(hwnd: HWND, new_layout: &str) {
 }
 
 unsafe fn show_tray_menu(hwnd: HWND) {
-    enable_dark_menu_theme();
-    let mut pt = POINT { x: 0, y: 0 };
-    GetCursorPos(&mut pt);
-
-    let hmenu = CreatePopupMenu();
-    let switch_topbar_label: Vec<u16> = "Switch to Floating Topbar\0".encode_utf16().collect();
-    let toggle_label: Vec<u16> = if IS_BENGALI.load(Ordering::SeqCst) {
-        "Switch to English (F12)\0".encode_utf16().collect()
-    } else {
-        "Switch to Bengali (F12)\0".encode_utf16().collect()
-    };
-    let viewer_label: Vec<u16> = "Layout Viewer...\0".encode_utf16().collect();
-    let tools_label: Vec<u16> = "Tools && Conjuncts...\0".encode_utf16().collect();
-    let settings_label: Vec<u16> = "Settings...\0".encode_utf16().collect();
-    let exit_label: Vec<u16> = "Exit Lekhani\0".encode_utf16().collect();
-
-    AppendMenuW(
-        hmenu,
-        MF_STRING,
-        ID_TRAY_SWITCH_TOPBAR,
-        switch_topbar_label.as_ptr(),
-    );
-    AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
-    AppendMenuW(hmenu, MF_STRING, ID_TRAY_TOGGLE, toggle_label.as_ptr());
-
-    // Layout submenu (dynamically discovered)
-    let hsub_layout = CreatePopupMenu();
     let cur_layout = ACTIVE_LAYOUT
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-
     let layouts = discover_available_layouts();
     *DISCOVERED_LAYOUTS.lock().unwrap_or_else(|e| e.into_inner()) = layouts.clone();
-
-    for (idx, name) in layouts.iter().enumerate() {
-        if ID_LAYOUT_BASE + idx > ID_LAYOUT_MAX {
-            break;
-        }
-        let is_active = lekhani_settings::layouts_match(name, &cur_layout);
-        let label: Vec<u16> = format!("{name}\0").encode_utf16().collect();
-        AppendMenuW(
-            hsub_layout,
-            MF_STRING | if is_active { MF_CHECKED } else { MF_UNCHECKED },
-            ID_LAYOUT_BASE + idx,
-            label.as_ptr(),
-        );
-    }
-
-    let layout_sub_title: Vec<u16> = "Keyboard Layout (Ctrl+F12)\0".encode_utf16().collect();
-    AppendMenuW(
-        hmenu,
-        MF_POPUP,
-        hsub_layout as usize,
-        layout_sub_title.as_ptr(),
-    );
-
-    AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
-    AppendMenuW(hmenu, MF_STRING, ID_TRAY_VIEWER, viewer_label.as_ptr());
-    AppendMenuW(hmenu, MF_STRING, ID_TRAY_TOOLS, tools_label.as_ptr());
-    AppendMenuW(hmenu, MF_STRING, ID_TRAY_SETTINGS, settings_label.as_ptr());
-    AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
-    AppendMenuW(hmenu, MF_STRING, ID_TRAY_EXIT, exit_label.as_ptr());
-
-    SetForegroundWindow(hwnd);
-    TrackPopupMenu(
-        hmenu,
-        TPM_LEFTALIGN | TPM_BOTTOMALIGN,
-        pt.x,
-        pt.y,
-        0,
+    crate::win_tray_menu::show_tray_menu_card(
         hwnd,
-        std::ptr::null(),
+        IS_BENGALI.load(Ordering::SeqCst),
+        &cur_layout,
+        &layouts,
     );
-    PostMessageW(hwnd, 0, 0, 0); // WM_NULL (mandatory per Win32 tray documentation)
-    DestroyMenu(hmenu);
 }
 
 unsafe extern "system" fn tray_wnd_proc(

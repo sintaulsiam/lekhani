@@ -17,6 +17,8 @@ mod win_osd;
 mod win_topbar;
 #[cfg(windows)]
 mod win_tray;
+#[cfg(windows)]
+mod win_tray_menu;
 
 use lekhani_settings::ConfigManager;
 #[cfg(unix)]
