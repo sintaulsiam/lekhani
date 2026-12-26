@@ -229,8 +229,92 @@ unsafe fn perform_osd_show(hwnd: HWND) {
         .strip_prefix("Lekhani • ")
         .or_else(|| sub_text.strip_prefix("Lekhani TSF • "))
         .unwrap_or(&sub_text);
-    let est_chars = title_text.chars().count() + clean_sub.chars().count();
-    let width = ((92.0 + est_chars as f32 * 6.8).clamp(164.0, 340.0) * scale).round() as i32;
+    let display_title = if title_text == "English" {
+        "ENG".to_string()
+    } else {
+        title_text.clone()
+    };
+    let display_sub = if clean_sub == "Standard Typing Mode" {
+        "US Keyboard"
+    } else {
+        clean_sub
+    };
+    // Measure exact pixel widths so left & right padding are symmetrical.
+    let mut measured_w = (160.0 * scale).round() as i32;
+    let hdc_screen = windows_sys::Win32::Graphics::Gdi::GetDC(0 as _);
+    if hdc_screen != 0 as _ {
+        let is_bn = OSD_DATA
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|d| d.is_bengali);
+        let t_name: Vec<u16> = if is_bn {
+            "Nirmala UI\0".encode_utf16().collect()
+        } else {
+            "Segoe UI\0".encode_utf16().collect()
+        };
+        let t_font = CreateFontW(
+            (-14.0 * scale).round() as i32,
+            0,
+            0,
+            0,
+            600,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            4,
+            0,
+            t_name.as_ptr(),
+        );
+        let s_name: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
+        let s_font = CreateFontW(
+            (-12.5 * scale).round() as i32,
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            4,
+            0,
+            s_name.as_ptr(),
+        );
+        let old_f = SelectObject(hdc_screen, t_font as _);
+        let t_u16: Vec<u16> = display_title.encode_utf16().collect();
+        let mut t_sz = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
+        windows_sys::Win32::Graphics::Gdi::GetTextExtentPoint32W(
+            hdc_screen,
+            t_u16.as_ptr(),
+            t_u16.len() as i32,
+            &mut t_sz,
+        );
+        let mut total = t_sz.cx;
+        if !display_sub.is_empty() {
+            SelectObject(hdc_screen, s_font as _);
+            let s_u16: Vec<u16> = display_sub.encode_utf16().collect();
+            let mut s_sz = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
+            windows_sys::Win32::Graphics::Gdi::GetTextExtentPoint32W(
+                hdc_screen,
+                s_u16.as_ptr(),
+                s_u16.len() as i32,
+                &mut s_sz,
+            );
+            total += (21.0 * scale).round() as i32 + s_sz.cx;
+        }
+        SelectObject(hdc_screen, old_f);
+        DeleteObject(t_font as _);
+        DeleteObject(s_font as _);
+        windows_sys::Win32::Graphics::Gdi::ReleaseDC(0 as _, hdc_screen);
+        measured_w = total + (32.0 * scale).round() as i32; // 16px left + 16px right
+    }
+    let width = measured_w.max((92.0 * scale).round() as i32);
     let height = (40.0 * scale).round() as i32;
 
     // Target the active monitor where the foreground window is located
@@ -372,8 +456,8 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
     if win_w <= 0 || win_h <= 0 {
         return;
     }
-    let bg_color = if dark { 0x001D1411 } else { 0x00FCFAF8 };
-    let border_color = if dark { 0x0046372C } else { 0x00E1D5CB };
+    let bg_color = if dark { 0x0024_2020 } else { 0x00FB_F9F9 };
+    let border_color = if dark { 0x003D_3A3A } else { 0x00E4_E4E4 };
 
     // Top-down 32-bit BGRA DIB for anti-aliased status dot and subtle border.
     let mem_dc = windows_sys::Win32::Graphics::Gdi::CreateCompatibleDC(hdc);
@@ -429,84 +513,8 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
         );
     }
 
-    // Compact anti-aliased mini badge on the left (matches Topbar pill: বা / EN).
-    let badge_w = (26.0 * scale).round() as i32;
-    let badge_h = (22.0 * scale).round() as i32;
-    let badge_x = (9.0 * scale).round() as i32;
-    let badge_y = (win_h - badge_h) / 2;
-    let badge_rect = RECT {
-        left: badge_x,
-        top: badge_y,
-        right: badge_x + badge_w,
-        bottom: badge_y + badge_h,
-    };
-    let badge_bg = if data.is_bengali {
-        if dark {
-            0x006A_9610 // Calm emerald #10966A (matches Topbar & Candidate strip)
-        } else {
-            0x0069_9605 // #059669
-        }
-    } else if dark {
-        0x0039_2E2A
-    } else {
-        0x00F0_EAE6
-    };
-    crate::win_gfx::draw_aa_round_rect_bgra(
-        px_slice,
-        win_w,
-        win_h,
-        badge_rect,
-        5.0 * scale,
-        Some(badge_bg),
-        None,
-        0.0,
-    );
-
+    // Option B — Native Win11 monochrome flyout: [বাংলা | Avro Phonetic] / [ENG | US Keyboard]
     SetBkMode(mem_dc, TRANSPARENT as _);
-
-    let badge_font_name: Vec<u16> = if data.is_bengali {
-        "Nirmala UI\0".encode_utf16().collect()
-    } else {
-        "Segoe UI\0".encode_utf16().collect()
-    };
-    let badge_font = CreateFontW(
-        (-11.0 * scale).round() as i32,
-        0,
-        0,
-        0,
-        700,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        4,
-        0,
-        badge_font_name.as_ptr(),
-    );
-    let old_font = SelectObject(mem_dc, badge_font as _);
-    SetTextColor(
-        mem_dc,
-        if data.is_bengali {
-            0x00FF_FFFF
-        } else if dark {
-            0x00E8_E4E2
-        } else {
-            0x002A_221E
-        },
-    );
-    let mut badge_utf16: Vec<u16> = if data.is_bengali { "বা" } else { "EN" }
-        .encode_utf16()
-        .collect();
-    let mut badge_draw = badge_rect;
-    DrawTextW(
-        mem_dc,
-        badge_utf16.as_mut_ptr(),
-        badge_utf16.len() as i32,
-        &mut badge_draw,
-        windows_sys::Win32::Graphics::Gdi::DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-    );
 
     let title_font_name: Vec<u16> = if data.is_bengali {
         "Nirmala UI\0".encode_utf16().collect()
@@ -514,7 +522,7 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
         "Segoe UI\0".encode_utf16().collect()
     };
     let title_font = CreateFontW(
-        (-13.0 * scale).round() as i32,
+        (-14.0 * scale).round() as i32,
         0,
         0,
         0,
@@ -531,7 +539,7 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
     );
     let sub_name: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
     let sub_font = CreateFontW(
-        (-11.5 * scale).round() as i32,
+        (-12.5 * scale).round() as i32,
         0,
         0,
         0,
@@ -547,15 +555,25 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
         sub_name.as_ptr(),
     );
 
-    let clean_sub = data
+    let display_title = if data.title == "English" {
+        "ENG"
+    } else {
+        &data.title
+    };
+    let raw_sub = data
         .subtitle
         .strip_prefix("Lekhani • ")
         .or_else(|| data.subtitle.strip_prefix("Lekhani TSF • "))
         .unwrap_or(&data.subtitle);
+    let display_sub = if raw_sub == "Standard Typing Mode" {
+        "US Keyboard"
+    } else {
+        raw_sub
+    };
 
-    SelectObject(mem_dc, title_font as _);
-    SetTextColor(mem_dc, if dark { 0x00F5_F4F4 } else { 0x001E_1A18 });
-    let mut title_utf16: Vec<u16> = data.title.encode_utf16().collect();
+    let old_font = SelectObject(mem_dc, title_font as _);
+    SetTextColor(mem_dc, if dark { 0x00FF_FFFF } else { 0x001B_1818 });
+    let mut title_utf16: Vec<u16> = display_title.encode_utf16().collect();
     let mut title_sz = windows_sys::Win32::Foundation::SIZE { cx: 0, cy: 0 };
     windows_sys::Win32::Graphics::Gdi::GetTextExtentPoint32W(
         mem_dc,
@@ -563,11 +581,11 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
         title_utf16.len() as i32,
         &mut title_sz,
     );
-    let left_x = badge_rect.right + (9.0 * scale).round() as i32;
+    let pad_x = (16.0 * scale).round() as i32;
     let mut title_rect = RECT {
-        left: left_x,
+        left: pad_x,
         top: 0,
-        right: left_x + title_sz.cx + (4.0 * scale).round() as i32,
+        right: pad_x + title_sz.cx,
         bottom: win_h,
     };
     DrawTextW(
@@ -578,15 +596,28 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
         windows_sys::Win32::Graphics::Gdi::DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
 
-    if !clean_sub.is_empty() {
+    if !display_sub.is_empty() {
+        let div_x = title_rect.right + (10.0 * scale).round() as i32;
+        let div_h = (14.0 * scale).round() as i32;
+        let div_y0 = (win_h - div_h) / 2;
+        let div_pen = windows_sys::Win32::Graphics::Gdi::CreatePen(
+            windows_sys::Win32::Graphics::Gdi::PS_SOLID,
+            1,
+            if dark { 0x004A_4646 } else { 0x00D4_D4D4 },
+        );
+        let old_pen = SelectObject(mem_dc, div_pen as _);
+        windows_sys::Win32::Graphics::Gdi::MoveToEx(mem_dc, div_x, div_y0, std::ptr::null_mut());
+        windows_sys::Win32::Graphics::Gdi::LineTo(mem_dc, div_x, div_y0 + div_h);
+        SelectObject(mem_dc, old_pen);
+        DeleteObject(div_pen as _);
+
         SelectObject(mem_dc, sub_font as _);
-        SetTextColor(mem_dc, if dark { 0x00A1_9894 } else { 0x006B_605B });
-        let combined = format!("·  {clean_sub}");
-        let mut sub_utf16: Vec<u16> = combined.encode_utf16().collect();
+        SetTextColor(mem_dc, if dark { 0x00C2_B8B4 } else { 0x0070_655F });
+        let mut sub_utf16: Vec<u16> = display_sub.encode_utf16().collect();
         let mut sub_rect = RECT {
-            left: title_rect.right + (4.0 * scale).round() as i32,
+            left: div_x + (11.0 * scale).round() as i32,
             top: 0,
-            right: win_w - (12.0 * scale).round() as i32,
+            right: win_w - pad_x,
             bottom: win_h,
         };
         DrawTextW(
@@ -599,7 +630,6 @@ unsafe fn paint_osd(hwnd: HWND, hdc: HDC) {
     }
 
     SelectObject(mem_dc, old_font);
-    DeleteObject(badge_font as _);
     DeleteObject(title_font as _);
     DeleteObject(sub_font as _);
 
