@@ -19,14 +19,44 @@ use windows_sys::Win32::System::Registry::{
 use crate::com::*;
 use crate::guid::{
     CLSID_TF_CategoryMgr, CLSID_TF_InputProcessorProfiles, CLSID_LEKHANI_TIP, GUID_LEKHANI_PROFILE,
-    GUID_TFCAT_TIP_KEYBOARD, LANGID_BENGALI_BD,
+    GUID_TFCAT_TIP_KEYBOARD, LANGID_BENGALI_BD, LEKHANI_PROFILE_DESC, LEKHANI_TIP_DESC,
 };
 
+#[cfg(not(debug_assertions))]
 const CLSID_PATH_HKCR: &str = "CLSID\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}";
+#[cfg(debug_assertions)]
+const CLSID_PATH_HKCR: &str = "CLSID\\{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}";
+
+#[cfg(not(debug_assertions))]
 const INPROC_PATH_HKCR: &str = "CLSID\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\InprocServer32";
+#[cfg(debug_assertions)]
+const INPROC_PATH_HKCR: &str = "CLSID\\{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}\\InprocServer32";
+
+#[cfg(not(debug_assertions))]
 const CLSID_PATH_HKCU: &str = "Software\\Classes\\CLSID\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}";
+#[cfg(debug_assertions)]
+const CLSID_PATH_HKCU: &str = "Software\\Classes\\CLSID\\{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}";
+
+#[cfg(not(debug_assertions))]
 const INPROC_PATH_HKCU: &str =
     "Software\\Classes\\CLSID\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\InprocServer32";
+#[cfg(debug_assertions)]
+const INPROC_PATH_HKCU: &str =
+    "Software\\Classes\\CLSID\\{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}\\InprocServer32";
+
+#[cfg(not(debug_assertions))]
+const CTF_PROFILE_SUBKEY: &str =
+    "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile\\0x00000845\\{9B24D980-A4D2-475C-9A81-A6B4628DF801}";
+#[cfg(debug_assertions)]
+const CTF_PROFILE_SUBKEY: &str =
+    "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile\\0x00000845\\{9B24D981-A4D2-475C-9A81-A6B4628DF801}";
+
+#[cfg(not(debug_assertions))]
+const TIP_LAYOUT_ID: &str =
+    "0845:{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}{9B24D980-A4D2-475C-9A81-A6B4628DF801}\0";
+#[cfg(debug_assertions)]
+const TIP_LAYOUT_ID: &str =
+    "0845:{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}{9B24D981-A4D2-475C-9A81-A6B4628DF801}\0";
 
 pub unsafe fn register_server(hmodule: *mut c_void) -> HRESULT {
     let mut module_path = [0u16; 1024];
@@ -35,7 +65,7 @@ pub unsafe fn register_server(hmodule: *mut c_void) -> HRESULT {
         return E_FAIL;
     }
     let dll_path = String::from_utf16_lossy(&module_path[..len as usize]);
-    let desc = "Lekhani Bengali Text Input Processor";
+    let desc = LEKHANI_TIP_DESC;
     let threading = "Apartment";
 
     // Register COM InprocServer32 under HKCR if elevated, else fall back to per-user HKCU\Software\Classes.
@@ -63,7 +93,7 @@ pub unsafe fn register_server(hmodule: *mut c_void) -> HRESULT {
     let did_init = CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32) >= 0;
 
     // Register TSF Language Profile (visible in Win+Space & Language Bar)
-    let profile_desc: Vec<u16> = "Lekhani Bengali\0".encode_utf16().collect();
+    let profile_desc: Vec<u16> = format!("{LEKHANI_PROFILE_DESC}\0").encode_utf16().collect();
     let icon_path: Vec<u16> = module_path[..len as usize].to_vec();
     let mut profiles: *mut c_void = ptr::null_mut();
     let hr_prof = CoCreateInstance(
@@ -130,12 +160,7 @@ pub unsafe fn register_server(hmodule: *mut c_void) -> HRESULT {
 
     // Clear any stale per-user Enable=0 override and persist into Windows' User Language List
     // so the taskbar language picker stays visible across reboots.
-    let _ = create_reg_key_dword(
-        HKEY_CURRENT_USER,
-        "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile\\0x00000845\\{9B24D980-A4D2-475C-9A81-A6B4628DF801}",
-        "Enable",
-        1,
-    );
+    let _ = create_reg_key_dword(HKEY_CURRENT_USER, CTF_PROFILE_SUBKEY, "Enable", 1);
     call_install_layout_or_tip(false);
 
     if did_init {
@@ -275,10 +300,7 @@ unsafe fn call_install_layout_or_tip(uninstall: bool) {
     if let Some(proc_ptr) = GetProcAddress(lib, c"InstallLayoutOrTip".as_ptr() as *const u8) {
         type InstallLayoutOrTipFn = unsafe extern "system" fn(*const u16, u32) -> i32;
         let func: InstallLayoutOrTipFn = std::mem::transmute(proc_ptr);
-        let tip_id: Vec<u16> =
-            "0845:{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}{9B24D980-A4D2-475C-9A81-A6B4628DF801}\0"
-                .encode_utf16()
-                .collect();
+        let tip_id: Vec<u16> = TIP_LAYOUT_ID.encode_utf16().collect();
         let flags = if uninstall { ILOT_UNINSTALL } else { 0 };
         let _ = func(tip_id.as_ptr(), flags);
     }

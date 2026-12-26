@@ -35,19 +35,33 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed (exit $LASTEXITCODE)" }
 
     $outDir = Join-Path $script:LekhaniRepoRoot "target\$Profile"
+    $installDir = if ($Profile -eq 'debug') {
+        Join-Path $env:LOCALAPPDATA 'Programs\Lekhani-Dev'
+    } else {
+        $script:LekhaniInstallDir
+    }
+    New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+    Write-Host "[dir] Install target ($Profile): $installDir"
 
     if ($Target -eq 'tsf' -or $Target -eq 'all') {
         $dll = Join-Path $outDir 'lekhani_tsf.dll'
         if (-not $NoSign) { Sign-LekhaniFile -Path $dll }
-        Install-LockedDll -Source $dll -Destination (Join-Path $script:LekhaniInstallDir 'lekhani_tsf.dll')
+        $destDll = Join-Path $installDir 'lekhani_tsf.dll'
+        Install-LockedDll -Source $dll -Destination $destDll
+        if ($Profile -eq 'debug') {
+            $reg = Start-Process -FilePath 'regsvr32.exe' -ArgumentList @('/s', "`"$destDll`"") -Wait -PassThru
+            Write-Host "[register] regsvr32 /s $destDll (exit $($reg.ExitCode))"
+        }
     }
 
     if ($Target -eq 'gui' -or $Target -eq 'all') {
         $guiExe = Join-Path $outDir 'lekhani-gui.exe'
         if (-not $NoSign) { Sign-LekhaniFile -Path $guiExe }
-        Get-Process -Name 'lekhani-gui' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Get-Process -Name 'lekhani-gui' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -and $_.Path.StartsWith($installDir, [System.StringComparison]::OrdinalIgnoreCase) } |
+            Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 300
-        Copy-Item -Path $guiExe -Destination (Join-Path $script:LekhaniInstallDir 'lekhani-gui.exe') -Force
+        Copy-Item -Path $guiExe -Destination (Join-Path $installDir 'lekhani-gui.exe') -Force
         Write-Host "[install] Updated lekhani-gui.exe"
     }
 
@@ -55,12 +69,12 @@ try {
         foreach ($exeName in @('lekhani-settings.exe', 'lekhani.exe')) {
             $exePath = Join-Path $outDir $exeName
             if (-not $NoSign) { Sign-LekhaniFile -Path $exePath }
-            Copy-Item -Path $exePath -Destination (Join-Path $script:LekhaniInstallDir $exeName) -Force
+            Copy-Item -Path $exePath -Destination (Join-Path $installDir $exeName) -Force
             Write-Host "[install] Updated $exeName"
         }
 
         $srcDict = Join-Path $script:LekhaniRepoRoot 'data\dictionaries'
-        $dstDict = Join-Path $script:LekhaniInstallDir 'data\dictionaries'
+        $dstDict = Join-Path $installDir 'data\dictionaries'
         if (Test-Path $srcDict) {
             New-Item -ItemType Directory -Force -Path $dstDict | Out-Null
             $copied = 0
@@ -91,9 +105,11 @@ try {
     if ($CleanOld) { Remove-StaleOldDlls }
 
     if ($RestartGui) {
-        Get-Process -Name 'lekhani-gui' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Get-Process -Name 'lekhani-gui' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -and $_.Path.StartsWith($installDir, [System.StringComparison]::OrdinalIgnoreCase) } |
+            Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 300
-        $installedGui = Join-Path $script:LekhaniInstallDir 'lekhani-gui.exe'
+        $installedGui = Join-Path $installDir 'lekhani-gui.exe'
         $proc = Start-Process -FilePath $installedGui -PassThru
         Write-Host "[run] Started lekhani-gui.exe (PID $($proc.Id))"
     }

@@ -5,14 +5,48 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+#[cfg(not(debug_assertions))]
 pub const WINDOWS_SETTINGS_MUTEX: &str = "Local\\LekhaniSettingsSingleton\0";
+#[cfg(debug_assertions)]
+pub const WINDOWS_SETTINGS_MUTEX: &str = "Local\\LekhaniDevSettingsSingleton\0";
+
+#[cfg(not(debug_assertions))]
 pub const WINDOWS_SETTINGS_WAKE_EVENT: &str = "Local\\LekhaniSettingsWakeEvent\0";
+#[cfg(debug_assertions)]
+pub const WINDOWS_SETTINGS_WAKE_EVENT: &str = "Local\\LekhaniDevSettingsWakeEvent\0";
+
+#[cfg(not(debug_assertions))]
 pub const WINDOWS_GUI_MUTEX: &str = "Local\\LekhaniGuiSingleton\0";
+#[cfg(debug_assertions)]
+pub const WINDOWS_GUI_MUTEX: &str = "Local\\LekhaniDevGuiSingleton\0";
+
+#[cfg(not(debug_assertions))]
 pub const WINDOWS_GUI_EXIT_EVENT: &str = "Local\\LekhaniGuiExitEvent\0";
+#[cfg(debug_assertions)]
+pub const WINDOWS_GUI_EXIT_EVENT: &str = "Local\\LekhaniDevGuiExitEvent\0";
+
+#[cfg(not(debug_assertions))]
 pub const WINDOWS_TSF_IPC_WINDOW: &str = "LekhaniCandidateIpc\0";
+#[cfg(debug_assertions)]
+pub const WINDOWS_TSF_IPC_WINDOW: &str = "LekhaniDevCandidateIpc\0";
+
 pub const WINDOWS_TSF_IPC_MAGIC: usize = 0x4C4B_5453; // 'LKTS'
+#[cfg(not(debug_assertions))]
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub const WINDOWS_SHARED_STATE_NAME: &str = "Local\\LekhaniSharedStateV1\0";
+#[cfg(debug_assertions)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub const WINDOWS_SHARED_STATE_NAME: &str = "Local\\LekhaniDevSharedStateV1\0";
+
+#[cfg(not(debug_assertions))]
+pub const WINDOWS_TSF_CLSID_STR: &str = "{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}";
+#[cfg(debug_assertions)]
+pub const WINDOWS_TSF_CLSID_STR: &str = "{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}";
+
+#[cfg(not(debug_assertions))]
+pub const WINDOWS_TSF_PROFILE_GUID_STR: &str = "{9B24D980-A4D2-475C-9A81-A6B4628DF801}";
+#[cfg(debug_assertions)]
+pub const WINDOWS_TSF_PROFILE_GUID_STR: &str = "{9B24D981-A4D2-475C-9A81-A6B4628DF801}";
 pub const SHARED_STATE_SOURCE_GUI: u32 = 1;
 pub const SHARED_STATE_SOURCE_TSF: u32 = 2;
 
@@ -568,26 +602,22 @@ pub fn is_windows_tsf_registered() -> bool {
         use windows_sys::Win32::System::Registry::{
             HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
         };
-        let dll_path = read_reg_sz(
-            HKEY_CLASSES_ROOT,
-            "CLSID\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\InprocServer32",
-        )
-        .or_else(|| {
-            read_reg_sz(
-                HKEY_CURRENT_USER,
-                "Software\\Classes\\CLSID\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\InprocServer32",
-            )
-        });
+        let clsid_hkcr = format!("CLSID\\{WINDOWS_TSF_CLSID_STR}\\InprocServer32");
+        let clsid_hkcu =
+            format!("Software\\Classes\\CLSID\\{WINDOWS_TSF_CLSID_STR}\\InprocServer32");
+        let dll_path = read_reg_sz(HKEY_CLASSES_ROOT, &clsid_hkcr)
+            .or_else(|| read_reg_sz(HKEY_CURRENT_USER, &clsid_hkcu));
         let Some(path) = dll_path else {
             return false;
         };
         if !std::path::Path::new(&path).exists() {
             return false;
         }
-        let profile_subkey =
-            "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile\\0x00000845\\{9B24D980-A4D2-475C-9A81-A6B4628DF801}";
-        reg_key_exists(HKEY_LOCAL_MACHINE, profile_subkey)
-            || reg_key_exists(HKEY_CURRENT_USER, profile_subkey)
+        let profile_subkey = format!(
+            "SOFTWARE\\Microsoft\\CTF\\TIP\\{WINDOWS_TSF_CLSID_STR}\\LanguageProfile\\0x00000845\\{WINDOWS_TSF_PROFILE_GUID_STR}"
+        );
+        reg_key_exists(HKEY_LOCAL_MACHINE, &profile_subkey)
+            || reg_key_exists(HKEY_CURRENT_USER, &profile_subkey)
     }
     #[cfg(not(target_os = "windows"))]
     {

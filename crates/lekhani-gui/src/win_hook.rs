@@ -173,8 +173,14 @@ pub fn request_os_input_language(want_bengali: bool) -> bool {
     const LANGID_BENGALI_BD: u16 = 0x0845;
     const CLSID_TF_PROFILES: Guid = Guid::from_u128(0x33c53a50_f456_4884_b049_85fd643ecfed);
     const IID_ITF_PROFILE_MGR: Guid = Guid::from_u128(0x71c6e74c_0f28_11d8_a82a_00065b84435c);
+    #[cfg(not(debug_assertions))]
     const CLSID_LEKHANI_TIP: Guid = Guid::from_u128(0x7c149b90_d82a_4d7f_8bc2_d9a3e4e81a25);
+    #[cfg(debug_assertions)]
+    const CLSID_LEKHANI_TIP: Guid = Guid::from_u128(0x7c149b91_d82a_4d7f_8bc2_d9a3e4e81a25);
+    #[cfg(not(debug_assertions))]
     const GUID_LEKHANI_PROFILE: Guid = Guid::from_u128(0x9b24d980_a4d2_475c_9a81_a6b4628df801);
+    #[cfg(debug_assertions)]
+    const GUID_LEKHANI_PROFILE: Guid = Guid::from_u128(0x9b24d981_a4d2_475c_9a81_a6b4628df801);
     const GUID_ZERO: Guid = Guid::from_u128(0);
 
     let target_hkl = find_hkl(want_bengali);
