@@ -2033,12 +2033,30 @@ unsafe fn paint_dropdown(hwnd: HWND, hdc: HDC) {
             item_text
         };
 
+        let is_toggle = matches!(
+            item.action,
+            Some(
+                DropdownAction::ToggleBengali
+                    | DropdownAction::ToggleClassic
+                    | DropdownAction::ToggleHorizontal
+                    | DropdownAction::ToggleOsd
+                    | DropdownAction::ToggleDark
+            )
+        );
+        let right_pad = if is_toggle && !item.shortcut.is_empty() {
+            s(68.0)
+        } else if is_toggle {
+            s(46.0)
+        } else {
+            s(24.0)
+        };
+
         SelectObject(mem_dc, reg_font as _);
         SetTextColor(mem_dc, fg);
         let mut txt_rc = RECT {
             left: item.rect.left + s(10.0),
             top: item.rect.top,
-            right: item.rect.right - s(24.0),
+            right: item.rect.right - right_pad,
             bottom: item.rect.bottom,
         };
         let mut label_w: Vec<u16> = format!("{}\0", item.label).encode_utf16().collect();
@@ -2050,7 +2068,73 @@ unsafe fn paint_dropdown(hwnd: HWND, hdc: HDC) {
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
 
-        if item.checked {
+        if is_toggle {
+            let sw_w = s(28.0);
+            let sw_h = s(15.0);
+            let sw_right = item.rect.right - s(10.0);
+            let sw_left = sw_right - sw_w;
+            let sw_top = item.rect.top + ((item.rect.bottom - item.rect.top) - sw_h) / 2;
+            let sw_rc = RECT {
+                left: sw_left,
+                top: sw_top,
+                right: sw_right,
+                bottom: sw_top + sw_h,
+            };
+
+            if !item.shortcut.is_empty() {
+                SelectObject(mem_dc, short_font as _);
+                SetTextColor(mem_dc, header_color);
+                let mut sh_rc = RECT {
+                    left: item.rect.left + s(10.0),
+                    top: item.rect.top,
+                    right: sw_left - s(8.0),
+                    bottom: item.rect.bottom,
+                };
+                let mut sh_w: Vec<u16> = format!("{}\0", item.shortcut).encode_utf16().collect();
+                DrawTextW(
+                    mem_dc,
+                    sh_w.as_mut_ptr(),
+                    -1,
+                    &mut sh_rc,
+                    DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+            }
+
+            GdiFlush();
+            let sw_r = sw_h as f32 * 0.5;
+            let cy = sw_top as f32 + sw_h as f32 * 0.5;
+            let knob_r = (sw_h as f32 * 0.5) - 2.6 * scale;
+            if item.checked {
+                // Calm deep emerald #15805D matching the Topbar `বা` badge.
+                draw_aa_round_rect_bgra(
+                    dd_slice,
+                    win_w,
+                    win_h,
+                    sw_rc,
+                    sw_r,
+                    Some(0x005D_8015),
+                    None,
+                    0.0,
+                );
+                let cx = sw_right as f32 - sw_h as f32 * 0.5;
+                draw_aa_circle_bgra(dd_slice, win_w, win_h, cx, cy, knob_r, 0x00FF_FFFF);
+            } else {
+                let track_stroke = if dark { 0x006A_6360 } else { 0x009E_9590 };
+                let knob_col = if dark { 0x00B8_B2AE } else { 0x006E_6662 };
+                draw_aa_round_rect_bgra(
+                    dd_slice,
+                    win_w,
+                    win_h,
+                    sw_rc,
+                    sw_r,
+                    None,
+                    Some(track_stroke),
+                    scale.max(1.0),
+                );
+                let cx = sw_left as f32 + sw_h as f32 * 0.5;
+                draw_aa_circle_bgra(dd_slice, win_w, win_h, cx, cy, knob_r, knob_col);
+            }
+        } else if item.checked {
             SelectObject(mem_dc, bold_font as _);
             SetTextColor(mem_dc, check_fg);
             let mut chk_rc = RECT {
