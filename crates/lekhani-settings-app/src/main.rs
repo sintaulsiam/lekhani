@@ -378,9 +378,7 @@ fn is_pure_emoji(s: &str) -> bool {
     })
 }
 
-fn extract_stats_snapshot(
-    stats: &lekhani_core::ngram::UserStats,
-) -> (
+type StatsSnapshot = (
     u64,
     u64,
     u64,
@@ -388,7 +386,9 @@ fn extract_stats_snapshot(
     Vec<(char, u64)>,
     Vec<String>,
     u64,
-) {
+);
+
+fn extract_stats_snapshot(stats: &lekhani_core::ngram::UserStats) -> StatsSnapshot {
     let mut emoji_count = 0u64;
     let mut top_words: Vec<(String, u64)> = Vec::new();
     for (w, &cnt) in &stats.top_words {
@@ -1185,6 +1185,11 @@ impl LekhaniSettingsApp {
                 {
                     l.clear_user_data();
                     let _ = l.save_to_path(self.config_mgr.get_user_learned_path());
+                }
+                lekhani_settings::bigram_memory_store().clear();
+                let learned_path = self.config_mgr.get_user_learned_path();
+                if let Some(parent) = learned_path.parent() {
+                    let _ = std::fs::remove_file(parent.join("user_bigram_memory.json"));
                 }
                 self.learned_words_count = 0;
                 self.learned_bigrams_count = 0;

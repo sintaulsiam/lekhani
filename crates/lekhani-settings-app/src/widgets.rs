@@ -500,11 +500,12 @@ pub fn layout_reference_view<'a>(
         return header.into();
     }
 
+    type HintSlice<'a> = &'a [(&'a str, &'a str)];
     let (vowels, shifts, specials, conjuncts): (
-        &[(&str, &str)],
-        &[(&str, &str)],
-        &[(&str, &str)],
-        &[(&str, &str)],
+        HintSlice<'_>,
+        HintSlice<'_>,
+        HintSlice<'_>,
+        HintSlice<'_>,
     ) = if is_lps {
         (
             &[

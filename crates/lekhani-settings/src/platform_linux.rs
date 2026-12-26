@@ -135,7 +135,7 @@ pub fn reload_linux_ime(backend: LinuxImeBackend) -> Result<&'static str, String
             if status.success() {
                 return Ok("Reloaded Fcitx5");
             }
-            return Err("fcitx5-remote -r returned non-zero".to_string());
+            Err("fcitx5-remote -r returned non-zero".to_string())
         } else {
             let status = std::process::Command::new("ibus")
                 .arg("restart")
@@ -144,7 +144,7 @@ pub fn reload_linux_ime(backend: LinuxImeBackend) -> Result<&'static str, String
             if status.success() {
                 return Ok("Restarted IBus");
             }
-            return Err("ibus restart returned non-zero".to_string());
+            Err("ibus restart returned non-zero".to_string())
         }
     }
     #[cfg(not(target_os = "linux"))]
