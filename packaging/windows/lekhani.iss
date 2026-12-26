@@ -36,8 +36,7 @@ UninstallDisplayIcon={app}\data\icons\lekhani.ico
 UninstallDisplayName={#MyAppName}
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
-PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequired=admin
 CloseApplications=yes
 CloseApplicationsFilter=lekhani*.exe
 
@@ -75,4 +74,4 @@ Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Lekhani.Settings"; ValueTyp
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"" --tray"; Tasks: autostart; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent runasoriginaluser

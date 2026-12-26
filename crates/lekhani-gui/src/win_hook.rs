@@ -429,7 +429,8 @@ impl HookState {
             Ordering::Relaxed,
         );
         PREFER_TSF.store(
-            config_mgr.config.platform.windows.prefer_tsf,
+            config_mgr.config.platform.windows.prefer_tsf
+                && lekhani_settings::is_windows_tsf_registered(),
             Ordering::Relaxed,
         );
 
@@ -716,7 +717,8 @@ pub fn reload_config() {
                 Ordering::Relaxed,
             );
             PREFER_TSF.store(
-                state.config_mgr.config.platform.windows.prefer_tsf,
+                state.config_mgr.config.platform.windows.prefer_tsf
+                    && lekhani_settings::is_windows_tsf_registered(),
                 Ordering::Relaxed,
             );
             tracing::info!(

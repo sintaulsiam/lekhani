@@ -259,9 +259,17 @@ fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std:
             if let Some(dir) = exe.parent() {
                 let settings_exe = dir.join("lekhani-settings.exe");
                 if settings_exe.exists() {
-                    let _ = std::process::Command::new(settings_exe)
+                    if let Err(e) = std::process::Command::new(&settings_exe)
                         .arg("--setup")
-                        .spawn();
+                        .spawn()
+                    {
+                        tracing::error!("Failed to launch setup wizard: {e}");
+                    }
+                } else {
+                    tracing::error!(
+                        "Setup wizard binary not found at {}",
+                        settings_exe.display()
+                    );
                 }
             }
         }
@@ -276,9 +284,16 @@ fn run_windows_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std:
     }));
 
     // Strictly mutually exclusive engines so hook and TSF never collide:
-    // - prefer_tsf = true  -> Pure TSF shell (RegisterHotKey + EVENT_SYSTEM_FOREGROUND, NO keyboard hook)
-    // - prefer_tsf = false -> Standalone Compatibility Hook (Avro-style WH_KEYBOARD_LL)
-    if config_mgr.config.platform.windows.prefer_tsf {
+    // - prefer_tsf = true AND TSF is registered -> Pure TSF shell (NO keyboard hook)
+    // - otherwise -> Standalone Compatibility Hook (Avro-style WH_KEYBOARD_LL)
+    let use_tsf = config_mgr.config.platform.windows.prefer_tsf
+        && lekhani_settings::is_windows_tsf_registered();
+    if config_mgr.config.platform.windows.prefer_tsf && !use_tsf {
+        tracing::warn!(
+            "TSF is not registered on this PC; falling back to compatibility hook engine."
+        );
+    }
+    if use_tsf {
         win_hook::spawn_pure_tsf_shell(current_layout.clone(), win_tray_handle.clone());
     } else {
         win_hook::spawn_windows_hook(current_layout.clone(), win_tray_handle.clone());

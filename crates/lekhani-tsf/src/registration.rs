@@ -103,10 +103,11 @@ pub unsafe fn register_server(hmodule: *mut c_void) -> HRESULT {
         &IID_ITFINPUTPROCESSORPROFILES,
         &mut profiles,
     );
+    let mut tsf_hr = hr_prof;
     if hr_prof == S_OK && !profiles.is_null() {
         let vtbl = *(profiles as *const *const ITfInputProcessorProfilesVtbl);
-        let _ = ((*vtbl).Register)(profiles, &CLSID_LEKHANI_TIP);
-        let _ = ((*vtbl).AddLanguageProfile)(
+        let hr_reg = ((*vtbl).Register)(profiles, &CLSID_LEKHANI_TIP);
+        let hr_add = ((*vtbl).AddLanguageProfile)(
             profiles,
             &CLSID_LEKHANI_TIP,
             LANGID_BENGALI_BD,
@@ -132,6 +133,11 @@ pub unsafe fn register_server(hmodule: *mut c_void) -> HRESULT {
             1,
         );
         ((*vtbl).parent.Release)(profiles);
+        if hr_reg < 0 {
+            tsf_hr = hr_reg;
+        } else if hr_add < 0 {
+            tsf_hr = hr_add;
+        }
     }
 
     // Register TSF Keyboard & Immersive / UWP Capabilities
@@ -152,10 +158,23 @@ pub unsafe fn register_server(hmodule: *mut c_void) -> HRESULT {
             &GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
         ];
         for cat in cats {
-            let _ =
+            let hr_c =
                 ((*vtbl).RegisterCategory)(cat_mgr, &CLSID_LEKHANI_TIP, cat, &CLSID_LEKHANI_TIP);
+            if hr_c < 0 && tsf_hr >= 0 {
+                tsf_hr = hr_c;
+            }
         }
         ((*vtbl).parent.Release)(cat_mgr);
+    } else if hr_cat < 0 && tsf_hr >= 0 {
+        tsf_hr = hr_cat;
+    }
+
+    if tsf_hr < 0 {
+        if did_init {
+            CoUninitialize();
+        }
+        tracing::error!("Failed to register Lekhani TSF profile/categories (HRESULT=0x{tsf_hr:08X}) — run installer as Administrator");
+        return tsf_hr;
     }
 
     // Clear any stale per-user Enable=0 override and persist into Windows' User Language List
