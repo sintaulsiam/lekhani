@@ -624,7 +624,9 @@ unsafe fn bring_window_to_front(hwnd: HWND) {
 }
 
 pub fn open_settings_tab(tab: Option<&str>) {
-    let title: Vec<u16> = "Lekhani Settings\0".encode_utf16().collect();
+    let title: Vec<u16> = format!("{}\0", lekhani_settings::WINDOWS_SETTINGS_WINDOW_TITLE)
+        .encode_utf16()
+        .collect();
     unsafe {
         let existing = FindWindowW(std::ptr::null(), title.as_ptr());
         if existing != 0 as _ {

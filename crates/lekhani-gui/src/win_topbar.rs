@@ -679,14 +679,15 @@ unsafe fn get_default_top_center_pos(pill_w: i32) -> (i32, i32) {
     let h_mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
     let mut mi: MONITORINFO = std::mem::zeroed();
     mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    let default_y_offset = if cfg!(debug_assertions) { 86 } else { 44 };
     if h_mon != 0 as _ && GetMonitorInfoW(h_mon, &mut mi) != 0 {
         let work_w = mi.rcWork.right - mi.rcWork.left;
         let x = mi.rcWork.left + (work_w - pill_w) / 2;
-        let y = mi.rcWork.top + 10;
+        let y = mi.rcWork.top + default_y_offset;
         (x, y)
     } else {
         let screen_w = GetSystemMetrics(SM_CXSCREEN);
-        ((screen_w - pill_w) / 2, 10)
+        ((screen_w - pill_w) / 2, default_y_offset)
     }
 }
 

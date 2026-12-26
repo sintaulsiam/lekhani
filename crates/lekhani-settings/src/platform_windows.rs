@@ -11,6 +11,16 @@ pub const WINDOWS_SETTINGS_MUTEX: &str = "Local\\LekhaniSettingsSingleton\0";
 pub const WINDOWS_SETTINGS_MUTEX: &str = "Local\\LekhaniDevSettingsSingleton\0";
 
 #[cfg(not(debug_assertions))]
+pub const WINDOWS_SETTINGS_WINDOW_TITLE: &str = "Lekhani Settings";
+#[cfg(debug_assertions)]
+pub const WINDOWS_SETTINGS_WINDOW_TITLE: &str = "Lekhani Settings (Dev)";
+
+#[cfg(not(debug_assertions))]
+pub const APP_PROJECT_NAME: &str = "lekhani";
+#[cfg(debug_assertions)]
+pub const APP_PROJECT_NAME: &str = "lekhani-dev";
+
+#[cfg(not(debug_assertions))]
 pub const WINDOWS_SETTINGS_WAKE_EVENT: &str = "Local\\LekhaniSettingsWakeEvent\0";
 #[cfg(debug_assertions)]
 pub const WINDOWS_SETTINGS_WAKE_EVENT: &str = "Local\\LekhaniDevSettingsWakeEvent\0";
@@ -626,7 +636,7 @@ pub fn is_windows_tsf_registered() -> bool {
 }
 
 fn settings_tab_request_path() -> PathBuf {
-    if let Some(p) = ProjectDirs::from("io.github", "lekhani", "lekhani") {
+    if let Some(p) = ProjectDirs::from("io.github", "lekhani", APP_PROJECT_NAME) {
         let dir = p.data_dir().to_path_buf();
         let _ = std::fs::create_dir_all(&dir);
         dir.join("settings_tab.req")

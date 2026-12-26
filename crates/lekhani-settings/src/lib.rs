@@ -20,8 +20,9 @@ pub use platform_windows::{
     read_shared_ime_state, set_windows_autostart, start_windows_service, stop_windows_service,
     take_settings_tab_request, write_settings_tab_request, write_shared_ime_state,
     SharedImeStateSnapshot, TsfIpcMessage, SHARED_STATE_SOURCE_GUI, SHARED_STATE_SOURCE_TSF,
-    WINDOWS_GUI_EXIT_EVENT, WINDOWS_GUI_MUTEX, WINDOWS_SETTINGS_MUTEX, WINDOWS_SETTINGS_WAKE_EVENT,
-    WINDOWS_TSF_IPC_MAGIC, WINDOWS_TSF_IPC_WINDOW,
+    WINDOWS_GUI_EXIT_EVENT, WINDOWS_GUI_MUTEX, WINDOWS_SETTINGS_MUTEX,
+    WINDOWS_SETTINGS_WAKE_EVENT, WINDOWS_SETTINGS_WINDOW_TITLE, WINDOWS_TSF_IPC_MAGIC,
+    WINDOWS_TSF_IPC_WINDOW,
 };
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -458,7 +459,7 @@ pub fn set_system_base_dir(dir: PathBuf) {
 
 impl ConfigManager {
     pub fn new() -> Self {
-        let proj = ProjectDirs::from("io.github", "lekhani", "lekhani");
+        let proj = ProjectDirs::from("io.github", "lekhani", crate::platform_windows::APP_PROJECT_NAME);
 
         let (config_path, data_dir) = if let Some(p) = proj {
             let conf_dir = p.config_dir().to_path_buf();

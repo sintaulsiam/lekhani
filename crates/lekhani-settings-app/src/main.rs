@@ -60,7 +60,9 @@ fn notify_existing_settings_and_exit(mutex: windows_sys::Win32::Foundation::HAND
             SetEvent(ev);
             CloseHandle(ev);
         }
-        let title: Vec<u16> = "Lekhani Settings\0".encode_utf16().collect();
+        let title: Vec<u16> = format!("{}\0", lekhani_settings::WINDOWS_SETTINGS_WINDOW_TITLE)
+            .encode_utf16()
+            .collect();
         let existing = FindWindowW(std::ptr::null(), title.as_ptr());
         if existing != 0 as _ {
             ShowWindow(
@@ -103,7 +105,7 @@ pub fn main() -> iced::Result {
     };
 
     iced::application(
-        "Lekhani Settings",
+        lekhani_settings::WINDOWS_SETTINGS_WINDOW_TITLE,
         LekhaniSettingsApp::update,
         LekhaniSettingsApp::view,
     )
