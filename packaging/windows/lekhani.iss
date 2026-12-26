@@ -76,4 +76,3 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\lekhani-settings.exe"; Parameters: "--setup"; Description: "Open {#MyAppName} Setup Wizard & Settings"; Flags: nowait postinstall skipifsilent
