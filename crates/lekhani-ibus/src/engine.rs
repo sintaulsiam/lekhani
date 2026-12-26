@@ -335,11 +335,11 @@ impl LekhaniIBusEngine {
                         {
                             st.session.populate_predictions();
                             let cands = {
-                    if !st.is_private_field && !st.is_sensitive_field {
-                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
-                    }
-                    st.session.get_candidates()
-                };
+                                if !st.is_private_field && !st.is_sensitive_field {
+                                    lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                                }
+                                st.session.get_candidates()
+                            };
                             sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                         } else {
                             sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
@@ -358,11 +358,11 @@ impl LekhaniIBusEngine {
                 if st.session.is_active() {
                     let preedit = st.session.get_preedit_text();
                     let cands = {
-                    if !st.is_private_field && !st.is_sensitive_field {
-                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
-                    }
-                    st.session.get_candidates()
-                };
+                        if !st.is_private_field && !st.is_sensitive_field {
+                            lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                        }
+                        st.session.get_candidates()
+                    };
                     let sel = st.session.get_selected_index() as u32;
                     let show_cands = st.config_mgr.config.ui.show_candidates;
                     let _ = Self::update_preedit_text(
@@ -400,11 +400,13 @@ impl LekhaniIBusEngine {
                             {
                                 st.session.populate_predictions();
                                 let cands = {
-                    if !st.is_private_field && !st.is_sensitive_field {
-                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
-                    }
-                    st.session.get_candidates()
-                };
+                                    if !st.is_private_field && !st.is_sensitive_field {
+                                        lekhani_settings::boost_session_bigram_memory(
+                                            &mut st.session,
+                                        );
+                                    }
+                                    st.session.get_candidates()
+                                };
                                 sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                             } else {
                                 sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
@@ -428,11 +430,11 @@ impl LekhaniIBusEngine {
                         {
                             st.session.populate_predictions();
                             let cands = {
-                    if !st.is_private_field && !st.is_sensitive_field {
-                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
-                    }
-                    st.session.get_candidates()
-                };
+                                if !st.is_private_field && !st.is_sensitive_field {
+                                    lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                                }
+                                st.session.get_candidates()
+                            };
                             sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                         } else {
                             sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
@@ -458,11 +460,13 @@ impl LekhaniIBusEngine {
                             {
                                 st.session.populate_predictions();
                                 let cands = {
-                    if !st.is_private_field && !st.is_sensitive_field {
-                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
-                    }
-                    st.session.get_candidates()
-                };
+                                    if !st.is_private_field && !st.is_sensitive_field {
+                                        lekhani_settings::boost_session_bigram_memory(
+                                            &mut st.session,
+                                        );
+                                    }
+                                    st.session.get_candidates()
+                                };
                                 sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                             } else {
                                 sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
@@ -486,11 +490,11 @@ impl LekhaniIBusEngine {
                         {
                             st.session.populate_predictions();
                             let cands = {
-                    if !st.is_private_field && !st.is_sensitive_field {
-                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
-                    }
-                    st.session.get_candidates()
-                };
+                                if !st.is_private_field && !st.is_sensitive_field {
+                                    lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                                }
+                                st.session.get_candidates()
+                            };
                             sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                         } else {
                             sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
@@ -521,11 +525,11 @@ impl LekhaniIBusEngine {
                 {
                     st.session.select_next();
                     let cands = {
-                    if !st.is_private_field && !st.is_sensitive_field {
-                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
-                    }
-                    st.session.get_candidates()
-                };
+                        if !st.is_private_field && !st.is_sensitive_field {
+                            lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                        }
+                        st.session.get_candidates()
+                    };
                     let sel = st.session.get_selected_index() as u32;
                     sync_ibus_lookup_and_aux(&emitter, true, cands, sel, None).await;
                     return Ok(true);
@@ -538,11 +542,11 @@ impl LekhaniIBusEngine {
                 {
                     st.session.select_prev();
                     let cands = {
-                    if !st.is_private_field && !st.is_sensitive_field {
-                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
-                    }
-                    st.session.get_candidates()
-                };
+                        if !st.is_private_field && !st.is_sensitive_field {
+                            lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                        }
+                        st.session.get_candidates()
+                    };
                     let sel = st.session.get_selected_index() as u32;
                     sync_ibus_lookup_and_aux(&emitter, true, cands, sel, None).await;
                     return Ok(true);
@@ -560,11 +564,11 @@ impl LekhaniIBusEngine {
                         st.session.select_next();
                     }
                     let cands = {
-                    if !st.is_private_field && !st.is_sensitive_field {
-                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
-                    }
-                    st.session.get_candidates()
-                };
+                        if !st.is_private_field && !st.is_sensitive_field {
+                            lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                        }
+                        st.session.get_candidates()
+                    };
                     let sel = st.session.get_selected_index() as u32;
                     sync_ibus_lookup_and_aux(&emitter, true, cands, sel, None).await;
                     return Ok(true);
@@ -610,11 +614,11 @@ impl LekhaniIBusEngine {
                     {
                         st.session.populate_predictions();
                         let cands = {
-                    if !st.is_private_field && !st.is_sensitive_field {
-                        lekhani_settings::boost_session_bigram_memory(&mut st.session);
-                    }
-                    st.session.get_candidates()
-                };
+                            if !st.is_private_field && !st.is_sensitive_field {
+                                lekhani_settings::boost_session_bigram_memory(&mut st.session);
+                            }
+                            st.session.get_candidates()
+                        };
                         sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                     } else {
                         sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
