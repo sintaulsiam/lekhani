@@ -1536,6 +1536,7 @@ mod tests {
 
     #[test]
     fn test_bigram_memory_record_lookup_and_clear() {
+        let _guard = BIGRAM_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         bigram_memory_store().clear();
         record_bigram_choice("আমি", "pora", "পড়া");
         assert_eq!(
@@ -1620,6 +1621,7 @@ mod tests {
 
     #[test]
     fn test_bigram_memory_capacity_and_unicode_fuzz() {
+        let _guard = BIGRAM_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         bigram_memory_store().clear();
         for i in 0..700 {
             let prev = format!("পূর্ব_{i}");
@@ -1635,6 +1637,8 @@ mod tests {
         assert_eq!(lookup_bigram_choice(Some("আমি"), ""), None);
         bigram_memory_store().clear();
     }
+
+    static BIGRAM_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn test_config_corrupted_toml_graceful() {
