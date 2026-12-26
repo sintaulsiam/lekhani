@@ -58,6 +58,7 @@ fn get_global_resources() -> &'static RwLock<GlobalSharedResources> {
         lekhani_settings::load_session_database(&mut session_template, &system_data);
         session_template.load_user_autocorrect(&user_ac);
         session_template.load_user_learned(&user_learned);
+        lekhani_settings::load_bigram_memory(&config_mgr);
         session_template.load_stats(&stats_path);
         config_mgr.config.apply_to_session(&mut session_template);
 
@@ -246,6 +247,7 @@ pub extern "C" fn lekhani_engine_free(ctx: *mut LekhaniEngineContext) {
                         let _ = l.save_to_path(&user_learned);
                     }
                 }
+                lekhani_settings::save_bigram_memory_if_dirty(&user_learned);
             });
             drop(Box::from_raw(ctx));
         }

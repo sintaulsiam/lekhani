@@ -1008,6 +1008,40 @@ pub fn load_neural_from_dir<P: AsRef<std::path::Path>>(
 
 /// Dirty-checked background persistence for learned weights and typing stats.
 /// Returns immediately so keystroke/focus handlers never stall on disk I/O or AV scans.
+/// Shared process-wide `BigramMemoryStore` backed by `user_bigram_memory.json` beside `user_learned.json`.
+pub fn bigram_memory_store() -> &'static lekhani_core::phonetic::BigramMemoryStore {
+    static STORE: std::sync::OnceLock<lekhani_core::phonetic::BigramMemoryStore> =
+        std::sync::OnceLock::new();
+    STORE.get_or_init(lekhani_core::phonetic::BigramMemoryStore::default)
+}
+
+/// Loads bounded contextual bigram memory from `user_bigram_memory.json` beside `user_learned.json`.
+pub fn load_bigram_memory(config_mgr: &ConfigManager) {
+    let user_learned = config_mgr.get_user_learned_path();
+    let learner_str = user_learned.to_string_lossy();
+    bigram_memory_store().load_beside(&learner_str);
+}
+
+/// Records a context-scoped preference `(prev_word, raw_input) -> choice`.
+pub fn record_bigram_choice(prev_word: &str, raw_input: &str, choice: &str) {
+    bigram_memory_store().record(prev_word, raw_input, choice);
+}
+
+/// Looks up a context-scoped preference for `(prev_word, raw_input)`.
+pub fn lookup_bigram_choice(prev_word: Option<&str>, raw_input: &str) -> Option<String> {
+    let lower = raw_input.to_lowercase();
+    bigram_memory_store().lookup(prev_word, raw_input, &lower)
+}
+
+/// Saves `BigramMemoryStore` beside `user_learned` if dirty.
+pub fn save_bigram_memory_if_dirty(user_learned: &std::path::Path) {
+    let store = bigram_memory_store();
+    if store.is_dirty() {
+        let learner_str = user_learned.to_string_lossy();
+        store.save_beside(&learner_str);
+    }
+}
+
 pub fn flush_learned_async(session: &lekhani_core::InputSession, config_mgr: &ConfigManager) {
     let is_dirty = session
         .phonetic
@@ -1017,9 +1051,10 @@ pub fn flush_learned_async(session: &lekhani_core::InputSession, config_mgr: &Co
         .read()
         .map(|l| l.dirty)
         .unwrap_or(false);
+    let bigram_dirty = bigram_memory_store().is_dirty();
     let stats_clone = session.get_stats();
     let has_stats = stats_clone.total_keystrokes > 0 || stats_clone.total_words_typed > 0;
-    if !is_dirty && !has_stats {
+    if !is_dirty && !bigram_dirty && !has_stats {
         return;
     }
     let learner_arc = session.phonetic.suggestion_engine.database.learner.clone();
@@ -1083,6 +1118,9 @@ pub fn flush_learned_async(session: &lekhani_core::InputSession, config_mgr: &Co
                     let _ = l.save_to_path(&user_learned);
                 }
             }
+            if bigram_dirty {
+                save_bigram_memory_if_dirty(&user_learned);
+            }
         });
 }
 
@@ -1113,6 +1151,7 @@ pub fn init_session_from_config(
     load_session_database(&mut session, &system_data);
     session.load_user_autocorrect(config_mgr.get_user_autocorrect_path());
     session.load_user_learned(config_mgr.get_user_learned_path());
+    load_bigram_memory(config_mgr);
     session.load_stats(config_mgr.get_user_stats_path());
     config_mgr.config.apply_to_session(&mut session);
 

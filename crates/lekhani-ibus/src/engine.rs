@@ -107,7 +107,8 @@ impl IBusEngineState {
                     .read()
                     .map(|l| l.dirty)
                     .unwrap_or(false);
-                if is_dirty {
+                let bigram_dirty = lekhani_settings::bigram_memory_store().is_dirty();
+                if is_dirty || bigram_dirty {
                     let user_learned = self.config_mgr.get_user_learned_path();
                     let stats_path = self.config_mgr.get_user_stats_path();
                     let stats_clone = self.session.get_stats();
@@ -122,6 +123,9 @@ impl IBusEngineState {
                         let _ = stats_clone.save_to_path(&stats_path);
                         if let Ok(mut l) = learner_arc.write() {
                             let _ = l.save_to_path(&user_learned);
+                        }
+                        if bigram_dirty {
+                            lekhani_settings::save_bigram_memory_if_dirty(&user_learned);
                         }
                     });
                 }
@@ -152,6 +156,7 @@ impl LekhaniIBusEngine {
         lekhani_settings::load_session_database(&mut session, &system_data);
         session.load_user_autocorrect(&user_ac);
         session.load_user_learned(&user_learned);
+        lekhani_settings::load_bigram_memory(&config_mgr);
         session.load_stats(&stats_path);
         config_mgr.config.apply_to_session(&mut session);
 
