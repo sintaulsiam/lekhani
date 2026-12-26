@@ -13,8 +13,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, GetMonitorInfoW,
     LineTo, MonitorFromPoint, MoveToEx, SelectObject, SetBkMode, SetTextColor, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
-    DT_VCENTER,
-    MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
+    DT_VCENTER, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryA};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
@@ -209,8 +208,7 @@ unsafe fn apply_dwm_style(hwnd: HWND, dark: bool) -> bool {
     let lib = LoadLibraryA(c"dwmapi.dll".as_ptr() as *const u8);
     if lib != 0 as _ {
         if let Some(fp) = GetProcAddress(lib, c"DwmSetWindowAttribute".as_ptr() as *const u8) {
-            type DwmSetAttr =
-                unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32;
+            type DwmSetAttr = unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32;
             let set_attr: DwmSetAttr = std::mem::transmute(fp);
             let dark_val: u32 = u32::from(dark);
             let _ = set_attr(
@@ -287,7 +285,12 @@ unsafe fn position_and_show(hwnd: HWND) {
     let mut mi: MONITORINFO = std::mem::zeroed();
     mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
     let (left, top, right, bottom) = if hmon != 0 as _ && GetMonitorInfoW(hmon, &mut mi) != 0 {
-        (mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom)
+        (
+            mi.rcWork.left,
+            mi.rcWork.top,
+            mi.rcWork.right,
+            mi.rcWork.bottom,
+        )
     } else {
         (0, 0, 1920, 1080)
     };
@@ -462,7 +465,10 @@ fn move_selection(delta: i32) {
     if valid.is_empty() {
         return;
     }
-    st.selected = match st.selected.and_then(|cur| valid.iter().position(|&v| v == cur)) {
+    st.selected = match st
+        .selected
+        .and_then(|cur| valid.iter().position(|&v| v == cur))
+    {
         Some(pos) => {
             let next = (pos as i32 + delta).rem_euclid(valid.len() as i32) as usize;
             Some(valid[next])
@@ -537,16 +543,7 @@ unsafe fn paint_menu(hwnd: HWND, hdc: windows_sys::Win32::Graphics::Gdi::HDC) {
     DeleteObject(bg_br as _);
 
     if !has_dwm {
-        crate::win_gfx::draw_aa_round_rect_bgra(
-            px,
-            w,
-            h,
-            rc,
-            8.0 * scale,
-            None,
-            Some(border),
-            1.0,
-        );
+        crate::win_gfx::draw_aa_round_rect_bgra(px, w, h, rc, 8.0 * scale, None, Some(border), 1.0);
     }
 
     SetBkMode(mem_dc, TRANSPARENT as i32);
@@ -597,7 +594,12 @@ unsafe fn paint_menu(hwnd: HWND, hdc: windows_sys::Win32::Graphics::Gdi::HDC) {
                 let sy = cur_y + sep_h / 2;
                 let pen = CreatePen(PS_SOLID, 1, sep_col);
                 let old_pen = SelectObject(mem_dc, pen as _);
-                MoveToEx(mem_dc, (12.0 * scale).round() as i32, sy, std::ptr::null_mut());
+                MoveToEx(
+                    mem_dc,
+                    (12.0 * scale).round() as i32,
+                    sy,
+                    std::ptr::null_mut(),
+                );
                 LineTo(mem_dc, w - (12.0 * scale).round() as i32, sy);
                 SelectObject(mem_dc, old_pen);
                 DeleteObject(pen as _);

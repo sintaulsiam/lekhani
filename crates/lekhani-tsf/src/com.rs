@@ -325,10 +325,24 @@ pub struct ITfInputProcessorProfilesVtbl {
 #[repr(C)]
 pub struct ITfInputProcessorProfileMgrVtbl {
     pub parent: IUnknownVtbl,
-    pub ActivateProfile:
-        unsafe extern "system" fn(*mut c_void, u32, u16, *const GUID, *const GUID, HKL, u32) -> HRESULT,
-    pub DeactivateProfile:
-        unsafe extern "system" fn(*mut c_void, u32, u16, *const GUID, *const GUID, HKL, u32) -> HRESULT,
+    pub ActivateProfile: unsafe extern "system" fn(
+        *mut c_void,
+        u32,
+        u16,
+        *const GUID,
+        *const GUID,
+        HKL,
+        u32,
+    ) -> HRESULT,
+    pub DeactivateProfile: unsafe extern "system" fn(
+        *mut c_void,
+        u32,
+        u16,
+        *const GUID,
+        *const GUID,
+        HKL,
+        u32,
+    ) -> HRESULT,
     pub GetProfile: usize,
     pub EnumProfiles: usize,
     pub ReleaseInputProcessor: usize,

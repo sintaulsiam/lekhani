@@ -1394,19 +1394,34 @@ unsafe extern "system" fn edit_session_do(this: *mut c_void, ec: TfEditCookie) -
                 },
             };
             let mut fetched: u32 = 0;
-            if ((*ctx_vtbl).GetSelection)(es.context, ec, TF_DEFAULT_SELECTION, 1, &mut sel, &mut fetched) == S_OK
+            if ((*ctx_vtbl).GetSelection)(
+                es.context,
+                ec,
+                TF_DEFAULT_SELECTION,
+                1,
+                &mut sel,
+                &mut fetched,
+            ) == S_OK
                 && fetched > 0
                 && !sel.range.is_null()
             {
                 let r_vtbl = *(sel.range as *const *const ITfRangeVtbl);
                 let _ = ((*r_vtbl).Collapse)(sel.range, ec, 0); // TF_ANCHOR_START
                 let mut shifted: i32 = 0;
-                if ((*r_vtbl).ShiftStart)(sel.range, ec, -64, &mut shifted, std::ptr::null()) == S_OK
+                if ((*r_vtbl).ShiftStart)(sel.range, ec, -64, &mut shifted, std::ptr::null())
+                    == S_OK
                     && shifted < 0
                 {
                     let mut buf = [0u16; 96];
                     let mut cch: u32 = 0;
-                    if ((*r_vtbl).GetText)(sel.range, ec, 0, buf.as_mut_ptr(), buf.len() as u32, &mut cch) == S_OK
+                    if ((*r_vtbl).GetText)(
+                        sel.range,
+                        ec,
+                        0,
+                        buf.as_mut_ptr(),
+                        buf.len() as u32,
+                        &mut cch,
+                    ) == S_OK
                         && cch > 0
                     {
                         let text = String::from_utf16_lossy(&buf[..cch as usize]);
@@ -1429,7 +1444,14 @@ unsafe extern "system" fn edit_session_do(this: *mut c_void, ec: TfEditCookie) -
                     },
                 };
                 let mut fetched: u32 = 0;
-                if ((*ctx_vtbl).GetSelection)(es.context, ec, TF_DEFAULT_SELECTION, 1, &mut sel, &mut fetched) == S_OK
+                if ((*ctx_vtbl).GetSelection)(
+                    es.context,
+                    ec,
+                    TF_DEFAULT_SELECTION,
+                    1,
+                    &mut sel,
+                    &mut fetched,
+                ) == S_OK
                     && fetched > 0
                     && !sel.range.is_null()
                 {
@@ -1489,7 +1511,8 @@ unsafe fn run_edit_session(
     }));
     let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
     let mut hr_session: HRESULT = S_OK;
-    let flags = if kind == EditSessionKind::QueryAnchor || kind == EditSessionKind::ReadSurrounding {
+    let flags = if kind == EditSessionKind::QueryAnchor || kind == EditSessionKind::ReadSurrounding
+    {
         TF_ES_SYNC | TF_ES_READ
     } else {
         TF_ES_SYNC | TF_ES_READWRITE
@@ -1886,28 +1909,19 @@ unsafe extern "system" fn key_sink_on_key_down(
                                 committed.push(' ');
                                 let cid = inner.client_id;
                                 let cp = &mut inner.active_composition as *mut *mut c_void;
-                                let want_retro = inner
-                                    .config_mgr
-                                    .config
-                                    .phonetic
-                                    .enable_retro_correction
-                                    && !inner
-                                        .config_mgr
-                                        .config
-                                        .effective_classic_mode(&inner.active_layout_name);
-                                let (anchor, surrounding_opt) = tsf_commit_text_and_read(
-                                    pic,
-                                    cid,
-                                    cp,
-                                    &committed,
-                                    want_retro,
-                                );
+                                let want_retro =
+                                    inner.config_mgr.config.phonetic.enable_retro_correction
+                                        && !inner
+                                            .config_mgr
+                                            .config
+                                            .effective_classic_mode(&inner.active_layout_name);
+                                let (anchor, surrounding_opt) =
+                                    tsf_commit_text_and_read(pic, cid, cp, &committed, want_retro);
                                 // Retro-correction (পশ্চাৎ-শোধন) using surrounding text read in the same edit session
                                 if let Some(surrounding) = surrounding_opt {
                                     let trimmed = surrounding.trim_end();
                                     let trailing_ws = &surrounding[trimmed.len()..];
-                                    if let Some(corr) =
-                                        inner.session.get_retro_correction(trimmed)
+                                    if let Some(corr) = inner.session.get_retro_correction(trimmed)
                                     {
                                         let back_utf16 = corr.chars_to_backspace as usize
                                             + trailing_ws.encode_utf16().count();

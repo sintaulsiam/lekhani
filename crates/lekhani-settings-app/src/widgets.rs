@@ -429,10 +429,7 @@ fn guide_section<'a>(
     pairs: &[(&'a str, &'a str)],
     muted: iced::Color,
 ) -> Element<'a, Message> {
-    let mut col = column![text(heading)
-        .size(11)
-        .color(muted)]
-    .spacing(6);
+    let mut col = column![text(heading).size(11).color(muted)].spacing(6);
     for chunk in pairs.chunks(3) {
         let mut r = iced::widget::Row::new().spacing(12);
         for (k, v) in chunk {
@@ -503,78 +500,82 @@ pub fn layout_reference_view<'a>(
         return header.into();
     }
 
-    let (vowels, shifts, specials, conjuncts): (&[(&str, &str)], &[(&str, &str)], &[(&str, &str)], &[(&str, &str)]) =
-        if is_lps {
-            (
-                &[
-                    ("a", "আ / া (ami → আমি)"),
-                    ("o", "অ / ও (bhalo → ভালো)"),
-                    ("oi", "বই / বৈ (boi)"),
-                    ("ou", "বউ / বৌ (bou)"),
-                    ("ri'", "ঋ (rishi → ঋষি)"),
-                    ("b-i", "বই (split vowels)"),
-                ],
-                &[
-                    ("'", "Variant lock (ghon't'a → ঘণ্টা)"),
-                    ("k+s'", "ক্ষ (exact conjunct)"),
-                    ("ng", "ং / ঙ (bangla, ongko)"),
-                    ("ng''", "Lock ং (bang''la → বাংলা)"),
-                    ("r / y", "র/ড়, য/য় via suggestions"),
-                    ("chh", "ছ (chhele → ছেলে)"),
-                ],
-                &[
-                    ("^", "ঁ (ca^d → চাঁদ)"),
-                    ("\\e...", "Keep English (\\efacebook)"),
-                    ("\\u{09CE}", "ৎ (exact codepoint)"),
-                    ("user@a.b", "Emails stay verbatim"),
-                    ("Alt+1 / 2", "Letter chip swap (opt-in)"),
-                    ("Space", "Pick #1 suggestion"),
-                ],
-                &[
-                    ("gg", "জ্ঞ (biggan → বিজ্ঞান)"),
-                    ("+", "Force cluster (kor+bo → কর্বো)"),
-                    ("-", "Block cluster (kor-bo → করবো)"),
-                    ("suur+j'", "সূর্য (exact reph)"),
-                    ("k-l-m", "কলম (exact split)"),
-                    ("dhormo", "ধর্ম (auto reph)"),
-                ],
-            )
-        } else {
-            (
-                &[
-                    ("o", "অ / ও (tomar → তোমার)"),
-                    ("O", "ও / ো"),
-                    ("a", "আ / া"),
-                    ("i / I", "ই / ঈ"),
-                    ("u / U", "উ / ঊ"),
-                    ("OI / OU", "ঐ / ঔ"),
-                ],
-                &[
-                    ("T / D", "ট / ড"),
-                    ("Th / Dh", "ঠ / ঢ"),
-                    ("N", "ণ"),
-                    ("S / sh", "শ / ষ"),
-                    ("R / Rh", "ড় / ঢ়"),
-                    ("Z", "য-ফলা"),
-                ],
-                &[
-                    ("^", "ঁ (chandrabindu)"),
-                    ("ng", "ং"),
-                    ("Ng", "ঙ"),
-                    (":", "ঃ"),
-                    ("t``", "ৎ"),
-                    ("rri", "ঋ / ৃ"),
-                ],
-                &[
-                    ("kkh / kSh", "ক্ষ"),
-                    ("jNG", "জ্ঞ"),
-                    ("`", "Force literal / break rule"),
-                    (",,", "Explicit hasanta (্)"),
-                    ("Tab / 1–5", "Pick suggestion"),
-                    (".", "Auto dari (।)"),
-                ],
-            )
-        };
+    let (vowels, shifts, specials, conjuncts): (
+        &[(&str, &str)],
+        &[(&str, &str)],
+        &[(&str, &str)],
+        &[(&str, &str)],
+    ) = if is_lps {
+        (
+            &[
+                ("a", "আ / া (ami → আমি)"),
+                ("o", "অ / ও (bhalo → ভালো)"),
+                ("oi", "বই / বৈ (boi)"),
+                ("ou", "বউ / বৌ (bou)"),
+                ("ri'", "ঋ (rishi → ঋষি)"),
+                ("b-i", "বই (split vowels)"),
+            ],
+            &[
+                ("'", "Variant lock (ghon't'a → ঘণ্টা)"),
+                ("k+s'", "ক্ষ (exact conjunct)"),
+                ("ng", "ং / ঙ (bangla, ongko)"),
+                ("ng''", "Lock ং (bang''la → বাংলা)"),
+                ("r / y", "র/ড়, য/য় via suggestions"),
+                ("chh", "ছ (chhele → ছেলে)"),
+            ],
+            &[
+                ("^", "ঁ (ca^d → চাঁদ)"),
+                ("\\e...", "Keep English (\\efacebook)"),
+                ("\\u{09CE}", "ৎ (exact codepoint)"),
+                ("user@a.b", "Emails stay verbatim"),
+                ("Alt+1 / 2", "Letter chip swap (opt-in)"),
+                ("Space", "Pick #1 suggestion"),
+            ],
+            &[
+                ("gg", "জ্ঞ (biggan → বিজ্ঞান)"),
+                ("+", "Force cluster (kor+bo → কর্বো)"),
+                ("-", "Block cluster (kor-bo → করবো)"),
+                ("suur+j'", "সূর্য (exact reph)"),
+                ("k-l-m", "কলম (exact split)"),
+                ("dhormo", "ধর্ম (auto reph)"),
+            ],
+        )
+    } else {
+        (
+            &[
+                ("o", "অ / ও (tomar → তোমার)"),
+                ("O", "ও / ো"),
+                ("a", "আ / া"),
+                ("i / I", "ই / ঈ"),
+                ("u / U", "উ / ঊ"),
+                ("OI / OU", "ঐ / ঔ"),
+            ],
+            &[
+                ("T / D", "ট / ড"),
+                ("Th / Dh", "ঠ / ঢ"),
+                ("N", "ণ"),
+                ("S / sh", "শ / ষ"),
+                ("R / Rh", "ড় / ঢ়"),
+                ("Z", "য-ফলা"),
+            ],
+            &[
+                ("^", "ঁ (chandrabindu)"),
+                ("ng", "ং"),
+                ("Ng", "ঙ"),
+                (":", "ঃ"),
+                ("t``", "ৎ"),
+                ("rri", "ঋ / ৃ"),
+            ],
+            &[
+                ("kkh / kSh", "ক্ষ"),
+                ("jNG", "জ্ঞ"),
+                ("`", "Force literal / break rule"),
+                (",,", "Explicit hasanta (্)"),
+                ("Tab / 1–5", "Pick suggestion"),
+                (".", "Auto dari (।)"),
+            ],
+        )
+    };
 
     let sep = || {
         container(iced::widget::Space::with_height(1))

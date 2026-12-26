@@ -67,18 +67,16 @@ impl LekhaniSettingsApp {
         let total_mb = total_bytes as f64 / (1024.0 * 1024.0);
         model_rows.insert(
             0,
-            row![
-                text(format!(
-                    "{active_count} / {required_count} core models active  •  {total_mb:.1} MB total"
-                ))
-                .size(12)
-                .color(if active_count == required_count {
-                    theme::accent_for_theme(dark)
-                } else {
-                    muted
-                })
-                .width(Length::Fill),
-            ]
+            row![text(format!(
+                "{active_count} / {required_count} core models active  •  {total_mb:.1} MB total"
+            ))
+            .size(12)
+            .color(if active_count == required_count {
+                theme::accent_for_theme(dark)
+            } else {
+                muted
+            })
+            .width(Length::Fill),]
             .into(),
         );
         column![

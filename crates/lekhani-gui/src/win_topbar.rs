@@ -16,8 +16,8 @@ use windows_sys::Win32::Graphics::Gdi::{
     GdiFlush, GetDC, GetMonitorInfoW, GetTextExtentPoint32W, InvalidateRect, MonitorFromPoint,
     ReleaseDC, RoundRect, SelectObject, SetBkMode, SetTextColor, SetWindowRgn, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
-    DT_SINGLELINE, DT_VCENTER, HBITMAP, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
-    PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
+    DT_SINGLELINE, DT_VCENTER, HBITMAP, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTOPRIMARY, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE,
@@ -77,16 +77,15 @@ unsafe fn apply_topbar_alpha(hwnd: HWND, alpha: u8) {
 
 unsafe fn start_topbar_fade(hwnd: HWND, target: u8, duration_ms: u32) {
     let current = LAST_TOPBAR_ALPHA.load(Ordering::Relaxed);
-    if current == target
-        && TOPBAR_FADE_TARGET_ALPHA.load(Ordering::Relaxed) == target
-    {
+    if current == target && TOPBAR_FADE_TARGET_ALPHA.load(Ordering::Relaxed) == target {
         return;
     }
     TOPBAR_FADE_START_ALPHA.store(current, Ordering::Relaxed);
     TOPBAR_FADE_TARGET_ALPHA.store(target, Ordering::Relaxed);
     TOPBAR_FADE_DURATION_MS.store(duration_ms.max(1), Ordering::Relaxed);
-    *TOPBAR_FADE_START_MS.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(std::time::Instant::now());
+    *TOPBAR_FADE_START_MS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
     SetTimer(hwnd, TOPBAR_FADE_TIMER_ID, FADE_TICK_MS, None);
 }
 

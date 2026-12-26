@@ -10,12 +10,12 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, ClientToScreen, CreateCompatibleDC, CreateFontW,
-    CreatePen, CreateRoundRectRgn, CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint,
-    FillRect, GetDC, GetMonitorInfoW, GetTextExtentPoint32W, InvalidateRect, LineTo,
-    MonitorFromPoint, MoveToEx, ReleaseDC, SelectObject, SetBkMode, SetTextColor,
-    SetWindowRgn, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HDC, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
+    BeginPaint, BitBlt, ClientToScreen, CreateCompatibleDC, CreateFontW, CreatePen,
+    CreateRoundRectRgn, CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect,
+    GetDC, GetMonitorInfoW, GetTextExtentPoint32W, InvalidateRect, LineTo, MonitorFromPoint,
+    MoveToEx, ReleaseDC, SelectObject, SetBkMode, SetTextColor, SetWindowRgn, DT_CENTER, DT_LEFT,
+    DT_SINGLELINE, DT_VCENTER, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, PS_SOLID,
+    SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -1459,9 +1459,7 @@ unsafe extern "system" fn candidate_wnd_proc(
                 {
                     let bytes =
                         std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize);
-                    if let Some(msg) =
-                        lekhani_settings::TsfIpcMessage::decode_ipc(bytes)
-                    {
+                    if let Some(msg) = lekhani_settings::TsfIpcMessage::decode_ipc(bytes) {
                         match msg {
                             lekhani_settings::TsfIpcMessage::ShowCandidates {
                                 aux,

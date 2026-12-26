@@ -20,8 +20,8 @@ pub use platform_windows::{
     read_shared_ime_state, set_windows_autostart, start_windows_service, stop_windows_service,
     take_settings_tab_request, write_settings_tab_request, write_shared_ime_state,
     SharedImeStateSnapshot, TsfIpcMessage, SHARED_STATE_SOURCE_GUI, SHARED_STATE_SOURCE_TSF,
-    WINDOWS_GUI_EXIT_EVENT, WINDOWS_GUI_MUTEX, WINDOWS_SETTINGS_MUTEX,
-    WINDOWS_SETTINGS_WAKE_EVENT, WINDOWS_TSF_IPC_MAGIC, WINDOWS_TSF_IPC_WINDOW,
+    WINDOWS_GUI_EXIT_EVENT, WINDOWS_GUI_MUTEX, WINDOWS_SETTINGS_MUTEX, WINDOWS_SETTINGS_WAKE_EVENT,
+    WINDOWS_TSF_IPC_MAGIC, WINDOWS_TSF_IPC_WINDOW,
 };
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -1022,12 +1022,7 @@ pub fn flush_learned_async(session: &lekhani_core::InputSession, config_mgr: &Co
     if !is_dirty && !has_stats {
         return;
     }
-    let learner_arc = session
-        .phonetic
-        .suggestion_engine
-        .database
-        .learner
-        .clone();
+    let learner_arc = session.phonetic.suggestion_engine.database.learner.clone();
     let user_learned = config_mgr.get_user_learned_path();
     let stats_path = config_mgr.get_user_stats_path();
     let _ = std::thread::Builder::new()
@@ -1057,10 +1052,7 @@ pub fn flush_learned_async(session: &lekhani_core::InputSession, config_mgr: &Co
                     on_disk.total_words_typed += dw;
                     on_disk.keystrokes_saved += ds;
                     for (w, &cur_cnt) in &stats_clone.top_words {
-                        let prev_cnt = prev
-                            .and_then(|p| p.top_words.get(w))
-                            .copied()
-                            .unwrap_or(0);
+                        let prev_cnt = prev.and_then(|p| p.top_words.get(w)).copied().unwrap_or(0);
                         let delta = cur_cnt.saturating_sub(prev_cnt);
                         if delta > 0 {
                             *on_disk.top_words.entry(w.clone()).or_insert(0) += delta;

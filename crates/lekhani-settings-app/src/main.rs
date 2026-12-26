@@ -454,11 +454,17 @@ impl LekhaniSettingsApp {
                 (0, 0, Vec::new())
             }
         };
-        let stats = lekhani_core::ngram::UserStats::load_from_path(
-            config_mgr.get_user_stats_path(),
-        );
-        let (stats_keystrokes, stats_words, stats_saved, stats_top_words, stats_top_chars, stats_recent_words, stats_emoji_count) =
-            extract_stats_snapshot(&stats);
+        let stats =
+            lekhani_core::ngram::UserStats::load_from_path(config_mgr.get_user_stats_path());
+        let (
+            stats_keystrokes,
+            stats_words,
+            stats_saved,
+            stats_top_words,
+            stats_top_chars,
+            stats_recent_words,
+            stats_emoji_count,
+        ) = extract_stats_snapshot(&stats);
         let mut layout_mgr = LayoutManager::new();
         layout_mgr.discover_layouts(
             ConfigManager::get_system_layout_dir(),
@@ -467,8 +473,8 @@ impl LekhaniSettingsApp {
         let viewer_layout = config_mgr.config.general.active_layout.clone();
 
         let platform_diag = detect_platform_diagnostics(&config_mgr.config);
-        let setup_mode = std::env::args().any(|a| a == "--setup")
-            || !config_mgr.config.general.setup_completed;
+        let setup_mode =
+            std::env::args().any(|a| a == "--setup") || !config_mgr.config.general.setup_completed;
         let guide_mode =
             if lekhani_settings::AppConfig::is_lps_layout(&config_mgr.config.general.active_layout)
             {
@@ -564,9 +570,8 @@ impl LekhaniSettingsApp {
             self.learned_bigrams_count = l.user_bigrams.len();
             self.learned_words = words;
         }
-        let stats = lekhani_core::ngram::UserStats::load_from_path(
-            self.config_mgr.get_user_stats_path(),
-        );
+        let stats =
+            lekhani_core::ngram::UserStats::load_from_path(self.config_mgr.get_user_stats_path());
         if let Ok(mut lock) = self.session.phonetic.stats.lock() {
             *lock = stats.clone();
         }

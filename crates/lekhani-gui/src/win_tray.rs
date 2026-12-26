@@ -24,15 +24,13 @@ use windows_sys::Win32::UI::Shell::{
     NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, BringWindowToTop, CreateIconIndirect,
-    CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW,
-    FindWindowW, GetForegroundWindow, GetMessageW, GetSystemMetrics,
-    GetWindowThreadProcessId, IsIconic, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassExW,
-    RegisterWindowMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, HICON,
-    HWND_NOTOPMOST, HWND_TOPMOST, ICONINFO, IDI_APPLICATION,
-    MSG, SM_CXSMICON, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE,
-    SW_SHOW, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK,
-    WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW,
+    AllowSetForegroundWindow, BringWindowToTop, CreateIconIndirect, CreateWindowExW,
+    DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, FindWindowW, GetForegroundWindow,
+    GetMessageW, GetSystemMetrics, GetWindowThreadProcessId, IsIconic, LoadIconW, PostMessageW,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetWindowPos,
+    ShowWindow, HICON, HWND_NOTOPMOST, HWND_TOPMOST, ICONINFO, IDI_APPLICATION, MSG, SM_CXSMICON,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW, WM_APP, WM_COMMAND, WM_DESTROY,
+    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW,
 };
 
 const WM_TRAYICON: u32 = WM_APP + 1;
@@ -298,10 +296,7 @@ impl Drop for WindowsTray {
     }
 }
 
-unsafe fn create_topdown_argb_dib(
-    hdc_ref: isize,
-    size: i32,
-) -> Option<(HBITMAP, *mut u32)> {
+unsafe fn create_topdown_argb_dib(hdc_ref: isize, size: i32) -> Option<(HBITMAP, *mut u32)> {
     let bmi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,

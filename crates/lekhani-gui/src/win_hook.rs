@@ -70,7 +70,11 @@ fn find_hkl(want_bengali: bool) -> isize {
     unsafe {
         let count = GetKeyboardLayoutList(0, std::ptr::null_mut());
         if count <= 0 {
-            return if want_bengali { 0x0845_0845 } else { 0x0409_0409 };
+            return if want_bengali {
+                0x0845_0845
+            } else {
+                0x0409_0409
+            };
         }
         let mut hkls = vec![std::ptr::null_mut(); count as usize];
         let got = GetKeyboardLayoutList(count, hkls.as_mut_ptr());
@@ -811,17 +815,15 @@ pub fn spawn_pure_tsf_shell(initial_layout: String, tray: Option<Arc<WindowsTray
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, 0 as _, 0, 0) > 0 {
             match msg.message {
-                WM_HOTKEY => {
-                    match msg.wParam as i32 {
-                        HOTKEY_ID_TOGGLE | HOTKEY_ID_TOGGLE_ALT => {
-                            toggle_bengali_mode();
-                        }
-                        HOTKEY_ID_CYCLE_CTRL | HOTKEY_ID_CYCLE_SHIFT => {
-                            cycle_layout();
-                        }
-                        _ => {}
+                WM_HOTKEY => match msg.wParam as i32 {
+                    HOTKEY_ID_TOGGLE | HOTKEY_ID_TOGGLE_ALT => {
+                        toggle_bengali_mode();
                     }
-                }
+                    HOTKEY_ID_CYCLE_CTRL | HOTKEY_ID_CYCLE_SHIFT => {
+                        cycle_layout();
+                    }
+                    _ => {}
+                },
                 WM_LEKHANI_REBIND_HOTKEYS => {
                     register_tsf_hotkeys(TOGGLE_KEY_MODE.load(Ordering::Relaxed));
                 }

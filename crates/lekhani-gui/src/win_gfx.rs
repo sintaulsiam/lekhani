@@ -126,7 +126,13 @@ pub(crate) fn draw_aa_round_rect_bgra(
             width: stroke_w,
             ..Default::default()
         };
-        pm.stroke_path(&path, &paint, &stroke, tiny_skia::Transform::identity(), None);
+        pm.stroke_path(
+            &path,
+            &paint,
+            &stroke,
+            tiny_skia::Transform::identity(),
+            None,
+        );
     }
 }
 
