@@ -12,15 +12,15 @@
 set -euo pipefail
 
 REPO="sintaulsiam/lekhani"
-VERSION="latest"
+RELEASE_VERSION="latest"
 DRY_RUN=0
 FRAMEWORK="all" # all | ibus | fcitx5
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --version|-v)
-            VERSION="${2:-}"
-            if [ -z "$VERSION" ]; then
+            RELEASE_VERSION="${2:-}"
+            if [ -z "$RELEASE_VERSION" ]; then
                 echo "Error: --version requires a tag (e.g. v1.2.0)" >&2
                 exit 1
             fi
@@ -86,10 +86,10 @@ case " $DISTRO_ID $DISTRO_LIKE " in
         ;;
 esac
 
-if [ "$VERSION" = "latest" ]; then
+if [ "$RELEASE_VERSION" = "latest" ]; then
     API_URL="https://api.github.com/repos/${REPO}/releases/latest"
 else
-    API_URL="https://api.github.com/repos/${REPO}/releases/tags/${VERSION}"
+    API_URL="https://api.github.com/repos/${REPO}/releases/tags/${RELEASE_VERSION}"
 fi
 
 echo "==> Detected distro: ${PRETTY_NAME:-$DISTRO_ID} ($ARCH_LABEL)"
@@ -101,7 +101,11 @@ if ! command -v curl >/dev/null 2>&1; then
     exit 1
 fi
 
-RELEASE_JSON="$(curl -fsSL -H "Accept: application/vnd.github+json" "$API_URL")"
+CURL_HEADERS=(-H "Accept: application/vnd.github+json" -H "User-Agent: lekhani-installer")
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+    CURL_HEADERS+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+fi
+RELEASE_JSON="$(curl -fsSL "${CURL_HEADERS[@]}" "$API_URL")"
 
 extract_asset_urls() {
     local kind="$1"
@@ -149,7 +153,7 @@ if [ "${#DOWNLOAD_URLS[@]}" -eq 0 ] && [ "$PKG_KIND" != "tar.gz" ]; then
 fi
 
 if [ "${#DOWNLOAD_URLS[@]}" -eq 0 ]; then
-    echo "Error: no compatible package found in release '$VERSION' for $REPO." >&2
+    echo "Error: no compatible package found in release '$RELEASE_VERSION' for $REPO." >&2
     exit 1
 fi
 
