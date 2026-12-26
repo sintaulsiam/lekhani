@@ -2435,3 +2435,60 @@ fn map_vk(vk: u16, shift: bool, caps: bool) -> Option<char> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_edit_session_dead_guard_never_derefs_dangling() {
+        // Simulate a host (e.g. SearchHost/Chrome) invoking DoEditSession *after*
+        // RequestEditSession already returned and stack pointers are gone.
+        let mut es = LekhaniEditSession {
+            vtbl: &EDIT_SESSION_VTBL,
+            ref_count: AtomicU32::new(1),
+            alive: AtomicBool::new(false),
+            context: 0xDEAD_BEEF as *mut c_void, // intentionally invalid pointer
+            comp_sink: std::ptr::null_mut(),
+            comp_ptr: 0xDEAD_BEEF as *mut *mut c_void,
+            text_utf16: vec![b'a' as u16],
+            kind: EditSessionKind::CommitAndEnd,
+            anchor_out: 0xDEAD_BEEF as *mut Option<[i32; 4]>,
+            surrounding_out: 0xDEAD_BEEF as *mut Option<String>,
+            replace_back: 5,
+        };
+        let hr = unsafe { edit_session_do((&mut es as *mut LekhaniEditSession).cast(), 1) };
+        assert_eq!(hr, S_OK);
+    }
+
+    #[test]
+    fn test_normalize_rect_null_hwnd_and_negative_monitor_coords() {
+        let mut rc = RECT {
+            left: -1920,
+            top: -120,
+            right: -1910,
+            bottom: -98,
+        };
+        let scale = unsafe { normalize_rect_to_physical_dpi(0 as _, &mut rc) };
+        assert_eq!(scale, 1.0);
+        assert_eq!(rc.left, -1920);
+        assert_eq!(rc.top, -120);
+        assert_eq!(rc.right, -1910);
+        assert_eq!(rc.bottom, -98);
+    }
+
+    #[test]
+    fn test_vk_map_edge_cases() {
+        // Shift + Caps xor logic
+        assert_eq!(map_vk(0x41, false, false), Some('a'));
+        assert_eq!(map_vk(0x41, true, false), Some('A'));
+        assert_eq!(map_vk(0x41, false, true), Some('A'));
+        assert_eq!(map_vk(0x41, true, true), Some('a'));
+        // Digits with/without Shift
+        assert_eq!(map_vk(0x31, false, false), Some('1'));
+        assert_eq!(map_vk(0x31, true, false), Some('!'));
+        // Out-of-range VKs return None cleanly
+        assert_eq!(map_vk(0x00, false, false), None);
+        assert_eq!(map_vk(0xFFFF, true, true), None);
+    }
+}

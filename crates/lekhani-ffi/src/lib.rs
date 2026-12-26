@@ -991,6 +991,9 @@ mod tests {
         // Reset and clean up
         lekhani_engine_reset(engine_ptr);
         lekhani_engine_free(engine_ptr);
+        // Let background flush threads finish before releasing TEST_MUTEX so the next
+        // test's check_and_reload() does not observe fuzz writes.
+        std::thread::sleep(std::time::Duration::from_millis(150));
     }
 
     #[test]
@@ -1027,6 +1030,9 @@ mod tests {
         // Reset and clean up
         lekhani_engine_reset(engine_ptr);
         lekhani_engine_free(engine_ptr);
+        // Let background flush threads finish before releasing TEST_MUTEX so the next
+        // test's check_and_reload() does not observe fuzz writes.
+        std::thread::sleep(std::time::Duration::from_millis(150));
     }
 
     #[test]
@@ -1082,5 +1088,83 @@ mod tests {
 
         lekhani_engine_reset(engine_ptr);
         lekhani_engine_free(engine_ptr);
+        // Let background flush threads finish before releasing TEST_MUTEX so the next
+        // test's check_and_reload() does not observe fuzz writes.
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+
+    #[test]
+    fn test_engine_heavy_keystroke_fuzz() {
+        let _guard = TEST_MUTEX.lock().unwrap();
+        let engine_ptr = lekhani_engine_new();
+        assert!(!engine_ptr.is_null());
+
+        let mut seed: u64 = 0x517C_C1B7_2722_0A95;
+        let mut next_u32 = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 32) as u32
+        };
+
+        let special_keys = [
+            KEY_BACKSPACE,
+            KEY_TAB,
+            KEY_SPACE,
+            KEY_RETURN,
+            KEY_ESCAPE,
+            KEY_LEFT,
+            KEY_RIGHT,
+            KEY_UP,
+            KEY_DOWN,
+            KEY_1,
+            0x0032,
+            0x0033,
+            0x0034,
+            KEY_5,
+        ];
+        let layouts = [
+            "Avro Phonetic",
+            "Lekhani Phonetic (LPS)",
+            "Probhat",
+            "Unijoy",
+        ];
+
+        for i in 0..3000usize {
+            let r = next_u32();
+            if i % 150 == 0 {
+                let lay = layouts[(r as usize) % layouts.len()];
+                unsafe {
+                    let _ = (*engine_ptr).set_layout(lay);
+                }
+            } else if i % 97 == 0 {
+                lekhani_engine_reset(engine_ptr);
+            } else {
+                let keyval = match r % 10 {
+                    0..=5 => 0x0020 + (r % 95), // printable ASCII
+                    6..=8 => special_keys[(r as usize) % special_keys.len()],
+                    _ => 0x0985 + (r % 48), // Bengali Unicode block
+                };
+                let state = match (r >> 8) % 6 {
+                    0 => 0,
+                    1 => 1, // Shift
+                    2 => 4, // Ctrl
+                    3 => 8, // Alt
+                    _ => 0,
+                };
+                let _ = lekhani_engine_process_key(engine_ptr, keyval, 0, state, false);
+                let count = lekhani_engine_get_candidate_count(engine_ptr);
+                assert!(count <= 32, "candidate count unexpectedly large: {count}");
+                let _ = lekhani_engine_get_preedit_text(engine_ptr);
+                let _ = lekhani_engine_get_auxiliary_text(engine_ptr);
+            }
+        }
+
+        unsafe {
+            let _ = (*engine_ptr).set_layout("Avro Phonetic");
+        }
+        lekhani_engine_reset(engine_ptr);
+        lekhani_engine_free(engine_ptr);
+        // Let background flush threads finish before releasing TEST_MUTEX so the next
+        // test's check_and_reload() does not observe fuzz writes.
+        std::thread::sleep(std::time::Duration::from_millis(150));
     }
 }

@@ -545,13 +545,14 @@ impl ConfigManager {
 
     /// Check if config.toml, autocorrect.json, user_learned.bin, or custom layouts have been modified
     pub fn check_and_reload(&mut self) -> bool {
-        let mut changed = false;
+        let mut config_changed = false;
+        let mut other_changed = false;
 
         if let Ok(meta) = self.config_path.metadata() {
             if let Ok(mtime) = meta.modified() {
                 if let Some(last) = self.last_config_mtime {
                     if mtime > last {
-                        changed = true;
+                        config_changed = true;
                     }
                 } else {
                     self.last_config_mtime = Some(mtime);
@@ -564,7 +565,8 @@ impl ConfigManager {
             if let Ok(mtime) = meta.modified() {
                 if let Some(last) = self.last_autocorrect_mtime {
                     if mtime > last {
-                        changed = true;
+                        other_changed = true;
+                        self.last_autocorrect_mtime = Some(mtime);
                     }
                 } else {
                     self.last_autocorrect_mtime = Some(mtime);
@@ -577,7 +579,8 @@ impl ConfigManager {
             if let Ok(mtime) = meta.modified() {
                 if let Some(last) = self.last_learned_mtime {
                     if mtime > last {
-                        changed = true;
+                        other_changed = true;
+                        self.last_learned_mtime = Some(mtime);
                     }
                 } else {
                     self.last_learned_mtime = Some(mtime);
@@ -590,7 +593,8 @@ impl ConfigManager {
             if let Ok(mtime) = meta.modified() {
                 if let Some(last) = self.last_layout_dir_mtime {
                     if mtime > last {
-                        changed = true;
+                        other_changed = true;
+                        self.last_layout_dir_mtime = Some(mtime);
                     }
                 } else {
                     self.last_layout_dir_mtime = Some(mtime);
@@ -598,10 +602,10 @@ impl ConfigManager {
             }
         }
 
-        if changed {
+        if config_changed {
             self.load();
         }
-        changed
+        config_changed || other_changed
     }
 
     pub fn save(&self) {
@@ -1552,5 +1556,100 @@ mod tests {
         bigram_memory_store().clear();
         assert_eq!(lookup_bigram_choice(Some("আমি"), "pora"), None);
         assert!(!bigram_memory_store().is_dirty());
+    }
+
+    #[test]
+    fn test_ipc_codec_roundtrip_and_fuzz_resilience() {
+        let messages = vec![
+            TsfIpcMessage::ShowCandidates {
+                aux: "amader".to_string(),
+                candidates: vec!["আমাদের".into(), "আমার".into(), "😍".into()],
+                selected: 0,
+                horizontal: true,
+                anchor_rect: Some([-1280, -40, -1270, -18]),
+            },
+            TsfIpcMessage::ShowCandidates {
+                aux: String::new(),
+                candidates: vec![],
+                selected: usize::MAX,
+                horizontal: false,
+                anchor_rect: None,
+            },
+            TsfIpcMessage::HideCandidates,
+            TsfIpcMessage::Toast {
+                title: "সংশোধিত".to_string(),
+                subtitle: "আছি → আছে".to_string(),
+            },
+            TsfIpcMessage::ModeChanged {
+                is_bengali: true,
+                layout_name: "Avro Phonetic".to_string(),
+                show_osd: true,
+            },
+            TsfIpcMessage::TipFocus {
+                fg_hwnd: 0x1234_5678,
+                active: true,
+            },
+        ];
+
+        let mut buf = Vec::new();
+        for msg in &messages {
+            msg.encode_ipc(&mut buf);
+            let decoded = TsfIpcMessage::decode_ipc(&buf);
+            assert!(decoded.is_some(), "roundtrip failed for valid IPC frame");
+            // Every strict prefix truncation must cleanly return None (never panic)
+            for len in 0..buf.len() {
+                assert!(TsfIpcMessage::decode_ipc(&buf[..len]).is_none());
+            }
+        }
+
+        // Deterministic PRNG fuzz: 500 random / hostile byte slices must never panic
+        let mut seed: u64 = 0xCAFE_BABE_1234_5678;
+        let mut next_u8 = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 33) as u8
+        };
+        for i in 0..500usize {
+            let len = (i * 17) % 128;
+            let noise: Vec<u8> = (0..len).map(|_| next_u8()).collect();
+            let _ = TsfIpcMessage::decode_ipc(&noise);
+        }
+        // Oversized length prefix must not OOM or panic
+        let evil = [1u8, 0xFF, 0xFF, 0xFF, 0x7F, 0xFF, 0xFF, 0xFF];
+        assert!(TsfIpcMessage::decode_ipc(&evil).is_none());
+    }
+
+    #[test]
+    fn test_bigram_memory_capacity_and_unicode_fuzz() {
+        bigram_memory_store().clear();
+        for i in 0..700 {
+            let prev = format!("পূর্ব_{i}");
+            let raw = format!("InPut_{i}");
+            let choice = format!("শব্দ_{i}\u{200D}😀");
+            record_bigram_choice(&prev, &raw, &choice);
+        }
+        // Empty inputs must be safely ignored
+        record_bigram_choice("", "ami", "আমি");
+        record_bigram_choice("আমি", "", "আমি");
+        record_bigram_choice("আমি", "ami", "");
+        assert_eq!(lookup_bigram_choice(Some(""), "ami"), None);
+        assert_eq!(lookup_bigram_choice(Some("আমি"), ""), None);
+        bigram_memory_store().clear();
+    }
+
+    #[test]
+    fn test_config_corrupted_toml_graceful() {
+        for bad in [
+            "",
+            "not valid toml === {{{",
+            "general = 12345",
+            "[platform.windows]\nprefer_tsf = \"maybe\"",
+            "\0\0\0\0",
+        ] {
+            let parsed = toml::from_str::<AppConfig>(bad);
+            // Must return Err cleanly (or default on empty), never panic
+            if !bad.is_empty() {
+                assert!(parsed.is_err());
+            }
+        }
     }
 }
