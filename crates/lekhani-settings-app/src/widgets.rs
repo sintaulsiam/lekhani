@@ -484,7 +484,7 @@ pub fn layout_reference_view<'a>(
             })
             .size(14),
             text(if is_lps {
-                "Modern Banglish grammar • intuitive vowels & smart conjuncts"
+                "Zero-case Banglish grammar • apostrophe locks & smart conjuncts"
             } else {
                 "Classic OmicronLab Avro phonetic rules"
             })
@@ -507,36 +507,36 @@ pub fn layout_reference_view<'a>(
         if is_lps {
             (
                 &[
-                    ("o", "অ (mon → মন)"),
-                    ("w / O", "ও / ো (twmar → তোমার)"),
-                    ("a", "আ / া"),
-                    ("i / I", "ই / ঈ"),
-                    ("u / U", "উ / ঊ"),
-                    ("oi / ou", "ঐ / ঔ"),
+                    ("a", "আ / া (ami → আমি)"),
+                    ("o", "অ / ও (bhalo → ভালো)"),
+                    ("oi", "বই / বৈ (boi)"),
+                    ("ou", "বউ / বৌ (bou)"),
+                    ("ri'", "ঋ (rishi → ঋষি)"),
+                    ("b-i", "বই (split vowels)"),
                 ],
                 &[
-                    ("T / D", "ট / ড"),
-                    ("Th / Dh", "ঠ / ঢ"),
-                    ("N", "ণ"),
-                    ("S / Sh", "শ / ষ"),
-                    ("R", "ড়"),
-                    ("y", "য-ফলা (byapar → ব্যাপার)"),
+                    ("'", "Variant lock (ghon't'a → ঘণ্টা)"),
+                    ("k+s'", "ক্ষ (exact conjunct)"),
+                    ("ng", "ং / ঙ (bangla, ongko)"),
+                    ("ng''", "Lock ং (bang''la → বাংলা)"),
+                    ("r / y", "র/ড়, য/য় via suggestions"),
+                    ("chh", "ছ (chhele → ছেলে)"),
                 ],
                 &[
-                    ("^", "ঁ (chandrabindu)"),
-                    ("ng", "ং"),
-                    ("Ng", "ঙ"),
-                    (":", "ঃ"),
-                    ("t`", "ৎ"),
-                    ("rri", "ঋ / ৃ"),
-                ],
-                &[
-                    ("kkh / kSh", "ক্ষ"),
-                    ("gg", "জ্ঞ"),
-                    ("t-a", "তআ (separate vowels)"),
-                    ("k+", "ক্ (explicit hasanta)"),
-                    ("Alt+1 / 2", "Swap letter chip mid-word"),
+                    ("^", "ঁ (ca^d → চাঁদ)"),
+                    ("\\e...", "Keep English (\\efacebook)"),
+                    ("\\u{09CE}", "ৎ (exact codepoint)"),
+                    ("user@a.b", "Emails stay verbatim"),
+                    ("Alt+1 / 2", "Letter chip swap (opt-in)"),
                     ("Space", "Pick #1 suggestion"),
+                ],
+                &[
+                    ("gg", "জ্ঞ (biggan → বিজ্ঞান)"),
+                    ("+", "Force cluster (kor+bo → কর্বো)"),
+                    ("-", "Block cluster (kor-bo → করবো)"),
+                    ("suur+j'", "সূর্য (exact reph)"),
+                    ("k-l-m", "কলম (exact split)"),
+                    ("dhormo", "ধর্ম (auto reph)"),
                 ],
             )
         } else {
@@ -587,7 +587,16 @@ pub fn layout_reference_view<'a>(
         sep(),
         guide_section(dark, "VOWELS & KARS", vowels, muted),
         sep(),
-        guide_section(dark, "SHIFT & RETROFLEX", shifts, muted),
+        guide_section(
+            dark,
+            if is_lps {
+                "LOCKS & VARIANTS (ZERO-CASE)"
+            } else {
+                "SHIFT & RETROFLEX"
+            },
+            shifts,
+            muted,
+        ),
         sep(),
         guide_section(dark, "NASALS & SPECIAL MARKS", specials, muted),
         sep(),
