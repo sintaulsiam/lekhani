@@ -298,27 +298,6 @@ impl Drop for WindowsTray {
     }
 }
 
-/// Opt into Windows 10/11 dark native popup menus via uxtheme.dll ordinals 135/136
-/// (`SetPreferredAppMode(AllowDark)` + `FlushMenuThemes`). Falls back silently if unavailable.
-unsafe fn enable_dark_menu_theme() {
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-    let dll: Vec<u16> = "uxtheme.dll\0".encode_utf16().collect();
-    let hmod = LoadLibraryW(dll.as_ptr());
-    if hmod == 0 as _ {
-        return;
-    }
-    type SetPreferredAppModeFn = unsafe extern "system" fn(i32) -> i32;
-    type FlushMenuThemesFn = unsafe extern "system" fn();
-    if let Some(p_mode) = GetProcAddress(hmod, 135usize as *const u8) {
-        let f: SetPreferredAppModeFn = std::mem::transmute(p_mode);
-        let _ = f(1); // AllowDark: follows Windows system light/dark mode
-    }
-    if let Some(p_flush) = GetProcAddress(hmod, 136usize as *const u8) {
-        let f: FlushMenuThemesFn = std::mem::transmute(p_flush);
-        f();
-    }
-}
-
 unsafe fn create_topdown_argb_dib(
     hdc_ref: isize,
     size: i32,

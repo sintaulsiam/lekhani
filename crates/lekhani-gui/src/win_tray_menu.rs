@@ -79,6 +79,19 @@ struct MenuState {
 static MENU_STATE: OnceLock<Mutex<MenuState>> = OnceLock::new();
 static MENU_HWND: AtomicUsize = AtomicUsize::new(0);
 static CLASS_REGISTERED: AtomicBool = AtomicBool::new(false);
+static LAST_HIDE_TIME: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new();
+
+fn record_hide_time() {
+    let m = LAST_HIDE_TIME.get_or_init(|| Mutex::new(None));
+    *m.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+}
+
+fn hidden_just_now() -> bool {
+    let m = LAST_HIDE_TIME.get_or_init(|| Mutex::new(None));
+    m.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some_and(|t| t.elapsed().as_millis() < 180)
+}
 
 fn state_mutex() -> &'static Mutex<MenuState> {
     MENU_STATE.get_or_init(|| {
@@ -229,7 +242,25 @@ unsafe fn apply_dwm_style(hwnd: HWND, dark: bool) -> bool {
 }
 
 fn measure_menu(items: &[MenuItem], scale: f32) -> (i32, i32) {
-    let width = (232.0 * scale).round() as i32;
+    let max_chars = items
+        .iter()
+        .map(|it| match it {
+            MenuItem::Action {
+                label,
+                shortcut,
+                checked,
+                submenu,
+                ..
+            } => {
+                let extra = usize::from(*checked) * 3 + usize::from(*submenu) * 3;
+                label.chars().count() + shortcut.chars().count() + extra
+            }
+            MenuItem::Separator => 0,
+        })
+        .max()
+        .unwrap_or(18);
+    let est_w = (72.0 + max_chars as f32 * 6.4).clamp(228.0, 320.0);
+    let width = (est_w * scale).round() as i32;
     let pad_y = (5.0 * scale).round() as i32;
     let row_h = (30.0 * scale).round() as i32;
     let sep_h = (9.0 * scale).round() as i32;
@@ -342,7 +373,11 @@ pub unsafe fn show_tray_menu_card(
         return;
     }
     if IsWindowVisible(hwnd) != 0 {
+        record_hide_time();
         ShowWindow(hwnd, SW_HIDE);
+        return;
+    }
+    if hidden_just_now() {
         return;
     }
     let mut pt = POINT { x: 0, y: 0 };
@@ -783,11 +818,13 @@ unsafe extern "system" fn menu_wnd_proc(
         }
         WM_ACTIVATE => {
             if (wparam & 0xFFFF) == WA_INACTIVE {
+                record_hide_time();
                 ShowWindow(hwnd, SW_HIDE);
             }
             0
         }
         WM_KILLFOCUS => {
+            record_hide_time();
             ShowWindow(hwnd, SW_HIDE);
             0
         }
