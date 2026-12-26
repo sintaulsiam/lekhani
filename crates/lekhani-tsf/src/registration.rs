@@ -128,6 +128,16 @@ pub unsafe fn register_server(hmodule: *mut c_void) -> HRESULT {
         ((*vtbl).parent.Release)(cat_mgr);
     }
 
+    // Clear any stale per-user Enable=0 override and persist into Windows' User Language List
+    // so the taskbar language picker stays visible across reboots.
+    let _ = create_reg_key_dword(
+        HKEY_CURRENT_USER,
+        "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile\\0x00000845\\{9B24D980-A4D2-475C-9A81-A6B4628DF801}",
+        "Enable",
+        1,
+    );
+    call_install_layout_or_tip(false);
+
     if did_init {
         CoUninitialize();
     }
@@ -137,6 +147,7 @@ pub unsafe fn register_server(hmodule: *mut c_void) -> HRESULT {
 }
 
 pub unsafe fn unregister_server() -> HRESULT {
+    call_install_layout_or_tip(true);
     let did_init = CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32) >= 0;
 
     let mut cat_mgr: *mut c_void = ptr::null_mut();
@@ -230,4 +241,46 @@ unsafe fn create_reg_key_value(root: HKEY, subkey: &str, value_name: &str, data:
     );
     RegCloseKey(hkey);
     res == ERROR_SUCCESS
+}
+
+unsafe fn create_reg_key_dword(root: HKEY, subkey: &str, value_name: &str, data: u32) -> bool {
+    use windows_sys::Win32::System::Registry::REG_DWORD;
+    let subkey_utf16: Vec<u16> = format!("{subkey}\0").encode_utf16().collect();
+    let val_name_utf16: Vec<u16> = format!("{value_name}\0").encode_utf16().collect();
+    let mut hkey: HKEY = ptr::null_mut();
+    if RegCreateKeyW(root, subkey_utf16.as_ptr(), &mut hkey) != ERROR_SUCCESS {
+        return false;
+    }
+    let res = RegSetValueExW(
+        hkey,
+        val_name_utf16.as_ptr(),
+        0,
+        REG_DWORD,
+        (&data as *const u32) as *const u8,
+        std::mem::size_of::<u32>() as u32,
+    );
+    RegCloseKey(hkey);
+    res == ERROR_SUCCESS
+}
+
+unsafe fn call_install_layout_or_tip(uninstall: bool) {
+    use windows_sys::Win32::Foundation::FreeLibrary;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    const ILOT_UNINSTALL: u32 = 0x0000_0001;
+    let lib_name: Vec<u16> = "input.dll\0".encode_utf16().collect();
+    let lib = LoadLibraryW(lib_name.as_ptr());
+    if lib.is_null() {
+        return;
+    }
+    if let Some(proc_ptr) = GetProcAddress(lib, c"InstallLayoutOrTip".as_ptr() as *const u8) {
+        type InstallLayoutOrTipFn = unsafe extern "system" fn(*const u16, u32) -> i32;
+        let func: InstallLayoutOrTipFn = std::mem::transmute(proc_ptr);
+        let tip_id: Vec<u16> =
+            "0845:{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}{9B24D980-A4D2-475C-9A81-A6B4628DF801}\0"
+                .encode_utf16()
+                .collect();
+        let flags = if uninstall { ILOT_UNINSTALL } else { 0 };
+        let _ = func(tip_id.as_ptr(), flags);
+    }
+    FreeLibrary(lib);
 }
