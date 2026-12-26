@@ -452,9 +452,9 @@ impl LekhaniSettingsApp {
         let (learned_words_count, learned_bigrams_count, learned_words) = {
             let db = &session.phonetic.suggestion_engine.database;
             if let Ok(l) = db.learner.read() {
-                let mut words: Vec<String> = l.learned_words.iter().cloned().collect();
+                let mut words: Vec<String> = l.custom_user_words.iter().cloned().collect();
                 words.sort();
-                (l.learned_words.len(), l.user_bigrams.len(), words)
+                (l.custom_user_words.len(), l.user_bigrams.len(), words)
             } else {
                 (0, 0, Vec::new())
             }
@@ -570,9 +570,9 @@ impl LekhaniSettingsApp {
             .learner
             .read()
         {
-            let mut words: Vec<String> = l.learned_words.iter().cloned().collect();
+            let mut words: Vec<String> = l.custom_user_words.iter().cloned().collect();
             words.sort();
-            self.learned_words_count = l.learned_words.len();
+            self.learned_words_count = l.custom_user_words.len();
             self.learned_bigrams_count = l.user_bigrams.len();
             self.learned_words = words;
         }
@@ -1227,13 +1227,15 @@ impl LekhaniSettingsApp {
                     .learner
                     .write()
                 {
-                    if l.learned_words.remove(&word) {
+                    let removed_custom = l.custom_user_words.remove(&word);
+                    let removed_learned = l.learned_words.remove(&word);
+                    if removed_custom || removed_learned {
                         l.dirty = true;
                         let _ = l.save_to_path(&learned_path);
                     }
-                    self.learned_words_count = l.learned_words.len();
+                    self.learned_words_count = l.custom_user_words.len();
                     self.learned_bigrams_count = l.user_bigrams.len();
-                    let mut words: Vec<String> = l.learned_words.iter().cloned().collect();
+                    let mut words: Vec<String> = l.custom_user_words.iter().cloned().collect();
                     words.sort();
                     self.learned_words = words;
                 }
