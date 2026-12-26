@@ -1334,7 +1334,17 @@ unsafe fn open_styled_dropdown(topbar_hwnd: HWND, kind: DropdownKind, anchor_x_r
 }
 
 unsafe fn execute_dropdown_action(action: DropdownAction) {
-    hide_dropdown_now();
+    let is_toggle = matches!(
+        action,
+        DropdownAction::ToggleBengali
+            | DropdownAction::ToggleClassic
+            | DropdownAction::ToggleHorizontal
+            | DropdownAction::ToggleOsd
+            | DropdownAction::ToggleDark
+    );
+    if !is_toggle {
+        hide_dropdown_now();
+    }
     match action {
         DropdownAction::SelectEnglish => {
             if crate::win_hook::is_bengali_active() {
@@ -1345,8 +1355,33 @@ unsafe fn execute_dropdown_action(action: DropdownAction) {
         DropdownAction::CycleLayout => {
             crate::win_hook::cycle_layout();
         }
-        DropdownAction::ToggleBengali => crate::win_hook::toggle_bengali_mode(),
-        DropdownAction::ToggleClassic => toggle_classic_mode_from_topbar(),
+        DropdownAction::ToggleBengali => {
+            crate::win_hook::toggle_bengali_mode();
+            let next_bn = crate::win_hook::is_bengali_active();
+            {
+                let mut dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                for it in &mut dd.items {
+                    if matches!(it.action, Some(DropdownAction::ToggleBengali)) {
+                        it.checked = next_bn;
+                    }
+                }
+            }
+        }
+        DropdownAction::ToggleClassic => {
+            toggle_classic_mode_from_topbar();
+            let next_smart = !TOPBAR_STATE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .classic_mode;
+            {
+                let mut dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                for it in &mut dd.items {
+                    if matches!(it.action, Some(DropdownAction::ToggleClassic)) {
+                        it.checked = next_smart;
+                    }
+                }
+            }
+        }
         DropdownAction::ToggleHorizontal => {
             let mut cfg_mgr = lekhani_settings::ConfigManager::new();
             let next = !cfg_mgr.config.ui.horizontal_candidates;
@@ -1356,6 +1391,14 @@ unsafe fn execute_dropdown_action(action: DropdownAction) {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .horizontal_candidates = next;
+            {
+                let mut dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                for it in &mut dd.items {
+                    if matches!(it.action, Some(DropdownAction::ToggleHorizontal)) {
+                        it.checked = next;
+                    }
+                }
+            }
             crate::win_hook::reload_config();
         }
         DropdownAction::ToggleOsd => {
@@ -1367,6 +1410,14 @@ unsafe fn execute_dropdown_action(action: DropdownAction) {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .show_osd = next;
+            {
+                let mut dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                for it in &mut dd.items {
+                    if matches!(it.action, Some(DropdownAction::ToggleOsd)) {
+                        it.checked = next;
+                    }
+                }
+            }
             crate::win_hook::reload_config();
         }
         DropdownAction::ToggleDark => {
@@ -1378,10 +1429,36 @@ unsafe fn execute_dropdown_action(action: DropdownAction) {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .dark_mode = next;
+            {
+                let mut dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                dd.dark_mode = next;
+                for it in &mut dd.items {
+                    if matches!(it.action, Some(DropdownAction::ToggleDark)) {
+                        it.checked = next;
+                    }
+                }
+            }
             crate::win_hook::reload_config();
             if let Ok(guard) = TOPBAR_HWND.lock() {
                 if let Some(hwnd_val) = *guard {
                     PostMessageW(hwnd_val as HWND, WM_TOPBAR_UPDATE, 0, 0);
+                }
+            }
+            if let Ok(guard) = DROPDOWN_HWND.lock() {
+                if let Some(hwnd_val) = *guard {
+                    let dd_hwnd = hwnd_val as HWND;
+                    let (w, h, scale) = {
+                        let dd = DROPDOWN_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                        (dd.width, dd.height, dd.scale.max(1.0))
+                    };
+                    apply_window_rounding(
+                        dd_hwnd,
+                        next,
+                        if next { 0x003E_3636 } else { 0x00E8_E3E0 },
+                        w,
+                        h,
+                        (8.0 * scale).round() as i32,
+                    );
                 }
             }
         }
@@ -1419,6 +1496,13 @@ unsafe fn execute_dropdown_action(action: DropdownAction) {
             crate::switch_windows_indicator_mode(lekhani_settings::WindowsIndicatorMode::Hidden)
         }
         DropdownAction::ExitApp => crate::request_windows_exit(),
+    }
+    if is_toggle {
+        if let Ok(guard) = DROPDOWN_HWND.lock() {
+            if let Some(hwnd_val) = *guard {
+                InvalidateRect(hwnd_val as HWND, std::ptr::null(), 0);
+            }
+        }
     }
 }
 
