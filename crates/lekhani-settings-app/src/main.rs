@@ -393,6 +393,15 @@ type StatsSnapshot = (
     u64,
 );
 
+fn baseline_bigram_count() -> usize {
+    static COUNT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *COUNT.get_or_init(|| {
+        let mut l = lekhani_core::phonetic::AutonomousLearner::new();
+        l.pretrain_baseline();
+        l.user_bigrams.len()
+    })
+}
+
 fn extract_stats_snapshot(stats: &lekhani_core::ngram::UserStats) -> StatsSnapshot {
     let mut emoji_count = 0u64;
     let mut top_words: Vec<(String, u64)> = Vec::new();
@@ -454,7 +463,11 @@ impl LekhaniSettingsApp {
             if let Ok(l) = db.learner.read() {
                 let mut words: Vec<String> = l.custom_user_words.iter().cloned().collect();
                 words.sort();
-                (l.custom_user_words.len(), l.user_bigrams.len(), words)
+                (
+                    l.custom_user_words.len(),
+                    l.user_bigrams.len().saturating_sub(baseline_bigram_count()),
+                    words,
+                )
             } else {
                 (0, 0, Vec::new())
             }
@@ -573,7 +586,8 @@ impl LekhaniSettingsApp {
             let mut words: Vec<String> = l.custom_user_words.iter().cloned().collect();
             words.sort();
             self.learned_words_count = l.custom_user_words.len();
-            self.learned_bigrams_count = l.user_bigrams.len();
+            self.learned_bigrams_count =
+                l.user_bigrams.len().saturating_sub(baseline_bigram_count());
             self.learned_words = words;
         }
         let stats =
@@ -1234,7 +1248,8 @@ impl LekhaniSettingsApp {
                         let _ = l.save_to_path(&learned_path);
                     }
                     self.learned_words_count = l.custom_user_words.len();
-                    self.learned_bigrams_count = l.user_bigrams.len();
+                    self.learned_bigrams_count =
+                        l.user_bigrams.len().saturating_sub(baseline_bigram_count());
                     let mut words: Vec<String> = l.custom_user_words.iter().cloned().collect();
                     words.sort();
                     self.learned_words = words;
