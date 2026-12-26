@@ -1734,9 +1734,9 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
     let is_prediction = data.is_prediction;
     let aux_bg_color = if is_prediction {
         if dark {
-            0x0024_2E1F
+            0x002D_2A29
         } else {
-            0x00EC_F5EE
+            0x00EE_ECEA
         }
     } else if dark {
         0x002B_201A
@@ -1745,9 +1745,9 @@ unsafe fn paint_candidates(hwnd: HWND, hdc: HDC) {
     };
     let aux_text_color = if is_prediction {
         if dark {
-            0x0099_D334 // #34D399 emerald
+            0x00D8_D5D2
         } else {
-            0x0069_9605 // #059669 emerald
+            0x003F_3B38
         }
     } else if dark {
         0x00B8_A394
