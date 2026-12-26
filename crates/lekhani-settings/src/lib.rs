@@ -991,6 +991,10 @@ pub fn flush_learned_async(session: &lekhani_core::InputSession, config_mgr: &Co
         .map(|l| l.dirty)
         .unwrap_or(false);
     let stats_clone = session.get_stats();
+    let has_stats = stats_clone.total_keystrokes > 0 || stats_clone.total_words_typed > 0;
+    if !is_dirty && !has_stats {
+        return;
+    }
     let learner_arc = session
         .phonetic
         .suggestion_engine
@@ -1002,7 +1006,15 @@ pub fn flush_learned_async(session: &lekhani_core::InputSession, config_mgr: &Co
     let _ = std::thread::Builder::new()
         .name("lekhani-persist".to_string())
         .spawn(move || {
-            let _ = stats_clone.save_to_path(&stats_path);
+            if has_stats {
+                let on_disk = lekhani_core::ngram::UserStats::load_from_path(&stats_path);
+                // Guard against an older/smaller session snapshot wiping accumulated stats.
+                if stats_clone.total_keystrokes >= on_disk.total_keystrokes
+                    && stats_clone.total_words_typed >= on_disk.total_words_typed
+                {
+                    let _ = stats_clone.save_to_path(&stats_path);
+                }
+            }
             if is_dirty {
                 if let Ok(mut l) = learner_arc.write() {
                     let _ = l.save_to_path(&user_learned);
