@@ -552,13 +552,41 @@ impl LekhaniSettingsApp {
                             cfg.platform.windows.prefer_tsf,
                             Message::ToggleWindowsPreferTsf,
                         ),
-                        toggle_with_desc(
-                            dark,
-                            "Remember input mode per window",
-                            "Keep separate Bengali / English state for each app window",
-                            cfg.platform.windows.remember_window_mode,
-                            Message::ToggleWindowsRememberWindowMode,
-                        ),
+                        if cfg.platform.windows.prefer_tsf {
+                            let win_per_app =
+                                lekhani_settings::is_windows_per_app_input_method_enabled();
+                            row![
+                                column![
+                                    text("Remember input mode per window").size(13.5),
+                                    text("Controlled by Windows Settings in TSF mode")
+                                        .size(12)
+                                        .color(theme::muted_text(dark)),
+                                ]
+                                .spacing(3)
+                                .width(Length::Fill),
+                                container(
+                                    text(if win_per_app { "ON in Windows" } else { "OFF in Windows" })
+                                        .size(11),
+                                )
+                                .padding([3, 8])
+                                .style(theme::status_badge_style(dark, win_per_app)),
+                                button(text("Open Windows Settings").size(11.5))
+                                    .padding([5, 10])
+                                    .style(theme::pill_button_style(dark, false))
+                                    .on_press(Message::OpenWindowsKeyboardSettings),
+                            ]
+                            .spacing(8)
+                            .align_y(Alignment::Center)
+                            .into()
+                        } else {
+                            toggle_with_desc(
+                                dark,
+                                "Remember input mode per window",
+                                "Keep separate Bengali / English state for each app window",
+                                cfg.platform.windows.remember_window_mode,
+                                Message::ToggleWindowsRememberWindowMode,
+                            )
+                        },
                         if cfg.platform.windows.remember_window_mode
                             && !lekhani_settings::is_windows_per_app_input_method_enabled()
                         {

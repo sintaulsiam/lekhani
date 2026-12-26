@@ -1524,7 +1524,46 @@ impl LekhaniSettingsApp {
                 #[cfg(target_os = "windows")]
                 {
                     let mode = cfg.platform.windows.indicator_mode;
-                    let mut win_col = column![
+                    let per_app_row: Element<'_, Message> = if cfg.platform.windows.prefer_tsf {
+                        let win_per_app =
+                            lekhani_settings::is_windows_per_app_input_method_enabled();
+                        row![
+                            column![
+                                text("Remember input mode per window").size(13),
+                                text("Controlled by Windows Settings in TSF mode")
+                                    .size(11)
+                                    .color(muted),
+                            ]
+                            .spacing(2)
+                            .width(Length::Fill),
+                            container(
+                                text(if win_per_app {
+                                    "ON in Windows"
+                                } else {
+                                    "OFF in Windows"
+                                })
+                                .size(11),
+                            )
+                            .padding([3, 8])
+                            .style(theme::status_badge_style(dark, win_per_app)),
+                            button(text("Open Windows Settings").size(11.5))
+                                .padding([5, 10])
+                                .style(theme::pill_button_style(dark, false))
+                                .on_press(Message::OpenWindowsKeyboardSettings),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .into()
+                    } else {
+                        crate::widgets::toggle_with_desc(
+                            dark,
+                            "Remember input mode per window",
+                            "Keep separate Bengali / English state for each app window",
+                            cfg.platform.windows.remember_window_mode,
+                            Message::ToggleWindowsRememberWindowMode,
+                        )
+                    };
+                    let win_col = column![
                         crate::widgets::indicator_mode_picker_row(dark, mode),
                         container(Space::with_height(1))
                             .width(Length::Fill)
@@ -1543,33 +1582,9 @@ impl LekhaniSettingsApp {
                             cfg.general.show_osd,
                             Message::ToggleShowOsd,
                         ),
-                        crate::widgets::toggle_with_desc(
-                            dark,
-                            "Remember input mode per window",
-                            "Keep separate Bengali / English state for each app window",
-                            cfg.platform.windows.remember_window_mode,
-                            Message::ToggleWindowsRememberWindowMode,
-                        ),
+                        per_app_row,
                     ]
                     .spacing(10);
-                    if cfg.platform.windows.remember_window_mode
-                        && !lekhani_settings::is_windows_per_app_input_method_enabled()
-                    {
-                        win_col = win_col.push(
-                            row![
-                                text("Windows per-app switching is OFF — enable it for per-window memory.")
-                                    .size(11.5)
-                                    .color(muted)
-                                    .width(Length::Fill),
-                                button(text("Open Windows Settings").size(12))
-                                    .padding([5, 10])
-                                    .style(theme::pill_button_style(dark, false))
-                                    .on_press(Message::OpenWindowsKeyboardSettings),
-                            ]
-                            .spacing(10)
-                            .align_y(Alignment::Center),
-                        );
-                    }
                     win_col.into()
                 }
                 #[cfg(target_os = "linux")]
