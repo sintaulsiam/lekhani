@@ -906,6 +906,20 @@ impl LekhaniSettingsApp {
                 self.config_mgr.config.platform.windows.prefer_tsf = v;
                 self.save_and_sync();
                 self.platform_diag = detect_platform_diagnostics(&self.config_mgr.config);
+                // Switching between Pure TSF Shell (no WH_KEYBOARD_LL) and Compatibility Hook
+                // requires restarting lekhani-gui so the right input thread is spawned.
+                if lekhani_settings::is_windows_service_running() {
+                    let _ = lekhani_settings::stop_windows_service();
+                    std::thread::sleep(std::time::Duration::from_millis(350));
+                    let _ = lekhani_settings::start_windows_service();
+                }
+                self.status_note = if v {
+                    "Switched to Windows TSF — restarted Lekhani".to_string()
+                } else {
+                    "Switched to Compatibility Hook — restarted Lekhani".to_string()
+                };
+                self.status_anim = 0.0;
+                self.last_tick = None;
             }
             #[cfg(target_os = "windows")]
             Message::ToggleWindowsRememberWindowMode(v) => {
