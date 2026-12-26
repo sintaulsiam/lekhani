@@ -12,7 +12,8 @@ use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePen,
     CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, GetMonitorInfoW,
     LineTo, MonitorFromPoint, MoveToEx, SelectObject, SetBkMode, SetTextColor, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_LEFT, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
+    DT_VCENTER,
     MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryA};
@@ -651,7 +652,7 @@ unsafe fn paint_menu(hwnd: HWND, hdc: windows_sys::Win32::Graphics::Gdi::HDC) {
                     label_u16.as_mut_ptr(),
                     label_u16.len() as i32,
                     &mut lr,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                 );
 
                 let right_text = if *submenu {
@@ -678,7 +679,7 @@ unsafe fn paint_menu(hwnd: HWND, hdc: windows_sys::Win32::Graphics::Gdi::HDC) {
                         sc_u16.as_mut_ptr(),
                         sc_u16.len() as i32,
                         &mut sr,
-                        DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+                        DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                     );
                 }
                 cur_y += row_h;
