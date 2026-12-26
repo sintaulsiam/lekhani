@@ -1123,6 +1123,45 @@ pub fn flush_learned_async(session: &lekhani_core::InputSession, config_mgr: &Co
                 > = std::sync::OnceLock::new();
                 let baseline_mtx = LAST_FLUSHED.get_or_init(|| std::sync::Mutex::new(None));
                 let mut baseline_guard = baseline_mtx.lock().unwrap_or_else(|e| e.into_inner());
+
+                // Serialize cross-process stats.json read-modify-write on Windows with a named mutex.
+                #[cfg(target_os = "windows")]
+                let _stats_file_guard = {
+                    use windows_sys::Win32::Foundation::{
+                        CloseHandle, WAIT_ABANDONED, WAIT_OBJECT_0,
+                    };
+                    use windows_sys::Win32::System::Threading::{
+                        CreateMutexW, ReleaseMutex, WaitForSingleObject,
+                    };
+                    struct StatsMutexGuard {
+                        handle: windows_sys::Win32::Foundation::HANDLE,
+                        owned: bool,
+                    }
+                    impl Drop for StatsMutexGuard {
+                        fn drop(&mut self) {
+                            if !self.handle.is_null() {
+                                unsafe {
+                                    if self.owned {
+                                        ReleaseMutex(self.handle);
+                                    }
+                                    CloseHandle(self.handle);
+                                }
+                            }
+                        }
+                    }
+                    let name: Vec<u16> = crate::platform_windows::WINDOWS_STATS_WRITE_MUTEX
+                        .encode_utf16()
+                        .collect();
+                    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+                    let wait = if !handle.is_null() {
+                        unsafe { WaitForSingleObject(handle, 500) }
+                    } else {
+                        u32::MAX
+                    };
+                    let owned = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED;
+                    StatsMutexGuard { handle, owned }
+                };
+
                 let mut on_disk = lekhani_core::ngram::UserStats::load_from_path(&stats_path);
 
                 let prev = baseline_guard.as_ref();
