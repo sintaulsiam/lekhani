@@ -484,6 +484,7 @@ impl LekhaniTextInputProcessor {
             inner: Mutex::new(inner),
         });
 
+        crate::factory::SERVER_LOCK_COUNT.fetch_add(1, Ordering::SeqCst);
         Box::into_raw(obj)
     }
 }
@@ -578,6 +579,7 @@ unsafe extern "system" fn tip_release(this: *mut c_void) -> u32 {
     let prev = (*p_this).ref_count.fetch_sub(1, Ordering::SeqCst);
     if prev == 1 {
         let _ = Box::from_raw(p_this);
+        crate::factory::SERVER_LOCK_COUNT.fetch_sub(1, Ordering::SeqCst);
         0
     } else {
         prev - 1
@@ -938,9 +940,46 @@ fn is_toggle_key(vk: u16, mods: &KeyMods, toggle_cfg: &str) -> bool {
     }
 }
 
+unsafe fn is_context_disabled_or_private(pic: *mut c_void) -> bool {
+    if pic.is_null() {
+        return false;
+    }
+    let ctx_unk = *(pic as *const *const IUnknownVtbl);
+    let mut comp_mgr: *mut c_void = std::ptr::null_mut();
+    if ((*ctx_unk).QueryInterface)(pic, &IID_ITFCOMPARTMENTMGR, &mut comp_mgr) != S_OK
+        || comp_mgr.is_null()
+    {
+        return false;
+    }
+    let mgr_vtbl = *(comp_mgr as *const *const ITfCompartmentMgrVtbl);
+    let mut disabled = false;
+    for guid in [
+        &GUID_COMPARTMENT_KEYBOARD_DISABLED,
+        &GUID_COMPARTMENT_EMPTYCONTEXT,
+    ] {
+        let mut comp: *mut c_void = std::ptr::null_mut();
+        if ((*mgr_vtbl).GetCompartment)(comp_mgr, guid, &mut comp) == S_OK && !comp.is_null() {
+            let comp_vtbl = *(comp as *const *const ITfCompartmentVtbl);
+            let mut var = TsfVariant::default();
+            if ((*comp_vtbl).GetValue)(comp, &mut var) == S_OK
+                && var.vt == VT_I4
+                && var.i32_val() != 0
+            {
+                disabled = true;
+            }
+            ((*comp_vtbl).parent.Release)(comp);
+            if disabled {
+                break;
+            }
+        }
+    }
+    ((*mgr_vtbl).parent.Release)(comp_mgr);
+    disabled
+}
+
 unsafe extern "system" fn key_sink_on_test_key_down(
     this: *mut c_void,
-    _pic: *mut c_void,
+    pic: *mut c_void,
     w_param: WPARAM,
     _l_param: LPARAM,
     pf_eaten: *mut BOOL,
@@ -967,7 +1006,7 @@ unsafe extern "system" fn key_sink_on_test_key_down(
         return S_OK;
     }
 
-    if !inner.bengali_active {
+    if !inner.bengali_active || is_context_disabled_or_private(pic) {
         *pf_eaten = 0;
         return S_OK;
     }
@@ -1805,6 +1844,11 @@ unsafe extern "system" fn key_sink_on_key_down(
             // self-deadlock if Windows invokes `tip_deactivate` synchronously on this thread.
             deferred_switch_english = Some((layout_name, show_osd));
             eaten = true;
+        } else if inner.bengali_active && is_context_disabled_or_private(pic) {
+            inner.session.clear_context();
+            inner.last_retro_undo = None;
+            ipc_events.push(TsfIpcMessage::HideCandidates);
+            eaten = false;
         } else if inner.bengali_active {
             // Undo last retro-correction immediately on Backspace when idle
             if vk == VK_BACK

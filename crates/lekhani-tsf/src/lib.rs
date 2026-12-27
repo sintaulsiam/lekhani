@@ -23,7 +23,8 @@ use windows_sys::Win32::Foundation::{BOOL, HMODULE};
 
 #[cfg(windows)]
 use com::{
-    CLASS_E_NOAGGREGATION, E_NOINTERFACE, E_POINTER, IID_ICLASSFACTORY, IID_IUNKNOWN, S_FALSE, S_OK,
+    CLASS_E_CLASSNOTAVAILABLE, E_NOINTERFACE, E_POINTER, IID_ICLASSFACTORY, IID_IUNKNOWN, S_FALSE,
+    S_OK,
 };
 #[cfg(windows)]
 use factory::{LekhaniClassFactory, SERVER_LOCK_COUNT};
@@ -82,7 +83,7 @@ pub unsafe extern "system" fn DllGetClassObject(
 
     let clsid = &*rclsid;
     if !guid_eq(clsid, &CLSID_LEKHANI_TIP) {
-        return CLASS_E_NOAGGREGATION;
+        return CLASS_E_CLASSNOTAVAILABLE;
     }
 
     let iid = &*riid;

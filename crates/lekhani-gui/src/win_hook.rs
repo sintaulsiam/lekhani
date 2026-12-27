@@ -375,6 +375,7 @@ struct HookState {
     commit_counter: usize,
     window_modes: std::collections::HashMap<usize, bool>,
     recent_clause: String,
+    lightweight: bool,
 }
 
 fn is_external_hwnd(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
@@ -448,6 +449,48 @@ impl HookState {
             commit_counter: 0,
             window_modes: std::collections::HashMap::new(),
             recent_clause: String::new(),
+            lightweight: false,
+        }
+    }
+
+    /// Lightweight shell state for pure TSF mode: avoids loading the redundant
+    /// AI/dictionary stack because `lekhani_tsf.dll` owns all composition and ranking.
+    fn new_lightweight(initial_layout: String) -> Self {
+        let config_mgr = ConfigManager::new();
+        let mut layout_mgr = LayoutManager::new();
+
+        let system_dir = ConfigManager::get_system_layout_dir();
+        let user_dir = config_mgr.get_user_layout_dir();
+        layout_mgr.discover_layouts(&system_dir, &user_dir);
+
+        let dark = config_mgr.config.ui.dark_mode;
+        crate::win_candidate::set_dark_mode(dark);
+        crate::win_osd::set_dark_mode(dark);
+        TOGGLE_KEY_MODE.store(
+            encode_toggle_key(&config_mgr.config.general.toggle_key),
+            Ordering::Relaxed,
+        );
+        PREFER_TSF.store(
+            config_mgr.config.platform.windows.prefer_tsf
+                && lekhani_settings::is_windows_tsf_registered(),
+            Ordering::Relaxed,
+        );
+
+        Self {
+            session: lekhani_core::InputSession::new(),
+            mapper: KeycodeMapper::new(),
+            uncommitted_units: 0,
+            uncommitted_graphemes: 0,
+            tray: None,
+            active_layout_name: initial_layout,
+            layout_mgr,
+            candidate_win: None,
+            osd_win: None,
+            config_mgr,
+            commit_counter: 0,
+            window_modes: std::collections::HashMap::new(),
+            recent_clause: String::new(),
+            lightweight: true,
         }
     }
 
@@ -459,6 +502,9 @@ impl HookState {
     }
 
     fn flush_learned(&self) {
+        if self.lightweight {
+            return;
+        }
         lekhani_settings::flush_learned_async(&self.session, &self.config_mgr);
     }
 
@@ -744,24 +790,30 @@ unsafe fn unregister_tsf_hotkeys() {
 
 unsafe fn register_tsf_hotkeys(mode: u8) {
     unregister_tsf_hotkeys();
-    // Primary F12 toggle + optional secondary toggle from settings (zero WH_KEYBOARD_LL hook!)
-    let _ = RegisterHotKey(0 as _, HOTKEY_ID_TOGGLE, MOD_NOREPEAT, VK_F12 as u32);
+    // Bind only the configured toggle_key (zero WH_KEYBOARD_LL hook!).
     match mode {
+        1 => {
+            let _ = RegisterHotKey(
+                0 as _,
+                HOTKEY_ID_TOGGLE,
+                MOD_CONTROL | MOD_NOREPEAT,
+                VK_SPACE as u32,
+            );
+        }
         2 => {
             let _ = RegisterHotKey(
                 0 as _,
-                HOTKEY_ID_TOGGLE_ALT,
+                HOTKEY_ID_TOGGLE,
                 MOD_SHIFT | MOD_NOREPEAT,
                 VK_SPACE as u32,
             );
         }
+        3 => {
+            // Right Alt / AltGr is handled by the active TSF TIP directly;
+            // RegisterHotKey does not support a standalone modifier key.
+        }
         _ => {
-            let _ = RegisterHotKey(
-                0 as _,
-                HOTKEY_ID_TOGGLE_ALT,
-                MOD_CONTROL | MOD_NOREPEAT,
-                VK_SPACE as u32,
-            );
+            let _ = RegisterHotKey(0 as _, HOTKEY_ID_TOGGLE, MOD_NOREPEAT, VK_F12 as u32);
         }
     }
     let _ = RegisterHotKey(
@@ -790,7 +842,7 @@ pub fn spawn_pure_tsf_shell(initial_layout: String, tray: Option<Arc<WindowsTray
     let cand_win = CandidateWindow::ensure_global();
     let osd_win = OsdWindow::ensure_global();
     {
-        let mut state = HookState::new(initial_layout);
+        let mut state = HookState::new_lightweight(initial_layout);
         TOGGLE_KEY_MODE.store(
             encode_toggle_key(&state.config_mgr.config.general.toggle_key),
             Ordering::Relaxed,

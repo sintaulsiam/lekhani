@@ -93,6 +93,7 @@ unsafe extern "system" fn factory_create_instance(
     let processor = LekhaniTextInputProcessor::new();
     let Some(vtbl) = (*processor).lp_tip_ex_vtbl.as_ref() else {
         drop(Box::from_raw(processor));
+        SERVER_LOCK_COUNT.fetch_sub(1, Ordering::SeqCst);
         return E_FAIL;
     };
     let hr = (vtbl.parent.parent.QueryInterface)(processor as *mut c_void, riid, ppv_object);

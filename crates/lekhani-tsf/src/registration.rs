@@ -19,7 +19,8 @@ use windows_sys::Win32::System::Registry::{
 use crate::com::*;
 use crate::guid::{
     CLSID_TF_CategoryMgr, CLSID_TF_InputProcessorProfiles, CLSID_LEKHANI_TIP, GUID_LEKHANI_PROFILE,
-    GUID_TFCAT_TIP_KEYBOARD, LANGID_BENGALI_BD, LEKHANI_PROFILE_DESC, LEKHANI_TIP_DESC,
+    GUID_TFCAT_TIP_KEYBOARD, LANGID_BENGALI_BD, LANGID_BENGALI_IN, LEKHANI_PROFILE_DESC,
+    LEKHANI_TIP_DESC,
 };
 
 #[cfg(not(debug_assertions))]
@@ -45,6 +46,34 @@ const INPROC_PATH_HKCU: &str =
     "Software\\Classes\\CLSID\\{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}\\InprocServer32";
 
 #[cfg(not(debug_assertions))]
+const CTF_TIP_SUBKEY: &str =
+    "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}";
+#[cfg(debug_assertions)]
+const CTF_TIP_SUBKEY: &str =
+    "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}";
+
+#[cfg(not(debug_assertions))]
+const CTF_LANG_PROFILE_ROOT: &str =
+    "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile";
+#[cfg(debug_assertions)]
+const CTF_LANG_PROFILE_ROOT: &str =
+    "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile";
+
+#[cfg(not(debug_assertions))]
+const CTF_LANG_SUBKEY_BD: &str =
+    "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile\\0x00000845";
+#[cfg(debug_assertions)]
+const CTF_LANG_SUBKEY_BD: &str =
+    "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile\\0x00000845";
+
+#[cfg(not(debug_assertions))]
+const CTF_LANG_SUBKEY_IN: &str =
+    "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile\\0x00000445";
+#[cfg(debug_assertions)]
+const CTF_LANG_SUBKEY_IN: &str =
+    "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile\\0x00000445";
+
+#[cfg(not(debug_assertions))]
 const CTF_PROFILE_SUBKEY: &str =
     "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile\\0x00000845\\{9B24D980-A4D2-475C-9A81-A6B4628DF801}";
 #[cfg(debug_assertions)]
@@ -52,11 +81,25 @@ const CTF_PROFILE_SUBKEY: &str =
     "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile\\0x00000845\\{9B24D981-A4D2-475C-9A81-A6B4628DF801}";
 
 #[cfg(not(debug_assertions))]
+const CTF_PROFILE_SUBKEY_IN: &str =
+    "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile\\0x00000445\\{9B24D980-A4D2-475C-9A81-A6B4628DF801}";
+#[cfg(debug_assertions)]
+const CTF_PROFILE_SUBKEY_IN: &str =
+    "SOFTWARE\\Microsoft\\CTF\\TIP\\{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}\\LanguageProfile\\0x00000445\\{9B24D981-A4D2-475C-9A81-A6B4628DF801}";
+
+#[cfg(not(debug_assertions))]
 const TIP_LAYOUT_ID: &str =
     "0845:{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}{9B24D980-A4D2-475C-9A81-A6B4628DF801}\0";
 #[cfg(debug_assertions)]
 const TIP_LAYOUT_ID: &str =
     "0845:{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}{9B24D981-A4D2-475C-9A81-A6B4628DF801}\0";
+
+#[cfg(not(debug_assertions))]
+const TIP_LAYOUT_ID_IN: &str =
+    "0445:{7C149B90-D82A-4D7F-8BC2-D9A3E4E81A25}{9B24D980-A4D2-475C-9A81-A6B4628DF801}\0";
+#[cfg(debug_assertions)]
+const TIP_LAYOUT_ID_IN: &str =
+    "0445:{7C149B91-D82A-4D7F-8BC2-D9A3E4E81A25}{9B24D981-A4D2-475C-9A81-A6B4628DF801}\0";
 
 pub unsafe fn register_server(hmodule: *mut c_void) -> HRESULT {
     let mut module_path = [0u16; 1024];
@@ -108,31 +151,37 @@ pub unsafe fn register_server(hmodule: *mut c_void) -> HRESULT {
     if hr_prof == S_OK && !profiles.is_null() {
         let vtbl = *(profiles as *const *const ITfInputProcessorProfilesVtbl);
         let hr_reg = ((*vtbl).Register)(profiles, &CLSID_LEKHANI_TIP);
-        let hr_add = ((*vtbl).AddLanguageProfile)(
-            profiles,
-            &CLSID_LEKHANI_TIP,
-            LANGID_BENGALI_BD,
-            &GUID_LEKHANI_PROFILE,
-            profile_desc.as_ptr(),
-            (profile_desc.len() - 1) as u32,
-            icon_path.as_ptr(),
-            (icon_path.len() - 1) as u32,
-            0,
-        );
-        let _ = ((*vtbl).EnableLanguageProfile)(
-            profiles,
-            &CLSID_LEKHANI_TIP,
-            LANGID_BENGALI_BD,
-            &GUID_LEKHANI_PROFILE,
-            1,
-        );
-        let _ = ((*vtbl).EnableLanguageProfileByDefault)(
-            profiles,
-            &CLSID_LEKHANI_TIP,
-            LANGID_BENGALI_BD,
-            &GUID_LEKHANI_PROFILE,
-            1,
-        );
+        let mut hr_add = S_OK;
+        for lang_id in [LANGID_BENGALI_BD, LANGID_BENGALI_IN] {
+            let hr_lang = ((*vtbl).AddLanguageProfile)(
+                profiles,
+                &CLSID_LEKHANI_TIP,
+                lang_id,
+                &GUID_LEKHANI_PROFILE,
+                profile_desc.as_ptr(),
+                (profile_desc.len() - 1) as u32,
+                icon_path.as_ptr(),
+                (icon_path.len() - 1) as u32,
+                0,
+            );
+            if lang_id == LANGID_BENGALI_BD && hr_lang < 0 {
+                hr_add = hr_lang;
+            }
+            let _ = ((*vtbl).EnableLanguageProfile)(
+                profiles,
+                &CLSID_LEKHANI_TIP,
+                lang_id,
+                &GUID_LEKHANI_PROFILE,
+                1,
+            );
+            let _ = ((*vtbl).EnableLanguageProfileByDefault)(
+                profiles,
+                &CLSID_LEKHANI_TIP,
+                lang_id,
+                &GUID_LEKHANI_PROFILE,
+                1,
+            );
+        }
         ((*vtbl).parent.Release)(profiles);
         if hr_reg < 0 {
             tsf_hr = hr_reg;
@@ -181,7 +230,9 @@ pub unsafe fn register_server(hmodule: *mut c_void) -> HRESULT {
     // Clear any stale per-user Enable=0 override and persist into Windows' User Language List
     // so the taskbar language picker stays visible across reboots.
     let _ = create_reg_key_dword(HKEY_CURRENT_USER, CTF_PROFILE_SUBKEY, "Enable", 1);
-    call_install_layout_or_tip(false);
+    let _ = create_reg_key_dword(HKEY_CURRENT_USER, CTF_PROFILE_SUBKEY_IN, "Enable", 1);
+    call_install_layout_or_tip(TIP_LAYOUT_ID, false);
+    call_install_layout_or_tip(TIP_LAYOUT_ID_IN, false);
 
     if did_init {
         CoUninitialize();
@@ -192,7 +243,8 @@ pub unsafe fn register_server(hmodule: *mut c_void) -> HRESULT {
 }
 
 pub unsafe fn unregister_server() -> HRESULT {
-    call_install_layout_or_tip(true);
+    call_install_layout_or_tip(TIP_LAYOUT_ID, true);
+    call_install_layout_or_tip(TIP_LAYOUT_ID_IN, true);
     let did_init = CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32) >= 0;
 
     let mut cat_mgr: *mut c_void = ptr::null_mut();
@@ -230,12 +282,14 @@ pub unsafe fn unregister_server() -> HRESULT {
         && !profiles.is_null()
     {
         let vtbl = *(profiles as *const *const ITfInputProcessorProfilesVtbl);
-        let _ = ((*vtbl).RemoveLanguageProfile)(
-            profiles,
-            &CLSID_LEKHANI_TIP,
-            LANGID_BENGALI_BD,
-            &GUID_LEKHANI_PROFILE,
-        );
+        for lang_id in [LANGID_BENGALI_BD, LANGID_BENGALI_IN] {
+            let _ = ((*vtbl).RemoveLanguageProfile)(
+                profiles,
+                &CLSID_LEKHANI_TIP,
+                lang_id,
+                &GUID_LEKHANI_PROFILE,
+            );
+        }
         let _ = ((*vtbl).Unregister)(profiles, &CLSID_LEKHANI_TIP);
         ((*vtbl).parent.Release)(profiles);
     }
@@ -249,6 +303,12 @@ pub unsafe fn unregister_server() -> HRESULT {
         (HKEY_CLASSES_ROOT, CLSID_PATH_HKCR),
         (HKEY_CURRENT_USER, INPROC_PATH_HKCU),
         (HKEY_CURRENT_USER, CLSID_PATH_HKCU),
+        (HKEY_CURRENT_USER, CTF_PROFILE_SUBKEY),
+        (HKEY_CURRENT_USER, CTF_LANG_SUBKEY_BD),
+        (HKEY_CURRENT_USER, CTF_PROFILE_SUBKEY_IN),
+        (HKEY_CURRENT_USER, CTF_LANG_SUBKEY_IN),
+        (HKEY_CURRENT_USER, CTF_LANG_PROFILE_ROOT),
+        (HKEY_CURRENT_USER, CTF_TIP_SUBKEY),
     ] {
         let subkey_utf16: Vec<u16> = format!("{subkey}\0").encode_utf16().collect();
         let _ = RegDeleteKeyW(root, subkey_utf16.as_ptr());
@@ -308,7 +368,7 @@ unsafe fn create_reg_key_dword(root: HKEY, subkey: &str, value_name: &str, data:
     res == ERROR_SUCCESS
 }
 
-unsafe fn call_install_layout_or_tip(uninstall: bool) {
+unsafe fn call_install_layout_or_tip(tip_layout_id: &str, uninstall: bool) {
     use windows_sys::Win32::Foundation::FreeLibrary;
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     const ILOT_UNINSTALL: u32 = 0x0000_0001;
@@ -320,7 +380,7 @@ unsafe fn call_install_layout_or_tip(uninstall: bool) {
     if let Some(proc_ptr) = GetProcAddress(lib, c"InstallLayoutOrTip".as_ptr() as *const u8) {
         type InstallLayoutOrTipFn = unsafe extern "system" fn(*const u16, u32) -> i32;
         let func: InstallLayoutOrTipFn = std::mem::transmute(proc_ptr);
-        let tip_id: Vec<u16> = TIP_LAYOUT_ID.encode_utf16().collect();
+        let tip_id: Vec<u16> = tip_layout_id.encode_utf16().collect();
         let flags = if uninstall { ILOT_UNINSTALL } else { 0 };
         let _ = func(tip_id.as_ptr(), flags);
     }

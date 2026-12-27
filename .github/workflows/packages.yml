@@ -184,6 +184,7 @@ jobs:
           }
           Copy-Item -Recurse -Force "data/layouts" -Destination "$portable/data/"
           Copy-Item -Recurse -Force "data/dictionaries" -Destination "$portable/data/"
+          Remove-Item -Force -ErrorAction SilentlyContinue "$portable/data/dictionaries/dictionary.json", "$portable/data/dictionaries/phonetic_overrides.json"
           Copy-Item -Recurse -Force "data/icons" -Destination "$portable/data/"
           Copy-Item -Force "README.md" -Destination "$portable/README.txt"
           New-Item -ItemType Directory -Force -Path "dist"

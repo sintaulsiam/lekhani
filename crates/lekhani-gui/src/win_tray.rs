@@ -286,11 +286,21 @@ impl Drop for WindowsTray {
             Shell_NotifyIconW(NIM_DELETE, &nid);
             DestroyWindow(self.hwnd);
 
-            if let Some(hicon) = *ICON_BN.lock().unwrap_or_else(|e| e.into_inner()) {
-                DestroyIcon(hicon as _);
+            let hicon_default = ICON_DEFAULT
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            let hicon_bn = ICON_BN.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let hicon_en = ICON_EN.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(hicon) = hicon_bn {
+                if Some(hicon) != hicon_default {
+                    DestroyIcon(hicon as _);
+                }
             }
-            if let Some(hicon) = *ICON_EN.lock().unwrap_or_else(|e| e.into_inner()) {
-                DestroyIcon(hicon as _);
+            if let Some(hicon) = hicon_en {
+                if Some(hicon) != hicon_default && Some(hicon) != hicon_bn {
+                    DestroyIcon(hicon as _);
+                }
             }
         }
     }

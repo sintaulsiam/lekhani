@@ -15,6 +15,7 @@ pub const E_NOINTERFACE: HRESULT = 0x80004002_u32 as i32;
 pub const E_POINTER: HRESULT = 0x80004003_u32 as i32;
 pub const E_INVALIDARG: HRESULT = 0x80070057_u32 as i32;
 pub const CLASS_E_NOAGGREGATION: HRESULT = 0x80040110_u32 as i32;
+pub const CLASS_E_CLASSNOTAVAILABLE: HRESULT = 0x80040111_u32 as i32;
 
 // Standard COM IIDs
 pub const IID_IUNKNOWN: GUID = GUID::from_u128(0x00000000_0000_0000_c000_000000000046);
@@ -43,6 +44,13 @@ pub const IID_ITFINPUTPROCESSORPROFILES: GUID =
 pub const IID_ITFCATEGORYMGR: GUID = GUID::from_u128(0xc3acefb5_f69d_4905_938f_fcadcf4be830);
 pub const IID_ITFINPUTPROCESSORPROFILEMGR: GUID =
     GUID::from_u128(0x71c6e74c_0f28_11d8_a82a_00065b84435c);
+pub const IID_ITFCOMPARTMENTMGR: GUID = GUID::from_u128(0x7dcf57ac_18ad_438b_824d_979bffb74b7c);
+
+// TSF Compartment GUIDs (verified against windows-sys 0.59 Win32::UI::TextServices)
+pub const GUID_COMPARTMENT_KEYBOARD_DISABLED: GUID =
+    GUID::from_u128(0x71a5b253_1951_466b_9fbc_9c8808fa84f2);
+pub const GUID_COMPARTMENT_EMPTYCONTEXT: GUID =
+    GUID::from_u128(0xd7487dbf_804e_41c5_894d_ad96fd4eea13);
 
 // TSF Capability Category GUIDs
 pub const GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT: GUID =
@@ -349,6 +357,42 @@ pub struct ITfInputProcessorProfileMgrVtbl {
     pub RegisterProfile: usize,
     pub UnregisterProfile: usize,
     pub GetActiveProfile: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct TsfVariant {
+    pub vt: u16,
+    pub reserved1: u16,
+    pub reserved2: u16,
+    pub reserved3: u16,
+    pub data: [u8; 16],
+}
+
+impl TsfVariant {
+    #[inline]
+    pub fn i32_val(&self) -> i32 {
+        i32::from_ne_bytes([self.data[0], self.data[1], self.data[2], self.data[3]])
+    }
+}
+
+pub const VT_I4: u16 = 3;
+
+#[repr(C)]
+pub struct ITfCompartmentMgrVtbl {
+    pub parent: IUnknownVtbl,
+    pub GetCompartment:
+        unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+    pub ClearCompartment:
+        unsafe extern "system" fn(*mut c_void, TfClientId, *const GUID) -> HRESULT,
+    pub EnumCompartments: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT,
+}
+
+#[repr(C)]
+pub struct ITfCompartmentVtbl {
+    pub parent: IUnknownVtbl,
+    pub SetValue: unsafe extern "system" fn(*mut c_void, TfClientId, *const TsfVariant) -> HRESULT,
+    pub GetValue: unsafe extern "system" fn(*mut c_void, *mut TsfVariant) -> HRESULT,
 }
 
 #[repr(C)]

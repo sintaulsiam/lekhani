@@ -7,7 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
 TARGET="x86_64-pc-windows-gnu"
-VERSION="1.1.0"
+VERSION="$(grep -m1 '^version' "$ROOT_DIR/Cargo.toml" | sed -E 's/.*"([^"]+)".*/\1/')"
 
 echo "=========================================================="
 echo "    Lekhani Windows Release Build Pipeline (v$VERSION)    "
@@ -58,9 +58,11 @@ rm -rf "$PORTABLE_DIR"
 mkdir -p "$PORTABLE_DIR/data"
 
 cp "$ROOT_DIR/target/$TARGET/release/lekhani-gui.exe" "$PORTABLE_DIR/"
-if [ -f "$ROOT_DIR/target/$TARGET/release/lekhani-settings.exe" ]; then
-    cp "$ROOT_DIR/target/$TARGET/release/lekhani-settings.exe" "$PORTABLE_DIR/"
+if [ ! -f "$ROOT_DIR/target/$TARGET/release/lekhani-settings.exe" ]; then
+    echo "  [ERROR] Missing compiled binary: $ROOT_DIR/target/$TARGET/release/lekhani-settings.exe" >&2
+    exit 1
 fi
+cp "$ROOT_DIR/target/$TARGET/release/lekhani-settings.exe" "$PORTABLE_DIR/"
 cp "$ROOT_DIR/target/$TARGET/release/lekhani.exe" "$PORTABLE_DIR/"
 if [ -f "$ROOT_DIR/target/$TARGET/release/lekhani_tsf.dll" ]; then
     cp "$ROOT_DIR/target/$TARGET/release/lekhani_tsf.dll" "$PORTABLE_DIR/"
@@ -74,6 +76,7 @@ fi
 
 cp -r "$ROOT_DIR/data/layouts" "$PORTABLE_DIR/data/"
 cp -r "$ROOT_DIR/data/dictionaries" "$PORTABLE_DIR/data/"
+rm -f "$PORTABLE_DIR/data/dictionaries/dictionary.json" "$PORTABLE_DIR/data/dictionaries/phonetic_overrides.json"
 cp -r "$ROOT_DIR/data/icons" "$PORTABLE_DIR/data/"
 cp "$ROOT_DIR/README.md" "$PORTABLE_DIR/README.txt"
 
