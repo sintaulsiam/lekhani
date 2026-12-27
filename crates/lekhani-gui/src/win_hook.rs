@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, GetKeyboardLayout, GetKeyboardLayoutList, GetKeyboardState, RegisterHotKey,
-    SendInput, ToUnicodeEx, UnregisterHotKey, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
-    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_BACK, VK_CAPITAL,
-    VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F12, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU,
-    VK_OEM_1, VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_COMMA,
+    GetAsyncKeyState, GetKeyState, GetKeyboardLayout, GetKeyboardLayoutList, GetKeyboardState,
+    RegisterHotKey, SendInput, ToUnicodeEx, UnregisterHotKey, INPUT, INPUT_0, INPUT_KEYBOARD,
+    KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_BACK,
+    VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F12, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN,
+    VK_MENU, VK_OEM_1, VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_COMMA,
     VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN,
     VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
@@ -1221,6 +1221,26 @@ unsafe extern "system" fn low_level_mouse_proc(
     CallNextHookEx(0 as _, n_code, w_param, l_param)
 }
 
+unsafe fn is_focused_password_field() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetGUIThreadInfo, GetWindowLongW, ES_PASSWORD, GUITHREADINFO, GWL_STYLE,
+    };
+    let fg = GetForegroundWindow();
+    if fg.is_null() {
+        return false;
+    }
+    let tid = GetWindowThreadProcessId(fg, std::ptr::null_mut());
+    if tid == 0 {
+        return false;
+    }
+    let mut gti: GUITHREADINFO = std::mem::zeroed();
+    gti.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+    if GetGUIThreadInfo(tid, &mut gti) == 0 || gti.hwndFocus.is_null() {
+        return false;
+    }
+    (GetWindowLongW(gti.hwndFocus, GWL_STYLE) & ES_PASSWORD) != 0
+}
+
 unsafe extern "system" fn low_level_keyboard_proc(
     n_code: i32,
     w_param: WPARAM,
@@ -1254,13 +1274,14 @@ unsafe extern "system" fn low_level_keyboard_proc(
         return CallNextHookEx(0 as _, n_code, w_param, l_param);
     }
 
-    let is_alt_gr = (GetKeyState(VK_RMENU as i32) & 0x8000u16 as i16) != 0;
-    let l_ctrl_down = (GetKeyState(VK_LCONTROL as i32) & 0x8000u16 as i16) != 0;
-    let r_ctrl_down = (GetKeyState(VK_RCONTROL as i32) & 0x8000u16 as i16) != 0;
-    let l_alt_down = (GetKeyState(VK_LMENU as i32) & 0x8000u16 as i16) != 0;
-    let shift_down = (GetKeyState(VK_SHIFT as i32) & 0x8000u16 as i16) != 0;
-    let win_down =
-        ((GetKeyState(VK_LWIN as i32) | GetKeyState(VK_RWIN as i32)) & 0x8000u16 as i16) != 0;
+    let is_alt_gr = (GetAsyncKeyState(VK_RMENU as i32) as u16 & 0x8000) != 0;
+    let l_ctrl_down = (GetAsyncKeyState(VK_LCONTROL as i32) as u16 & 0x8000) != 0;
+    let r_ctrl_down = (GetAsyncKeyState(VK_RCONTROL as i32) as u16 & 0x8000) != 0;
+    let l_alt_down = (GetAsyncKeyState(VK_LMENU as i32) as u16 & 0x8000) != 0;
+    let shift_down = (GetAsyncKeyState(VK_SHIFT as i32) as u16 & 0x8000) != 0;
+    let win_down = ((GetAsyncKeyState(VK_LWIN as i32) | GetAsyncKeyState(VK_RWIN as i32)) as u16
+        & 0x8000)
+        != 0;
 
     // Distinguish genuine shortcuts (Ctrl+C, Alt+Tab, Win+Key) from AltGr (VK_RMENU)
     let real_ctrl_down = r_ctrl_down || (l_ctrl_down && !is_alt_gr);
@@ -1301,6 +1322,17 @@ unsafe extern "system" fn low_level_keyboard_proc(
     }
 
     if !BENGALI_ACTIVE.load(Ordering::SeqCst) {
+        return CallNextHookEx(0 as _, n_code, w_param, l_param);
+    }
+
+    if is_focused_password_field() {
+        if let Ok(mut guard) = HOOK_STATE.lock() {
+            if let Some(ref mut state) = *guard {
+                if state.uncommitted_units > 0 || state.session.is_prediction_mode() {
+                    state.reset();
+                }
+            }
+        }
         return CallNextHookEx(0 as _, n_code, w_param, l_param);
     }
 

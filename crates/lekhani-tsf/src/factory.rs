@@ -31,6 +31,7 @@ static FACTORY_VTBL: IClassFactoryVtbl = IClassFactoryVtbl {
 
 impl LekhaniClassFactory {
     pub fn new() -> *mut Self {
+        SERVER_LOCK_COUNT.fetch_add(1, Ordering::SeqCst);
         let obj = Box::new(Self {
             lp_vtbl: &FACTORY_VTBL,
             ref_count: AtomicU32::new(1),
@@ -69,6 +70,7 @@ unsafe extern "system" fn factory_release(this: *mut c_void) -> u32 {
     let prev = (*p_this).ref_count.fetch_sub(1, Ordering::SeqCst);
     if prev == 1 {
         let _ = Box::from_raw(p_this);
+        SERVER_LOCK_COUNT.fetch_sub(1, Ordering::SeqCst);
         0
     } else {
         prev - 1

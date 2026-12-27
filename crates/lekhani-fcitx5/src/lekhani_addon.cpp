@@ -125,7 +125,12 @@ public:
         : CandidateWord(std::move(text)), index_(index), state_(state) {}
 
     void select(InputContext *ic) const override {
-        FCITX_UNUSED(ic);
+        if (isBypassField(ic)) {
+            if (state_) {
+                state_->reset();
+            }
+            return;
+        }
         if (state_ && state_->engine()) {
             lekhani_engine_select_candidate(state_->engine(), index_);
             state_->updateUI();
@@ -144,6 +149,12 @@ public:
 
     void select(InputContext *ic) const override {
         if (!ic) return;
+        if (isBypassField(ic)) {
+            if (state_) {
+                state_->reset();
+            }
+            return;
+        }
         if (backspaceCount_ > 0) {
             ic->deleteSurroundingText(-static_cast<int>(backspaceCount_), static_cast<int>(backspaceCount_));
         }
@@ -188,6 +199,16 @@ void LekhaniState::reset() {
 
 void LekhaniState::updateUI() {
     if (!ic_ || !engine_) {
+        return;
+    }
+
+    if (isBypassField(ic_)) {
+        lekhani_engine_reset(engine_);
+        ic_->inputPanel().setClientPreedit(Text());
+        ic_->inputPanel().setAuxUp(Text());
+        ic_->inputPanel().setCandidateList(nullptr);
+        ic_->updatePreedit();
+        ic_->updateUserInterface(UserInterfaceComponent::InputPanel);
         return;
     }
 

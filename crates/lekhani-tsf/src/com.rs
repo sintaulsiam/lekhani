@@ -45,12 +45,23 @@ pub const IID_ITFCATEGORYMGR: GUID = GUID::from_u128(0xc3acefb5_f69d_4905_938f_f
 pub const IID_ITFINPUTPROCESSORPROFILEMGR: GUID =
     GUID::from_u128(0x71c6e74c_0f28_11d8_a82a_00065b84435c);
 pub const IID_ITFCOMPARTMENTMGR: GUID = GUID::from_u128(0x7dcf57ac_18ad_438b_824d_979bffb74b7c);
+pub const IID_ITFINPUTSCOPE: GUID = GUID::from_u128(0xfde1eaee_6924_4cdf_91e7_da38cff5559d);
 
-// TSF Compartment GUIDs (verified against windows-sys 0.59 Win32::UI::TextServices)
+// TSF Compartment & Property GUIDs (verified against windows-sys 0.59 / windows 0.52)
 pub const GUID_COMPARTMENT_KEYBOARD_DISABLED: GUID =
     GUID::from_u128(0x71a5b253_1951_466b_9fbc_9c8808fa84f2);
 pub const GUID_COMPARTMENT_EMPTYCONTEXT: GUID =
     GUID::from_u128(0xd7487dbf_804e_41c5_894d_ad96fd4eea13);
+pub const GUID_PROP_INPUTSCOPE: GUID = GUID::from_u128(0x1713dd5a_68e7_4a5b_9af6_592a595c778d);
+
+// TSF Status & InputScope constants (verified against windows-sys 0.59)
+pub const TS_SD_READONLY: u32 = 1;
+pub const IS_URL: i32 = 1;
+pub const IS_EMAIL_SMTPEMAILADDRESS: i32 = 5;
+pub const IS_PASSWORD: i32 = 31;
+pub const IS_PRIVATE: i32 = 61;
+pub const IS_NUMERIC_PIN: i32 = 64;
+pub const IS_ALPHANUMERIC_PIN: i32 = 65;
 
 // TSF Capability Category GUIDs
 pub const GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT: GUID =
@@ -169,6 +180,13 @@ pub struct TF_SELECTION {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct TS_STATUS {
+    pub dwDynamicFlags: u32,
+    pub dwStaticFlags: u32,
+}
+
+#[repr(C)]
 pub struct ITfContextVtbl {
     pub parent: IUnknownVtbl,
     pub RequestEditSession: unsafe extern "system" fn(
@@ -192,6 +210,30 @@ pub struct ITfContextVtbl {
     pub GetStart: unsafe extern "system" fn(*mut c_void, TfEditCookie, *mut *mut c_void) -> HRESULT,
     pub GetEnd: unsafe extern "system" fn(*mut c_void, TfEditCookie, *mut *mut c_void) -> HRESULT,
     pub GetActiveView: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT,
+    pub EnumViews: usize,
+    pub GetStatus: unsafe extern "system" fn(*mut c_void, *mut TS_STATUS) -> HRESULT,
+    pub GetProperty:
+        unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+}
+
+#[repr(C)]
+pub struct ITfReadOnlyPropertyVtbl {
+    pub parent: IUnknownVtbl,
+    pub GetType: usize,
+    pub EnumRanges: usize,
+    pub GetValue: unsafe extern "system" fn(
+        *mut c_void,
+        TfEditCookie,
+        *mut c_void,
+        *mut TsfVariant,
+    ) -> HRESULT,
+    pub GetContext: usize,
+}
+
+#[repr(C)]
+pub struct ITfInputScopeVtbl {
+    pub parent: IUnknownVtbl,
+    pub GetInputScopes: unsafe extern "system" fn(*mut c_void, *mut *mut i32, *mut u32) -> HRESULT,
 }
 
 #[repr(C)]
@@ -374,9 +416,18 @@ impl TsfVariant {
     pub fn i32_val(&self) -> i32 {
         i32::from_ne_bytes([self.data[0], self.data[1], self.data[2], self.data[3]])
     }
+
+    #[inline]
+    pub fn punk_val(&self) -> *mut c_void {
+        const PTR_BYTES: usize = std::mem::size_of::<usize>();
+        let mut raw = [0u8; PTR_BYTES];
+        raw.copy_from_slice(&self.data[..PTR_BYTES]);
+        usize::from_ne_bytes(raw) as *mut c_void
+    }
 }
 
 pub const VT_I4: u16 = 3;
+pub const VT_UNKNOWN: u16 = 13;
 
 #[repr(C)]
 pub struct ITfCompartmentMgrVtbl {

@@ -15,7 +15,7 @@ mod tip;
 #[cfg(windows)]
 use std::ffi::c_void;
 #[cfg(windows)]
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicIsize, Ordering};
 #[cfg(windows)]
 use windows_sys::core::{GUID, HRESULT};
 #[cfg(windows)]
@@ -32,14 +32,15 @@ use factory::{LekhaniClassFactory, SERVER_LOCK_COUNT};
 use guid::{guid_eq, CLSID_LEKHANI_TIP};
 
 #[cfg(windows)]
-static mut DLL_INSTANCE: HMODULE = 0 as _;
+static DLL_INSTANCE: AtomicIsize = AtomicIsize::new(0);
 
 /// Return the directory containing `lekhani_tsf.dll` (not the host process exe).
 #[cfg(windows)]
 pub(crate) fn dll_dir() -> Option<std::path::PathBuf> {
     use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
+    let hinst = DLL_INSTANCE.load(Ordering::Acquire) as HMODULE;
     let mut buf = [0u16; 1024];
-    let len = unsafe { GetModuleFileNameW(DLL_INSTANCE as _, buf.as_mut_ptr(), buf.len() as u32) };
+    let len = unsafe { GetModuleFileNameW(hinst, buf.as_mut_ptr(), buf.len() as u32) };
     if len == 0 {
         return None;
     }
@@ -60,7 +61,7 @@ pub unsafe extern "system" fn DllMain(
 ) -> BOOL {
     const DLL_PROCESS_ATTACH: u32 = 1;
     if fdw_reason == DLL_PROCESS_ATTACH {
-        DLL_INSTANCE = hinst_dll;
+        DLL_INSTANCE.store(hinst_dll as isize, Ordering::Release);
     }
     1
 }
@@ -117,7 +118,7 @@ pub unsafe extern "system" fn DllCanUnloadNow() -> HRESULT {
 #[cfg(windows)]
 #[no_mangle]
 pub unsafe extern "system" fn DllRegisterServer() -> HRESULT {
-    registration::register_server(DLL_INSTANCE as _)
+    registration::register_server(DLL_INSTANCE.load(Ordering::Acquire) as HMODULE)
 }
 
 /// COM server unregistration entrypoint (`regsvr32 /u`).

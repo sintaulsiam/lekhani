@@ -940,41 +940,156 @@ fn is_toggle_key(vk: u16, mods: &KeyMods, toggle_cfg: &str) -> bool {
     }
 }
 
-unsafe fn is_context_disabled_or_private(pic: *mut c_void) -> bool {
-    if pic.is_null() {
-        return false;
-    }
-    let ctx_unk = *(pic as *const *const IUnknownVtbl);
-    let mut comp_mgr: *mut c_void = std::ptr::null_mut();
-    if ((*ctx_unk).QueryInterface)(pic, &IID_ITFCOMPARTMENTMGR, &mut comp_mgr) != S_OK
-        || comp_mgr.is_null()
+fn is_sensitive_input_scope(scope: i32) -> bool {
+    matches!(
+        scope,
+        IS_PASSWORD
+            | IS_PRIVATE
+            | IS_NUMERIC_PIN
+            | IS_ALPHANUMERIC_PIN
+            | IS_URL
+            | IS_EMAIL_SMTPEMAILADDRESS
+    )
+}
+
+unsafe fn query_input_scope_sensitive(context: *mut c_void, ec: TfEditCookie) -> bool {
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+
+    let ctx_vtbl = *(context as *const *const ITfContextVtbl);
+    let mut prop: *mut c_void = std::ptr::null_mut();
+    if ((*ctx_vtbl).GetProperty)(context, &GUID_PROP_INPUTSCOPE, &mut prop) != S_OK
+        || prop.is_null()
     {
         return false;
     }
-    let mgr_vtbl = *(comp_mgr as *const *const ITfCompartmentMgrVtbl);
-    let mut disabled = false;
-    for guid in [
-        &GUID_COMPARTMENT_KEYBOARD_DISABLED,
-        &GUID_COMPARTMENT_EMPTYCONTEXT,
-    ] {
-        let mut comp: *mut c_void = std::ptr::null_mut();
-        if ((*mgr_vtbl).GetCompartment)(comp_mgr, guid, &mut comp) == S_OK && !comp.is_null() {
-            let comp_vtbl = *(comp as *const *const ITfCompartmentVtbl);
-            let mut var = TsfVariant::default();
-            if ((*comp_vtbl).GetValue)(comp, &mut var) == S_OK
-                && var.vt == VT_I4
-                && var.i32_val() != 0
-            {
-                disabled = true;
-            }
-            ((*comp_vtbl).parent.Release)(comp);
-            if disabled {
-                break;
+
+    let mut sel = TF_SELECTION {
+        range: std::ptr::null_mut(),
+        style: TF_SELECTIONSTYLE {
+            ase: 0,
+            fInterimChar: 0,
+        },
+    };
+    let mut fetched: u32 = 0;
+    let mut sensitive = false;
+    if ((*ctx_vtbl).GetSelection)(context, ec, TF_DEFAULT_SELECTION, 1, &mut sel, &mut fetched)
+        == S_OK
+        && fetched > 0
+        && !sel.range.is_null()
+    {
+        let prop_vtbl = *(prop as *const *const ITfReadOnlyPropertyVtbl);
+        let mut var = TsfVariant::default();
+        if ((*prop_vtbl).GetValue)(prop, ec, sel.range, &mut var) == S_OK && var.vt == VT_UNKNOWN {
+            let punk = var.punk_val();
+            if !punk.is_null() {
+                let punk_vtbl = *(punk as *const *const IUnknownVtbl);
+                let mut input_scope: *mut c_void = std::ptr::null_mut();
+                if ((*punk_vtbl).QueryInterface)(punk, &IID_ITFINPUTSCOPE, &mut input_scope) == S_OK
+                    && !input_scope.is_null()
+                {
+                    let is_vtbl = *(input_scope as *const *const ITfInputScopeVtbl);
+                    let mut scopes: *mut i32 = std::ptr::null_mut();
+                    let mut count: u32 = 0;
+                    if ((*is_vtbl).GetInputScopes)(input_scope, &mut scopes, &mut count) == S_OK
+                        && !scopes.is_null()
+                    {
+                        let slice = std::slice::from_raw_parts(scopes, count as usize);
+                        sensitive = slice.iter().copied().any(is_sensitive_input_scope);
+                        CoTaskMemFree(scopes as *const c_void);
+                    }
+                    ((*is_vtbl).parent.Release)(input_scope);
+                }
+                ((*punk_vtbl).Release)(punk);
             }
         }
+        let r_vtbl = *(sel.range as *const *const IUnknownVtbl);
+        ((*r_vtbl).Release)(sel.range);
     }
-    ((*mgr_vtbl).parent.Release)(comp_mgr);
-    disabled
+
+    let prop_unk = *(prop as *const *const IUnknownVtbl);
+    ((*prop_unk).Release)(prop);
+    sensitive
+}
+
+unsafe fn tsf_is_sensitive_input_scope(pic: *mut c_void, client_id: TfClientId) -> bool {
+    if pic.is_null() || client_id == 0 {
+        return false;
+    }
+    let mut sensitive = false;
+    let es = Box::into_raw(Box::new(LekhaniEditSession {
+        vtbl: &EDIT_SESSION_VTBL,
+        ref_count: AtomicU32::new(1),
+        alive: AtomicBool::new(true),
+        context: pic,
+        comp_sink: std::ptr::null_mut(),
+        comp_ptr: std::ptr::null_mut(),
+        text_utf16: Vec::new(),
+        kind: EditSessionKind::QueryInputScope,
+        anchor_out: std::ptr::null_mut(),
+        surrounding_out: std::ptr::null_mut(),
+        sensitive_out: &mut sensitive as *mut bool,
+        replace_back: 0,
+    }));
+    let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
+    let mut hr_session: HRESULT = S_OK;
+    let _ = ((*ctx_vtbl).RequestEditSession)(
+        pic,
+        client_id,
+        es as *mut c_void,
+        TF_ES_SYNC | TF_ES_READ,
+        &mut hr_session,
+    );
+    (*es).alive.store(false, Ordering::Release);
+    edit_session_release(es as *mut c_void);
+    sensitive
+}
+
+unsafe fn is_context_disabled_or_private(pic: *mut c_void, client_id: TfClientId) -> bool {
+    if pic.is_null() {
+        return false;
+    }
+    let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
+    let mut status = TS_STATUS::default();
+    if ((*ctx_vtbl).GetStatus)(pic, &mut status) == S_OK
+        && (status.dwDynamicFlags & TS_SD_READONLY) != 0
+    {
+        return true;
+    }
+
+    let ctx_unk = *(pic as *const *const IUnknownVtbl);
+    let mut comp_mgr: *mut c_void = std::ptr::null_mut();
+    if ((*ctx_unk).QueryInterface)(pic, &IID_ITFCOMPARTMENTMGR, &mut comp_mgr) == S_OK
+        && !comp_mgr.is_null()
+    {
+        let mgr_vtbl = *(comp_mgr as *const *const ITfCompartmentMgrVtbl);
+        let mut disabled = false;
+        for guid in [
+            &GUID_COMPARTMENT_KEYBOARD_DISABLED,
+            &GUID_COMPARTMENT_EMPTYCONTEXT,
+        ] {
+            let mut comp: *mut c_void = std::ptr::null_mut();
+            if ((*mgr_vtbl).GetCompartment)(comp_mgr, guid, &mut comp) == S_OK && !comp.is_null() {
+                let comp_vtbl = *(comp as *const *const ITfCompartmentVtbl);
+                let mut var = TsfVariant::default();
+                if ((*comp_vtbl).GetValue)(comp, &mut var) == S_OK
+                    && var.vt == VT_I4
+                    && var.i32_val() != 0
+                {
+                    disabled = true;
+                }
+                ((*comp_vtbl).parent.Release)(comp);
+                if disabled {
+                    break;
+                }
+            }
+        }
+        ((*mgr_vtbl).parent.Release)(comp_mgr);
+        if disabled {
+            return true;
+        }
+    }
+
+    tsf_is_sensitive_input_scope(pic, client_id)
 }
 
 unsafe extern "system" fn key_sink_on_test_key_down(
@@ -1006,7 +1121,7 @@ unsafe extern "system" fn key_sink_on_test_key_down(
         return S_OK;
     }
 
-    if !inner.bengali_active || is_context_disabled_or_private(pic) {
+    if !inner.bengali_active || is_context_disabled_or_private(pic, inner.client_id) {
         *pf_eaten = 0;
         return S_OK;
     }
@@ -1095,6 +1210,7 @@ enum EditSessionKind {
     QueryAnchor,
     ReadSurrounding,
     ReplaceSuffix,
+    QueryInputScope,
 }
 
 #[repr(C)]
@@ -1109,6 +1225,7 @@ struct LekhaniEditSession {
     kind: EditSessionKind,
     anchor_out: *mut Option<[i32; 4]>,
     surrounding_out: *mut Option<String>,
+    sensitive_out: *mut bool,
     replace_back: i32,
 }
 
@@ -1579,6 +1696,11 @@ unsafe extern "system" fn edit_session_do(this: *mut c_void, ec: TfEditCookie) -
                 }
             }
         }
+        EditSessionKind::QueryInputScope => {
+            if !es.sensitive_out.is_null() {
+                *es.sensitive_out = query_input_scope_sensitive(es.context, ec);
+            }
+        }
     }
     S_OK
 }
@@ -1607,6 +1729,7 @@ unsafe fn run_edit_session(
         kind,
         anchor_out: &mut anchor as *mut Option<[i32; 4]>,
         surrounding_out: std::ptr::null_mut(),
+        sensitive_out: std::ptr::null_mut(),
         replace_back: 0,
     }));
     let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
@@ -1640,6 +1763,7 @@ unsafe fn tsf_read_surrounding(pic: *mut c_void, client_id: TfClientId) -> Optio
         kind: EditSessionKind::ReadSurrounding,
         anchor_out: std::ptr::null_mut(),
         surrounding_out: &mut surrounding as *mut Option<String>,
+        sensitive_out: std::ptr::null_mut(),
         replace_back: 0,
     }));
     let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
@@ -1677,6 +1801,7 @@ unsafe fn tsf_replace_suffix(
         kind: EditSessionKind::ReplaceSuffix,
         anchor_out: std::ptr::null_mut(),
         surrounding_out: std::ptr::null_mut(),
+        sensitive_out: std::ptr::null_mut(),
         replace_back: chars_back as i32,
     }));
     let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
@@ -1737,6 +1862,7 @@ unsafe fn tsf_commit_text_and_read(
         } else {
             std::ptr::null_mut()
         },
+        sensitive_out: std::ptr::null_mut(),
         replace_back: 0,
     }));
     let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
@@ -1844,7 +1970,7 @@ unsafe extern "system" fn key_sink_on_key_down(
             // self-deadlock if Windows invokes `tip_deactivate` synchronously on this thread.
             deferred_switch_english = Some((layout_name, show_osd));
             eaten = true;
-        } else if inner.bengali_active && is_context_disabled_or_private(pic) {
+        } else if inner.bengali_active && is_context_disabled_or_private(pic, inner.client_id) {
             inner.session.clear_context();
             inner.last_retro_undo = None;
             ipc_events.push(TsfIpcMessage::HideCandidates);
@@ -2522,6 +2648,7 @@ mod tests {
             kind: EditSessionKind::CommitAndEnd,
             anchor_out: 0xDEAD_BEEF as *mut Option<[i32; 4]>,
             surrounding_out: 0xDEAD_BEEF as *mut Option<String>,
+            sensitive_out: std::ptr::null_mut(),
             replace_back: 5,
         };
         let hr = unsafe { edit_session_do((&mut es as *mut LekhaniEditSession).cast(), 1) };

@@ -831,6 +831,9 @@ impl LekhaniIBusEngine {
         _state: u32,
     ) -> zbus::fdo::Result<()> {
         let mut st = self.state.lock().await;
+        if st.is_sensitive_field || st.is_private_field {
+            return Ok(());
+        }
         if st.session.is_active() || st.session.is_prediction_mode() {
             if let Some(committed) = st.commit(index as usize) {
                 emit_commit_text(&emitter, &committed).await;
