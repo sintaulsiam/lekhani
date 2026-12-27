@@ -124,7 +124,7 @@ jobs:
           mkdir -p "$PORTABLE_DIR/bin" "$PORTABLE_DIR/fcitx5" dist
           cp install.sh uninstall.sh "$PORTABLE_DIR/"
           cp -r data "$PORTABLE_DIR/"
-          cp target/release/lekhani target/release/lekhani-gui target/release/ibus-lekhani "$PORTABLE_DIR/bin/"
+          cp target/release/lekhani target/release/lekhani-gui target/release/lekhani-settings target/release/ibus-lekhani "$PORTABLE_DIR/bin/"
           if [ -f crates/lekhani-fcitx5/build/fcitx5-lekhani.so ]; then
             cp crates/lekhani-fcitx5/build/fcitx5-lekhani.so "$PORTABLE_DIR/fcitx5/"
           fi

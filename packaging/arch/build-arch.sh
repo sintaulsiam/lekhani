@@ -11,7 +11,7 @@ mkdir -p "$OUTPUT_DIR"
 if command -v makepkg &>/dev/null; then
     echo "=== Building Arch Linux packages using makepkg ==="
     # Create source archive from repository root so all crates are included
-    VERSION="1.0.0"
+    VERSION="$(grep -m1 '^version[[:space:]]*=' "$ROOT_DIR/Cargo.toml" | sed -E 's/.*"([^"]+)".*/\1/')"
     TARBALL="lekhani-$VERSION.tar.gz"
     git -C "$ROOT_DIR" archive --format=tar.gz --prefix="lekhani-$VERSION/" -o "$SCRIPT_DIR/$TARBALL" HEAD
     cd "$SCRIPT_DIR"

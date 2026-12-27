@@ -2,7 +2,7 @@
 # Special thanks to Avro Keyboard (OmicronLab) & OpenBangla Keyboard
 pkgbase=lekhani
 pkgname=('lekhani-common' 'ibus-lekhani' 'fcitx5-lekhani' 'lekhani')
-pkgver=1.0.0
+pkgver=1.2.1
 pkgrel=1
 pkgdesc="Modern pure Rust Bengali input method framework and desktop suite"
 arch=('x86_64' 'aarch64')
@@ -38,13 +38,14 @@ check() {
 package_lekhani-common() {
     pkgdesc="Shared data, layouts, GUI, and CLI for Lekhani"
     depends=('hicolor-icon-theme')
-    optdepends=('font-noto: for Bengali font rendering'
+    optdepends=('noto-fonts: for Bengali font rendering'
                 'noto-fonts-extra: additional Bengali glyphs')
 
     cd "$pkgbase-$pkgver"
 
     # Binaries
     install -Dm755 target/release/lekhani-gui "$pkgdir/usr/bin/lekhani-gui"
+    install -Dm755 target/release/lekhani-settings "$pkgdir/usr/bin/lekhani-settings"
     install -Dm755 target/release/lekhani "$pkgdir/usr/bin/lekhani"
 
     # Layouts & Dictionaries
@@ -68,6 +69,9 @@ package_lekhani-common() {
 
     # Desktop Entry, AppStream Metadata & Systemd User Service
     install -Dm644 data/io.github.lekhani.keyboard.desktop "$pkgdir/usr/share/applications/io.github.lekhani.keyboard.desktop"
+    if [ -f data/io.github.lekhani.settings.desktop ]; then
+        install -Dm644 data/io.github.lekhani.settings.desktop "$pkgdir/usr/share/applications/io.github.lekhani.settings.desktop"
+    fi
     install -Dm644 data/io.github.lekhani.keyboard.metainfo.xml "$pkgdir/usr/share/metainfo/io.github.lekhani.keyboard.metainfo.xml"
     if [ -f data/systemd/lekhani-gui.service ]; then
         install -Dm644 data/systemd/lekhani-gui.service "$pkgdir/usr/lib/systemd/user/lekhani-gui.service"

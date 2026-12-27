@@ -1,5 +1,5 @@
 Name:           lekhani
-Version:        1.0.0
+Version:        1.2.1
 Release:        1%{?dist}
 Summary:        Modern pure Rust Bengali input method and desktop suite
 License:        GPL-3.0-or-later
@@ -60,6 +60,7 @@ cmake --build crates/lekhani-fcitx5/build --config Release
 %install
 # Install binaries
 install -Dpm 0755 target/release/lekhani-gui %{buildroot}%{_bindir}/lekhani-gui
+install -Dpm 0755 target/release/lekhani-settings %{buildroot}%{_bindir}/lekhani-settings
 install -Dpm 0755 target/release/ibus-lekhani %{buildroot}%{_bindir}/ibus-lekhani
 install -Dpm 0755 target/release/lekhani %{buildroot}%{_bindir}/lekhani
 
@@ -116,6 +117,7 @@ cargo test --workspace
 %license LICENSE
 %doc README.md
 %{_bindir}/lekhani-gui
+%{_bindir}/lekhani-settings
 %{_bindir}/lekhani
 %{_datadir}/lekhani/
 %{_datadir}/applications/io.github.lekhani.keyboard.desktop
@@ -136,6 +138,9 @@ cargo test --workspace
 %{_datadir}/fcitx5/inputmethod/*.conf
 
 %changelog
+* Sun Dec 27 2026 Sintaul Mahdi Siam (Syntenieum) <sintaulsiam@gmail.com> - 1.2.1-1
+- Include lekhani-settings binary in lekhani-common and bump version to 1.2.1
+
 * Mon Sep 14 2026 Sintaul Mahdi Siam (Syntenieum) <sintaulsiam@gmail.com> - 1.0.0-1
 - Lekhani 1.0.0 official release by Syntenieum (2026) with pure Rust core, regression-proof phonetic engine, native Fcitx5 and IBus engines
 - Special thanks to Avro Keyboard (OmicronLab) and OpenBangla Keyboard

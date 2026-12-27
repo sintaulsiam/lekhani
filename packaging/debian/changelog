@@ -1,3 +1,11 @@
+lekhani (1.2.1-1) unstable; urgency=medium
+
+  * Include standalone lekhani-settings binary and desktop entry in packages.
+  * Fix Fcitx5 password/sensitive/URL/email bypass and UTF-8 retro-correction.
+  * Fix Debian arm64 multiarch libdir and runtime dependencies.
+
+ -- Sintaul Mahdi Siam (Syntenieum) <sintaulsiam@gmail.com>  Sun, 27 Dec 2026 08:30:00 +0000
+
 lekhani (1.0.0-1) unstable; urgency=medium
 
   * Official release version 1.0.0 by Syntenieum (2026).

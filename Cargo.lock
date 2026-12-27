@@ -2185,7 +2185,7 @@ dependencies = [
 
 [[package]]
 name = "lekhani-cli"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2223,7 +2223,7 @@ dependencies = [
 
 [[package]]
 name = "lekhani-ffi"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "hashbrown 0.14.5",
  "lekhani-core",
@@ -2235,7 +2235,7 @@ dependencies = [
 
 [[package]]
 name = "lekhani-gui"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "futures-util",
  "lekhani-core",
@@ -2256,7 +2256,7 @@ dependencies = [
 
 [[package]]
 name = "lekhani-ibus"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "hashbrown 0.14.5",
  "lekhani-core",
@@ -2293,7 +2293,7 @@ dependencies = [
 
 [[package]]
 name = "lekhani-settings"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "chrono",
  "directories",
@@ -2311,7 +2311,7 @@ dependencies = [
 
 [[package]]
 name = "lekhani-settings-app"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "iced",
  "lekhani-core",
@@ -2323,7 +2323,7 @@ dependencies = [
 
 [[package]]
 name = "lekhani-tsf"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "lekhani-core",
  "lekhani-settings",

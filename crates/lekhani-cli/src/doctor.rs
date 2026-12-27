@@ -440,6 +440,7 @@ fn check_ime_plugins(checks: &mut Vec<CheckItem>) {
             PathBuf::from("/usr/lib/fcitx5/fcitx5-lekhani.so"),
             PathBuf::from("/usr/lib64/fcitx5/fcitx5-lekhani.so"),
             PathBuf::from("/usr/lib/x86_64-linux-gnu/fcitx5/fcitx5-lekhani.so"),
+            PathBuf::from("/usr/lib/aarch64-linux-gnu/fcitx5/fcitx5-lekhani.so"),
             PathBuf::from("/usr/local/lib/fcitx5/fcitx5-lekhani.so"),
             home_path.join(".local/lib/fcitx5/fcitx5-lekhani.so"),
         ];
@@ -491,7 +492,7 @@ fn check_ime_plugins(checks: &mut Vec<CheckItem>) {
                         .to_string(),
                 ],
                 Some(
-                    "Run `cmake -B build crates/lekhani-fcitx5 && sudo cmake --install build`"
+                    "Run `cargo build --release -p lekhani-ffi && cmake -B crates/lekhani-fcitx5/build -S crates/lekhani-fcitx5 && cmake --build crates/lekhani-fcitx5/build && sudo cmake --install crates/lekhani-fcitx5/build`"
                         .to_string(),
                 ),
             ));
@@ -575,7 +576,7 @@ fn check_fonts(checks: &mut Vec<CheckItem>) {
                                 .to_string(),
                         ],
                         Some(
-                            "Install Bengali fonts: `sudo apt install fonts-noto-core fonts-kalpurush`"
+                            "Install Bengali fonts: `sudo apt install fonts-noto-core`"
                                 .to_string(),
                         ),
                     ));
@@ -642,12 +643,16 @@ fn check_data_files(checks: &mut Vec<CheckItem>) {
         config_mgr.config.general.active_layout
     ));
 
+    let dict_bin = sys_data.join("dictionary.bin");
+    let dict_json = sys_data.join("dictionary.json");
     let lm_bin = sys_data.join("bengali_lm.bin");
-    let avro_dict = sys_data.join("avro_dict.json");
+    if dict_bin.exists() {
+        details.push(format!("Phonetic Dict: {} (Binary)", dict_bin.display()));
+    } else if dict_json.exists() {
+        details.push(format!("Phonetic Dict: {} (JSON)", dict_json.display()));
+    }
     if lm_bin.exists() {
         details.push(format!("Language Model: {} (Binary)", lm_bin.display()));
-    } else if avro_dict.exists() {
-        details.push(format!("Phonetic Dict: {} (JSON)", avro_dict.display()));
     }
 
     let ac_path = config_mgr.get_user_autocorrect_path();
@@ -669,11 +674,11 @@ fn check_data_files(checks: &mut Vec<CheckItem>) {
         }
     }
 
-    if !lm_bin.exists() && !avro_dict.exists() {
+    if !dict_bin.exists() && !dict_json.exists() {
         checks.push(CheckItem::fail(
             "Data Directories & Dictionaries",
             "Core Bengali dictionaries missing",
-            vec![format!("Neither {} nor {} could be located", lm_bin.display(), avro_dict.display())],
+            vec![format!("Neither {} nor {} could be located", dict_bin.display(), dict_json.display())],
             Some("Ensure Lekhani system data assets are installed in /usr/share/lekhani/data or current workspace data/".to_string()),
         ));
     } else {
@@ -709,6 +714,7 @@ fn check_autostart(checks: &mut Vec<CheckItem>) {
         let home = std::env::var("HOME").unwrap_or_default();
         let autostart_dir = Path::new(&home).join(".config/autostart");
         let candidates = [
+            autostart_dir.join("io.github.lekhani.tray.desktop"),
             autostart_dir.join("lekhani.desktop"),
             autostart_dir.join("lekhani-gui.desktop"),
             autostart_dir.join("io.github.lekhani.desktop"),

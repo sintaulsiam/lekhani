@@ -113,9 +113,10 @@ uninstall_lekhani() {
     echo "=========================================================="
     
     echo "--> Terminating running Lekhani processes..."
-    pkill -f lekhani-gui 2>/dev/null || true
-    pkill -f lekhani-settings 2>/dev/null || true
-    pkill -f ibus-lekhani 2>/dev/null || true
+    pkill -x lekhani-gui 2>/dev/null || true
+    # Linux /proc/<pid>/comm is truncated to 15 chars ("lekhani-setting").
+    pkill -x lekhani-setting 2>/dev/null || pkill -x lekhani-settings 2>/dev/null || true
+    pkill -x ibus-lekhani 2>/dev/null || true
     pkill -x lekhani 2>/dev/null || true
 
     echo "--> Removing core binaries..."
@@ -258,9 +259,10 @@ fi
 
 # Terminate running instances before updating binaries to avoid running stale memory images
 echo "--> Terminating running Lekhani processes before update..."
-pkill -f lekhani-gui 2>/dev/null || true
-pkill -f lekhani-settings 2>/dev/null || true
-pkill -f ibus-lekhani 2>/dev/null || true
+pkill -x lekhani-gui 2>/dev/null || true
+# Linux /proc/<pid>/comm is truncated to 15 chars ("lekhani-setting").
+pkill -x lekhani-setting 2>/dev/null || pkill -x lekhani-settings 2>/dev/null || true
+pkill -x ibus-lekhani 2>/dev/null || true
 pkill -x lekhani 2>/dev/null || true
 clean_user_stale_binaries
 

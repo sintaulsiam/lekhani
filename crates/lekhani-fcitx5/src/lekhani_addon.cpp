@@ -1,13 +1,20 @@
 #include "lekhani_addon.h"
 
 #include <fcitx-utils/log.h>
+#include <fcitx-utils/utf8.h>
 #include <fcitx/candidatelist.h>
 #include <fcitx/inputpanel.h>
 #include <fcitx/statusarea.h>
 #include <fcitx/userinterfacemanager.h>
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
+#include <fstream>
 #include <string>
 #include <unistd.h>
+#include <vector>
+
+extern char **environ;
 
 namespace {
 constexpr const char *kLayoutNames[6] = {
@@ -27,15 +34,84 @@ constexpr const char *kLayoutIds[6] = {
     "lekhani-layout-unijoy",
 };
 
+bool isBypassField(const fcitx::InputContext *ic) {
+    if (!ic) {
+        return false;
+    }
+    const auto flags = ic->capabilityFlags();
+    return flags.test(fcitx::CapabilityFlag::Password) ||
+           flags.test(fcitx::CapabilityFlag::Sensitive) ||
+           flags.test(fcitx::CapabilityFlag::Url) ||
+           flags.test(fcitx::CapabilityFlag::Email);
+}
+
+std::string readActiveLayoutFromConfig() {
+    std::string configPath;
+    if (const char *xdg = std::getenv("XDG_CONFIG_HOME"); xdg && xdg[0] != '\0') {
+        configPath = std::string(xdg) + "/lekhani/config.toml";
+    } else if (const char *home = std::getenv("HOME"); home && home[0] != '\0') {
+        configPath = std::string(home) + "/.config/lekhani/config.toml";
+    } else {
+        return {};
+    }
+    std::ifstream in(configPath);
+    if (!in.is_open()) {
+        return {};
+    }
+    std::string line;
+    while (std::getline(in, line)) {
+        auto pos = line.find("active_layout");
+        if (pos == std::string::npos) {
+            continue;
+        }
+        auto prefix = line.substr(0, pos);
+        if (prefix.find('#') != std::string::npos) {
+            continue;
+        }
+        auto eq = line.find('=', pos + 13);
+        if (eq == std::string::npos) {
+            continue;
+        }
+        auto q1 = line.find('"', eq + 1);
+        if (q1 == std::string::npos) {
+            continue;
+        }
+        auto q2 = line.find('"', q1 + 1);
+        if (q2 == std::string::npos) {
+            continue;
+        }
+        return line.substr(q1 + 1, q2 - q1 - 1);
+    }
+    return {};
+}
+
 void spawnSettings(const char *tab) {
+    // Prepare argv and envp before fork() so the child performs only async-signal-safe calls.
+    std::vector<std::string> envStorage;
+    if (environ) {
+        for (char **e = environ; *e != nullptr; ++e) {
+            std::string_view entry(*e);
+            if (tab && tab[0] != '\0' && entry.rfind("LEKHANI_TAB=", 0) == 0) {
+                continue;
+            }
+            envStorage.emplace_back(entry);
+        }
+    }
+    if (tab && tab[0] != '\0') {
+        envStorage.emplace_back(std::string("LEKHANI_TAB=") + tab);
+    }
+    std::vector<char *> envp;
+    envp.reserve(envStorage.size() + 1);
+    for (auto &s : envStorage) {
+        envp.push_back(s.data());
+    }
+    envp.push_back(nullptr);
+
+    const char *argv[] = {"lekhani-settings", nullptr};
     pid_t pid = fork();
     if (pid == 0) {
         setsid();
-        if (tab && tab[0] != '\0') {
-            setenv("LEKHANI_TAB", tab, 1);
-        }
-        const char *argv[] = {"lekhani-settings", nullptr};
-        execvp("lekhani-settings", const_cast<char *const *>(argv));
+        execvpe("lekhani-settings", const_cast<char *const *>(argv), envp.data());
         _exit(127);
     }
 }
@@ -171,29 +247,34 @@ void LekhaniState::updateUI() {
     } else {
         // Project "পশ্চাৎ-শোধন": Check for retroactive correction if idle and surrounding text is available
         bool hasRetro = false;
-        if (!lekhani_engine_is_active(engine_) && ic_->surroundingText().isValid()) {
+        if (!isBypassField(ic_) && !lekhani_engine_is_active(engine_) && ic_->surroundingText().isValid()) {
             const auto &surr = ic_->surroundingText();
+            const std::string &text = surr.text();
             size_t cursor = surr.cursor();
-            if (cursor > 0 && cursor <= surr.text().size()) {
-                std::string ctxBefore = surr.text().substr(0, cursor);
-                const char *retroJson = lekhani_engine_get_retro_correction(engine_, ctxBefore.c_str());
-                if (retroJson && retroJson[0] != '\0') {
-                    const char *replacement = lekhani_engine_get_retro_replacement(engine_);
-                    uint32_t backspaceCount = lekhani_engine_get_retro_chars_to_backspace(engine_);
-                    if (replacement && replacement[0] != '\0') {
-                        auto candidateList = std::make_unique<LekhaniCandidateList>();
-                        std::string label = std::string("পশ্চাৎ-শোধন: ") + replacement;
-                        candidateList->append(std::make_unique<LekhaniRetroCandidateWord>(
-                            Text(label), replacement, backspaceCount, this
-                        ));
-                        if (lekhani_engine_is_horizontal_candidates(engine_)) {
-                            candidateList->setLayoutHint(CandidateLayoutHint::Horizontal);
-                        } else {
-                            candidateList->setLayoutHint(CandidateLayoutHint::Vertical);
+            size_t textLenChars = utf8::lengthValidated(text);
+            if (cursor > 0 && textLenChars != utf8::INVALID_LENGTH && cursor <= textLenChars) {
+                ssize_t byteLen = utf8::ncharByteLength(text.begin(), cursor);
+                if (byteLen > 0 && static_cast<size_t>(byteLen) <= text.size()) {
+                    std::string ctxBefore = text.substr(0, static_cast<size_t>(byteLen));
+                    const char *retroJson = lekhani_engine_get_retro_correction(engine_, ctxBefore.c_str());
+                    if (retroJson && retroJson[0] != '\0') {
+                        const char *replacement = lekhani_engine_get_retro_replacement(engine_);
+                        uint32_t backspaceCount = lekhani_engine_get_retro_chars_to_backspace(engine_);
+                        if (replacement && replacement[0] != '\0') {
+                            auto candidateList = std::make_unique<LekhaniCandidateList>();
+                            std::string label = std::string("পশ্চাৎ-শোধন: ") + replacement;
+                            candidateList->append(std::make_unique<LekhaniRetroCandidateWord>(
+                                Text(label), replacement, backspaceCount, this
+                            ));
+                            if (lekhani_engine_is_horizontal_candidates(engine_)) {
+                                candidateList->setLayoutHint(CandidateLayoutHint::Horizontal);
+                            } else {
+                                candidateList->setLayoutHint(CandidateLayoutHint::Vertical);
+                            }
+                            candidateList->setGlobalCursorIndex(0);
+                            ic_->inputPanel().setCandidateList(std::move(candidateList));
+                            hasRetro = true;
                         }
-                        candidateList->setGlobalCursorIndex(0);
-                        ic_->inputPanel().setCandidateList(std::move(candidateList));
-                        hasRetro = true;
                     }
                 }
             }
@@ -277,24 +358,33 @@ void LekhaniAddon::activate(const InputMethodEntry &entry, InputContextEvent &ev
     auto *state = ic->propertyFor(&factory_);
     if (state && state->engine()) {
         lekhani_engine_reload_config(state->engine());
-        std::string_view name = entry.uniqueName();
-        if (name.find("Probhat") != std::string_view::npos) {
-            lekhani_engine_set_layout(state->engine(), "Probhat");
-        } else if (name.find("National") != std::string_view::npos || name.find("Jatiya") != std::string_view::npos) {
-            lekhani_engine_set_layout(state->engine(), "National (Jatiya)");
-        } else if (name.find("Unijoy") != std::string_view::npos || name.find("UniJoy") != std::string_view::npos) {
-            lekhani_engine_set_layout(state->engine(), "UniJoy");
-        } else if (name.find("Probaho") != std::string_view::npos) {
-            lekhani_engine_set_layout(state->engine(), "Lekhani Probaho");
-        } else if (name.find("Borno") != std::string_view::npos) {
-            lekhani_engine_set_layout(state->engine(), "Borno");
-        } else if (name.find("LPS") != std::string_view::npos || name.find("LekhaniPhonetic") != std::string_view::npos) {
-            lekhani_engine_set_layout(state->engine(), "Lekhani Phonetic (LPS)");
-        } else if (name.find("Avro") != std::string_view::npos) {
-            lekhani_engine_set_layout(state->engine(), "Avro Phonetic");
+        std::string lowerName(entry.uniqueName());
+        std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::string activeLayout;
+        if (lowerName.find("probhat") != std::string::npos) {
+            activeLayout = "Probhat";
+        } else if (lowerName.find("national") != std::string::npos || lowerName.find("jatiya") != std::string::npos) {
+            activeLayout = "National (Jatiya)";
+        } else if (lowerName.find("unijoy") != std::string::npos) {
+            activeLayout = "UniJoy";
+        } else if (lowerName.find("probaho") != std::string::npos) {
+            activeLayout = "Lekhani Probaho";
+        } else if (lowerName.find("borno") != std::string::npos) {
+            activeLayout = "Borno";
+        } else if (lowerName.find("lps") != std::string::npos || lowerName.find("lekhaniphonetic") != std::string::npos) {
+            activeLayout = "Lekhani Phonetic (LPS)";
+        } else if (lowerName.find("avro") != std::string::npos) {
+            activeLayout = "Avro Phonetic";
         }
-        // If the entry is generic ("lekhani"), lekhani_engine_reload_config already applied active_layout from config.
+        if (!activeLayout.empty()) {
+            lekhani_engine_set_layout(state->engine(), activeLayout.c_str());
+        } else {
+            // If the entry is generic ("lekhani"), lekhani_engine_reload_config already applied active_layout from config.
+            activeLayout = readActiveLayoutFromConfig();
+        }
         state->reset();
+        syncLayoutMenuChecked(ic, activeLayout);
     }
 }
 
@@ -319,6 +409,13 @@ void LekhaniAddon::keyEvent(const InputMethodEntry &entry, KeyEvent &keyEvent) {
     auto *ic = keyEvent.inputContext();
     auto *state = ic->propertyFor(&factory_);
     if (!state || !state->engine()) {
+        return;
+    }
+
+    if (isBypassField(ic)) {
+        if (lekhani_engine_is_active(state->engine())) {
+            state->reset();
+        }
         return;
     }
 

@@ -6,13 +6,13 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 OUTPUT_DIR="$ROOT_DIR/dist/deb"
-VERSION="1.0.0"
+VERSION="$(grep -m1 '^version[[:space:]]*=' "$ROOT_DIR/Cargo.toml" | sed -E 's/.*"([^"]+)".*/\1/')"
 ARCH="$(uname -m)"
 
 case "$ARCH" in
-    x86_64) DEB_ARCH="amd64" ;;
-    aarch64) DEB_ARCH="arm64" ;;
-    *) DEB_ARCH="$ARCH" ;;
+    x86_64) DEB_ARCH="amd64"; MULTIARCH_DIR="x86_64-linux-gnu" ;;
+    aarch64) DEB_ARCH="arm64"; MULTIARCH_DIR="aarch64-linux-gnu" ;;
+    *) DEB_ARCH="$ARCH"; MULTIARCH_DIR="${ARCH}-linux-gnu" ;;
 esac
 
 echo "=== Building Lekhani Debian / Ubuntu Packages (v$VERSION, $DEB_ARCH) ==="
@@ -23,7 +23,7 @@ rm -rf "$BUILD_TMP"
 mkdir -p "$BUILD_TMP"
 
 # Ensure release binaries and fcitx5 plugin are built
-if [ ! -f "$ROOT_DIR/target/release/lekhani" ] || [ ! -f "$ROOT_DIR/target/release/lekhani-gui" ] || [ ! -f "$ROOT_DIR/target/release/ibus-lekhani" ]; then
+if [ ! -f "$ROOT_DIR/target/release/lekhani" ] || [ ! -f "$ROOT_DIR/target/release/lekhani-gui" ] || [ ! -f "$ROOT_DIR/target/release/lekhani-settings" ] || [ ! -f "$ROOT_DIR/target/release/ibus-lekhani" ]; then
     echo "--> Compiling Rust workspace release binaries..."
     cargo build --manifest-path "$ROOT_DIR/Cargo.toml" --release --workspace
 fi
@@ -145,6 +145,7 @@ mkdir -p "$COMMON_DIR/usr/share/applications"
 mkdir -p "$COMMON_DIR/usr/share/metainfo"
 
 install -m755 "$ROOT_DIR/target/release/lekhani-gui" "$COMMON_DIR/usr/bin/"
+install -m755 "$ROOT_DIR/target/release/lekhani-settings" "$COMMON_DIR/usr/bin/"
 install -m755 "$ROOT_DIR/target/release/lekhani" "$COMMON_DIR/usr/bin/"
 
 install -m644 "$ROOT_DIR"/data/layouts/*.json "$COMMON_DIR/usr/share/lekhani/layouts/"
@@ -164,6 +165,9 @@ for size in 16 22 24 32 48 64 128 256 512 1024; do
 done
 
 install -m644 "$ROOT_DIR/data/io.github.lekhani.keyboard.desktop" "$COMMON_DIR/usr/share/applications/"
+if [ -f "$ROOT_DIR/data/io.github.lekhani.settings.desktop" ]; then
+    install -m644 "$ROOT_DIR/data/io.github.lekhani.settings.desktop" "$COMMON_DIR/usr/share/applications/"
+fi
 install -m644 "$ROOT_DIR/data/io.github.lekhani.keyboard.metainfo.xml" "$COMMON_DIR/usr/share/metainfo/"
 
 if [ -f "$ROOT_DIR/data/systemd/lekhani-gui.service" ]; then
@@ -178,7 +182,7 @@ Section: utils
 Priority: optional
 Architecture: $DEB_ARCH
 Maintainer: Sintaul Mahdi Siam (Syntenieum) <sintaulsiam@gmail.com>
-Depends: hicolor-icon-theme
+Depends: libc6, libgcc-s1, hicolor-icon-theme, libxkbcommon0, libfontconfig1, libwayland-client0 | libx11-6
 Recommends: fonts-noto-core | fonts-beng-extra
 Description: Modern pure Rust Bengali input method (data, GUI, and CLI)
  Shared layouts, Trie dictionaries, desktop Slint Topbar GUI, and CLI utility for Lekhani.
@@ -237,13 +241,11 @@ if [ -f "$ROOT_DIR/crates/lekhani-fcitx5/build/fcitx5-lekhani.so" ]; then
     echo "--> Packaging fcitx5-lekhani..."
     FCITX_DIR="$BUILD_TMP/fcitx5-lekhani"
     mkdir -p "$FCITX_DIR/DEBIAN"
-    mkdir -p "$FCITX_DIR/usr/lib/x86_64-linux-gnu/fcitx5"
-    mkdir -p "$FCITX_DIR/usr/lib/fcitx5"
+    mkdir -p "$FCITX_DIR/usr/lib/${MULTIARCH_DIR}/fcitx5"
     mkdir -p "$FCITX_DIR/usr/share/fcitx5/addon"
     mkdir -p "$FCITX_DIR/usr/share/fcitx5/inputmethod"
 
-    install -m755 "$ROOT_DIR/crates/lekhani-fcitx5/build/fcitx5-lekhani.so" "$FCITX_DIR/usr/lib/x86_64-linux-gnu/fcitx5/"
-    install -m755 "$ROOT_DIR/crates/lekhani-fcitx5/build/fcitx5-lekhani.so" "$FCITX_DIR/usr/lib/fcitx5/"
+    install -m755 "$ROOT_DIR/crates/lekhani-fcitx5/build/fcitx5-lekhani.so" "$FCITX_DIR/usr/lib/${MULTIARCH_DIR}/fcitx5/"
     install -m644 "$ROOT_DIR/data/fcitx5/addon/lekhani.conf" "$FCITX_DIR/usr/share/fcitx5/addon/"
     install -m644 "$ROOT_DIR/data/fcitx5/inputmethod/"*.conf "$FCITX_DIR/usr/share/fcitx5/inputmethod/"
 

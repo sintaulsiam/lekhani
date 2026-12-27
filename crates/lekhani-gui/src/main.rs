@@ -83,6 +83,58 @@ fn cycle_layout(config_mgr: &mut ConfigManager, dir: i32) -> String {
 }
 
 #[cfg(unix)]
+fn toggle_linux_ime_mode(backend: lekhani_settings::LinuxImeBackend) {
+    use lekhani_settings::LinuxImeBackend;
+    use std::process::{Command, Stdio};
+
+    let use_fcitx = match backend {
+        LinuxImeBackend::Fcitx5 => true,
+        LinuxImeBackend::IBus => false,
+        LinuxImeBackend::Auto => Command::new("fcitx5-remote")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false),
+    };
+
+    if use_fcitx {
+        if let Err(e) = Command::new("fcitx5-remote").arg("-t").spawn() {
+            tracing::warn!("Failed to toggle Fcitx5 mode: {e}");
+        }
+        return;
+    }
+
+    let ibus_active = Command::new("ibus")
+        .arg("address")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !ibus_active {
+        tracing::warn!("Neither Fcitx5 nor IBus appears to be running");
+        return;
+    }
+
+    let current = Command::new("ibus")
+        .arg("engine")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    let target = if current.eq_ignore_ascii_case("lekhani") {
+        "xkb:us::eng"
+    } else {
+        "lekhani"
+    };
+    if let Err(e) = Command::new("ibus").args(["engine", target]).spawn() {
+        tracing::warn!("Failed to toggle IBus engine to {target}: {e}");
+    }
+}
+
+#[cfg(unix)]
 fn run_linux_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std::error::Error>> {
     use tray::TrayAction;
 
@@ -119,7 +171,8 @@ fn run_linux_service(mut config_mgr: ConfigManager) -> Result<(), Box<dyn std::e
                             launch_settings_app(&mut settings_child, Some("viewer"))
                         }
                         TrayAction::ToggleMode => {
-                            let _ = std::process::Command::new("fcitx5-remote").arg("-t").spawn();
+                            let backend = config_mgr.config.platform.linux.ime_backend;
+                            tokio::task::spawn_blocking(move || toggle_linux_ime_mode(backend));
                         }
                         TrayAction::Quit => break,
                     }

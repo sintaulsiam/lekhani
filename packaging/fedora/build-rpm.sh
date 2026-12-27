@@ -5,7 +5,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 OUTPUT_DIR="$ROOT_DIR/dist/rpm"
-VERSION="1.0.0"
+VERSION="$(grep -m1 '^version[[:space:]]*=' "$ROOT_DIR/Cargo.toml" | sed -E 's/.*"([^"]+)".*/\1/')"
 
 mkdir -p "$OUTPUT_DIR"
 
@@ -18,7 +18,7 @@ if command -v rpmbuild &>/dev/null; then
     git -C "$ROOT_DIR" archive --format=tar.gz --prefix="lekhani-$VERSION/" -o "$RPMBUILD_DIR/SOURCES/lekhani-$VERSION.tar.gz" HEAD
     cp "$SCRIPT_DIR/lekhani.spec" "$RPMBUILD_DIR/SPECS/"
 
-    rpmbuild --define "_topdir $RPMBUILD_DIR" -ba "$RPMBUILD_DIR/SPECS/lekhani.spec"
+    rpmbuild --define "_topdir $RPMBUILD_DIR" --define "version $VERSION" -ba "$RPMBUILD_DIR/SPECS/lekhani.spec"
     
     find "$RPMBUILD_DIR/RPMS" -name "*.rpm" -exec cp {} "$OUTPUT_DIR/" \;
     find "$RPMBUILD_DIR/SRPMS" -name "*.rpm" -exec cp {} "$OUTPUT_DIR/" \;

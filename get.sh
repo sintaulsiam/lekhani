@@ -62,10 +62,21 @@ done
 
 ARCH="$(uname -m)"
 case "$ARCH" in
-    x86_64|amd64) ARCH_LABEL="x86_64" ;;
+    x86_64|amd64)
+        ARCH_LABEL="x86_64"
+        DEB_ARCH="amd64"
+        TAR_ARCH="x86_64"
+        ;;
+    aarch64|arm64)
+        ARCH_LABEL="aarch64"
+        DEB_ARCH="arm64"
+        TAR_ARCH="aarch64"
+        ;;
     *)
-        echo "Warning: prebuilt packages target x86_64 (detected: $ARCH)."
+        echo "Warning: prebuilt packages target x86_64/aarch64 (detected: $ARCH)."
         ARCH_LABEL="$ARCH"
+        DEB_ARCH="$ARCH"
+        TAR_ARCH="$ARCH"
         ;;
 esac
 
@@ -105,6 +116,31 @@ SUDO=""
 if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
     SUDO="sudo"
 fi
+
+ACTUAL_USER="${SUDO_USER:-${USER:-$(id -un)}}"
+run_as_actual_user() {
+    local user_uid
+    user_uid="$(id -u "$ACTUAL_USER" 2>/dev/null || id -u)"
+    local dbus_bus="unix:path=/run/user/${user_uid}/bus"
+    local runtime_dir="/run/user/${user_uid}"
+
+    if [ -n "${SUDO_USER:-}" ] && [ "$(id -u)" -eq 0 ]; then
+        sudo -u "$ACTUAL_USER" DBUS_SESSION_BUS_ADDRESS="$dbus_bus" XDG_RUNTIME_DIR="$runtime_dir" "$@"
+    else
+        "$@"
+    fi
+}
+
+reload_input_methods() {
+    if pgrep -x fcitx5 >/dev/null 2>&1; then
+        echo "==> Reloading Fcitx5..."
+        run_as_actual_user fcitx5 -r -d >/dev/null 2>&1 || run_as_actual_user fcitx5-remote -r >/dev/null 2>&1 || true
+    fi
+    if pgrep -x ibus-daemon >/dev/null 2>&1; then
+        echo "==> Restarting IBus..."
+        run_as_actual_user ibus restart >/dev/null 2>&1 || true
+    fi
+}
 
 if [ "$UNINSTALL" -eq 1 ]; then
     echo "==> Uninstalling Lekhani..."
@@ -146,14 +182,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
             fi
             ;;
     esac
-    if pgrep -x fcitx5 >/dev/null 2>&1; then
-        echo "==> Reloading Fcitx5..."
-        fcitx5 -r -d >/dev/null 2>&1 || fcitx5-remote -r >/dev/null 2>&1 || true
-    fi
-    if pgrep -x ibus-daemon >/dev/null 2>&1; then
-        echo "==> Restarting IBus..."
-        ibus restart >/dev/null 2>&1 || true
-    fi
+    reload_input_methods
     echo "Lekhani uninstalled. (Your personal words/settings in ~/.config/lekhani were kept.)"
     exit 0
 fi
@@ -177,7 +206,7 @@ extract_asset_urls() {
     if command -v python3 >/dev/null 2>&1; then
         printf '%s' "$RELEASE_JSON" | python3 -c '
 import json, sys
-kind, fw = sys.argv[1], sys.argv[2]
+kind, fw, deb_arch, tar_arch = sys.argv[1], sys.argv[2], sys.argv[3].lower(), sys.argv[4].lower()
 data = json.load(sys.stdin)
 assets = data.get("assets", [])
 out = []
@@ -188,6 +217,18 @@ for a in assets:
         continue
     if "debug" in low or "devel" in low or name.endswith(".src.rpm"):
         continue
+    if kind == "deb":
+        if not (low.endswith(f"_{deb_arch}.deb") or low.endswith("_all.deb")):
+            continue
+    elif kind == "rpm":
+        if not (low.endswith(f".{tar_arch}.rpm") or low.endswith(".noarch.rpm")):
+            continue
+    elif kind == "pkg.tar.zst":
+        if not (low.endswith(f"-{tar_arch}.pkg.tar.zst") or low.endswith("-any.pkg.tar.zst")):
+            continue
+    elif kind == "tar.gz":
+        if tar_arch not in low and deb_arch not in low:
+            continue
     if kind != "tar.gz":
         if fw == "ibus" and low.startswith("fcitx5-"):
             continue
@@ -200,12 +241,66 @@ for a in assets:
 out.sort(key=lambda u: (0 if "lekhani-common" in u else 1, u))
 for u in out:
     print(u)
-' "$kind" "$fw"
+' "$kind" "$fw" "$DEB_ARCH" "$TAR_ARCH"
     else
-        printf '%s' "$RELEASE_JSON" \
+        local common_urls=()
+        local other_urls=()
+        local deb_low tar_low
+        deb_low="$(printf '%s' "$DEB_ARCH" | tr '[:upper:]' '[:lower:]')"
+        tar_low="$(printf '%s' "$TAR_ARCH" | tr '[:upper:]' '[:lower:]')"
+        while IFS= read -r url; do
+            [ -n "$url" ] || continue
+            local name low
+            name="$(basename "$url")"
+            low="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"
+            case "$low" in
+                *debug*|*devel*|*.src.rpm) continue ;;
+            esac
+            case "$kind" in
+                deb)
+                    case "$low" in
+                        *"_${deb_low}.deb"|*"_all.deb") ;;
+                        *) continue ;;
+                    esac
+                    ;;
+                rpm)
+                    case "$low" in
+                        *".${tar_low}.rpm"|*".noarch.rpm") ;;
+                        *) continue ;;
+                    esac
+                    ;;
+                pkg.tar.zst)
+                    case "$low" in
+                        *"-${tar_low}.pkg.tar.zst"|*"-any.pkg.tar.zst") ;;
+                        *) continue ;;
+                    esac
+                    ;;
+                tar.gz)
+                    case "$low" in
+                        *"${tar_low}"*|*"${deb_low}"*) ;;
+                        *) continue ;;
+                    esac
+                    ;;
+            esac
+            if [ "$kind" != "tar.gz" ]; then
+                if [ "$fw" = "ibus" ]; then
+                    case "$low" in fcitx5-*) continue ;; esac
+                    case "$low" in lekhani-common*) ;; lekhani*) continue ;; esac
+                elif [ "$fw" = "fcitx5" ]; then
+                    case "$low" in ibus-*) continue ;; esac
+                    case "$low" in lekhani-common*) ;; lekhani*) continue ;; esac
+                fi
+            fi
+            case "$low" in
+                *lekhani-common*) common_urls+=("$url") ;;
+                *) other_urls+=("$url") ;;
+            esac
+        done < <(printf '%s' "$RELEASE_JSON" \
             | grep -oE "https://github\.com/${REPO}/releases/download/[^\"]+\.${kind}" \
-            | grep -viE 'debug|devel|\.src\.rpm' \
-            | sort -u || true
+            | sort -u || true)
+        local u
+        for u in "${common_urls[@]}"; do printf '%s\n' "$u"; done
+        for u in "${other_urls[@]}"; do printf '%s\n' "$u"; done
     fi
 }
 
@@ -248,13 +343,39 @@ if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
     SUDO="sudo"
 fi
 
+ACTUAL_USER="${SUDO_USER:-${USER:-$(id -un)}}"
+run_as_actual_user() {
+    local user_uid
+    user_uid="$(id -u "$ACTUAL_USER" 2>/dev/null || id -u)"
+    local dbus_bus="unix:path=/run/user/${user_uid}/bus"
+    local runtime_dir="/run/user/${user_uid}"
+
+    if [ -n "${SUDO_USER:-}" ] && [ "$(id -u)" -eq 0 ]; then
+        sudo -u "$ACTUAL_USER" DBUS_SESSION_BUS_ADDRESS="$dbus_bus" XDG_RUNTIME_DIR="$runtime_dir" "$@"
+    else
+        "$@"
+    fi
+}
+
+reload_input_methods() {
+    if pgrep -x fcitx5 >/dev/null 2>&1; then
+        echo "==> Reloading Fcitx5..."
+        run_as_actual_user fcitx5 -r -d >/dev/null 2>&1 || run_as_actual_user fcitx5-remote -r >/dev/null 2>&1 || true
+    fi
+    if pgrep -x ibus-daemon >/dev/null 2>&1; then
+        echo "==> Restarting IBus..."
+        run_as_actual_user ibus restart >/dev/null 2>&1 || true
+    fi
+}
+
 echo "==> Installing package(s)..."
+RAN_PORTABLE_INSTALL=0
 case "$PKG_KIND" in
     deb)
         if command -v apt-get >/dev/null 2>&1; then
             $SUDO apt-get install -y "${PKG_PATHS[@]}"
         else
-            $SUDO dpkg -i "${PKG_PATHS[@]}" || true
+            $SUDO dpkg -i "${PKG_PATHS[@]}"
         fi
         ;;
     rpm)
@@ -270,21 +391,26 @@ case "$PKG_KIND" in
         $SUDO pacman -U --noconfirm "${PKG_PATHS[@]}"
         ;;
     tar.gz)
-        INSTALL_DIR="/opt/lekhani"
-        $SUDO mkdir -p "$INSTALL_DIR"
-        $SUDO tar -xzf "${PKG_PATHS[0]}" -C "$INSTALL_DIR" --strip-components=1
-        echo "==> Extracted portable archive to $INSTALL_DIR"
+        EXTRACT_DIR="${TMPDIR}/portable"
+        mkdir -p "$EXTRACT_DIR"
+        tar -xzf "${PKG_PATHS[0]}" -C "$EXTRACT_DIR" --strip-components=1
+        if [ -f "$EXTRACT_DIR/install.sh" ]; then
+            echo "==> Running portable installer (framework: $FRAMEWORK)..."
+            chmod +x "$EXTRACT_DIR/install.sh"
+            (cd "$EXTRACT_DIR" && $SUDO bash ./install.sh "--${FRAMEWORK}")
+            RAN_PORTABLE_INSTALL=1
+        else
+            INSTALL_DIR="/opt/lekhani"
+            $SUDO mkdir -p "$INSTALL_DIR"
+            $SUDO cp -a "$EXTRACT_DIR/." "$INSTALL_DIR/"
+            echo "==> Extracted portable archive to $INSTALL_DIR"
+        fi
         ;;
 esac
 
 # Hot-reload active input method frameworks
-if pgrep -x fcitx5 >/dev/null 2>&1; then
-    echo "==> Reloading Fcitx5..."
-    fcitx5 -r -d >/dev/null 2>&1 || fcitx5-remote -r >/dev/null 2>&1 || true
-fi
-if pgrep -x ibus-daemon >/dev/null 2>&1; then
-    echo "==> Restarting IBus..."
-    ibus restart >/dev/null 2>&1 || true
+if [ "$RAN_PORTABLE_INSTALL" -eq 0 ]; then
+    reload_input_methods
 fi
 
 echo ""

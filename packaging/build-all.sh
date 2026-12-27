@@ -7,7 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
 
-VERSION="1.0.0"
+VERSION="$(grep -m1 '^version[[:space:]]*=' "$ROOT_DIR/Cargo.toml" | sed -E 's/.*"([^"]+)".*/\1/')"
 
 echo "=========================================================="
 echo "    Lekhani Multi-Distro Package Build Pipeline (v$VERSION)  "
@@ -62,6 +62,7 @@ cp -r "$ROOT_DIR/data" "$PORTABLE_DIR/"
 mkdir -p "$PORTABLE_DIR/bin"
 cp "$ROOT_DIR/target/release/lekhani" "$PORTABLE_DIR/bin/"
 cp "$ROOT_DIR/target/release/lekhani-gui" "$PORTABLE_DIR/bin/"
+cp "$ROOT_DIR/target/release/lekhani-settings" "$PORTABLE_DIR/bin/"
 cp "$ROOT_DIR/target/release/ibus-lekhani" "$PORTABLE_DIR/bin/"
 if [ -f "$ROOT_DIR/crates/lekhani-fcitx5/build/fcitx5-lekhani.so" ]; then
     mkdir -p "$PORTABLE_DIR/fcitx5"

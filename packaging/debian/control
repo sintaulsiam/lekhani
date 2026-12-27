@@ -10,7 +10,7 @@ Vcs-Browser: https://github.com/sintaulsiam/lekhani
 
 Package: lekhani-common
 Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}, hicolor-icon-theme
+Depends: ${shlibs:Depends}, ${misc:Depends}, hicolor-icon-theme, libxkbcommon0, libfontconfig1, libwayland-client0 | libx11-6
 Recommends: fonts-noto-core | fonts-beng-extra
 Description: Modern pure Rust Bengali input method (data and GUI)
  Shared layouts, Trie dictionaries, desktop Slint GUI, and CLI utility for Lekhani.

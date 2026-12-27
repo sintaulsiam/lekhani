@@ -18,6 +18,11 @@
   <url type="homepage">https://github.com/sintaulsiam/lekhani</url>
   <url type="bugtracker">https://github.com/sintaulsiam/lekhani/issues</url>
   <releases>
+    <release version="1.2.1" date="2026-12-27">
+      <description>
+        <p>Lekhani 1.2.1 release with standalone Settings app packaging, Fcitx5 password/URL/email bypass and UTF-8 retro-correction fixes, and improved installer reliability.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-09-14">
       <description>
         <p>Lekhani 1.0.0 official release by Syntenieum (2026) with pure Rust core, regression-proof phonetic engine, native Wayland/KDE Fcitx5 addon, and IBus daemon.</p>
@@ -26,6 +31,7 @@
   </releases>
   <provides>
     <binary>lekhani-gui</binary>
+    <binary>lekhani-settings</binary>
     <binary>ibus-lekhani</binary>
     <binary>lekhani</binary>
   </provides>
