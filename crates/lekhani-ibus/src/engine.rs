@@ -964,17 +964,7 @@ impl LekhaniIBusEngine {
         _prop_state: u32,
     ) -> zbus::fdo::Result<()> {
         if prop_name == "settings.open" {
-            let mut cmd = std::env::current_exe()
-                .ok()
-                .and_then(|exe| exe.parent().map(|dir| dir.join("lekhani-settings")))
-                .filter(|path| path.is_file())
-                .map(std::process::Command::new)
-                .unwrap_or_else(|| std::process::Command::new("lekhani-settings"));
-            if let Ok(mut child) = cmd.spawn() {
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-            }
+            let _ = std::process::Command::new("lekhani-settings").spawn();
             return Ok(());
         }
         let prop_list = {

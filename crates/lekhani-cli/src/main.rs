@@ -1382,9 +1382,8 @@ fn run_eval_rig(corpus_path: Option<PathBuf>) -> anyhow::Result<()> {
 
     let search_paths = [
         corpus_path,
-        std::env::var_os("LEKHANI_CONTEXTUAL_EVAL_PATH").map(PathBuf::from),
         Some(PathBuf::from(
-            "../lekhani-engine/data/eval/contextual_eval_200.json",
+            "/mnt/data/lekhani-engine/data/eval/contextual_eval_200.json",
         )),
         Some(PathBuf::from("data/eval/contextual_eval_200.json")),
     ];
