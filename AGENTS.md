@@ -34,3 +34,19 @@ Before concluding tasks:
 1. `cargo run --release -p lekhani-cli -- dev eval` $\rightarrow$ Latency < 200 ns/eval, 5/5 homophones pass.
 2. `cargo test --workspace --release` $\rightarrow$ 100% tests pass across all crates.
 3. `ps aux | grep fcitx5` $\rightarrow$ Verify RSS remains flat and lightweight.
+
+## 5. Platform Security, Lifetime & Packaging Guardrails (Learned from Ecosystem Audit)
+1. **Windows TSF & Compatibility Hook**:
+   - Track `SERVER_LOCK_COUNT` across **both** `LekhaniTextInputProcessor` and `LekhaniClassFactory` lifetimes, return `CLASS_E_CLASSNOTAVAILABLE` on CLSID mismatch, and use `AtomicIsize` (never `static mut`) for `DLL_INSTANCE`.
+   - Always guard password/private/PIN/URL/email/read-only contexts via `ITfInputScope` (`GUID_PROP_INPUTSCOPE`) + `TS_SD_READONLY` + compartments in TSF, and `ES_PASSWORD` in `win_hook.rs`.
+   - Always use `GetAsyncKeyState()` (not thread-local `GetKeyState()`) for modifier state in `WH_KEYBOARD_LL`.
+   - Bind only the user's configured `toggle_key` globally (never unconditionally hijack `F12` + `Ctrl+Space`), guard `DestroyIcon()` aliasing, and clean up `HKCU\...\Run\Lekhani` and `CTF\TIP\{...}` keys on uninstall.
+2. **Linux Fcitx5 & IBus**:
+   - Check `isBypassField` / `ContentType` on key events, retro-correction, **and** candidate selection callbacks.
+   - Always convert UTF-8 character cursor offsets to byte offsets (`fcitx::utf8::ncharByteLength`) before `substr()`.
+   - Keep `lekhani_engine_set_layout()` per-IC in-memory (never clobber global `config.toml`), double-fork `spawnSettings()`, reset `alt_gr` on IBus `focus_out()`, pass through `Super`/`Meta` shortcuts, and handle `SIGTERM` cleanly.
+   - Guard Unix `stats.json` read-modify-write with `File::lock()` on sibling `stats.lock`.
+3. **Packaging & Release Hygiene**:
+   - Always read versions dynamically from `Cargo.toml`, include `lekhani-settings` in every Linux & Windows package, and exclude dead weight (`dictionary.json`, `phonetic_overrides.json`, unused `english_dict.bin`).
+   - Never set `continue-on-error: true` on release-blocking package jobs in `packages.yml`.
+   - In `get.sh` / `install.sh`, filter assets by arch & framework, never swallow `dpkg -i` errors with `|| true`, drop privileges before reloading IME daemons under `sudo`, and use `pkill -x` instead of `pkill -f`.

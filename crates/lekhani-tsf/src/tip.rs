@@ -1032,13 +1032,14 @@ unsafe fn tsf_is_sensitive_input_scope(pic: *mut c_void, client_id: TfClientId) 
     }));
     let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
     let mut hr_session: HRESULT = S_OK;
-    let _ = ((*ctx_vtbl).RequestEditSession)(
+    let hr_req = ((*ctx_vtbl).RequestEditSession)(
         pic,
         client_id,
         es as *mut c_void,
         TF_ES_SYNC | TF_ES_READ,
         &mut hr_session,
     );
+    log_edit_session_result(EditSessionKind::QueryInputScope, hr_req, hr_session);
     (*es).alive.store(false, Ordering::Release);
     edit_session_release(es as *mut c_void);
     sensitive
@@ -1203,7 +1204,7 @@ unsafe extern "system" fn key_sink_on_test_key_down(
     S_OK
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EditSessionKind {
     SetPreedit,
     CommitAndEnd,
@@ -1705,6 +1706,25 @@ unsafe extern "system" fn edit_session_do(this: *mut c_void, ec: TfEditCookie) -
     S_OK
 }
 
+#[inline]
+fn log_edit_session_result(kind: EditSessionKind, hr_req: HRESULT, hr_session: HRESULT) {
+    if hr_session == TF_E_SYNCHRONOUS || hr_req == TF_E_SYNCHRONOUS {
+        // Hosts may decline TF_ES_SYNC locks during reentrant/busy states.
+        // We never retry async when LekhaniEditSession holds borrowed stack out-pointers.
+        tracing::debug!(
+            "TSF edit session {:?} declined synchronous lock (TF_E_SYNCHRONOUS)",
+            kind
+        );
+    } else if hr_req != S_OK || hr_session != S_OK {
+        tracing::debug!(
+            "TSF edit session {:?} returned hr_req=0x{:08X}, hr_session=0x{:08X}",
+            kind,
+            hr_req as u32,
+            hr_session as u32
+        );
+    }
+}
+
 unsafe fn run_edit_session(
     pic: *mut c_void,
     client_id: TfClientId,
@@ -1740,8 +1760,9 @@ unsafe fn run_edit_session(
     } else {
         TF_ES_SYNC | TF_ES_READWRITE
     };
-    let _ =
+    let hr_req =
         ((*ctx_vtbl).RequestEditSession)(pic, client_id, es as *mut c_void, flags, &mut hr_session);
+    log_edit_session_result(kind, hr_req, hr_session);
     (*es).alive.store(false, Ordering::Release);
     edit_session_release(es as *mut c_void);
     anchor
@@ -1768,13 +1789,14 @@ unsafe fn tsf_read_surrounding(pic: *mut c_void, client_id: TfClientId) -> Optio
     }));
     let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
     let mut hr_session: HRESULT = S_OK;
-    let _ = ((*ctx_vtbl).RequestEditSession)(
+    let hr_req = ((*ctx_vtbl).RequestEditSession)(
         pic,
         client_id,
         es as *mut c_void,
         TF_ES_SYNC | TF_ES_READ,
         &mut hr_session,
     );
+    log_edit_session_result(EditSessionKind::ReadSurrounding, hr_req, hr_session);
     (*es).alive.store(false, Ordering::Release);
     edit_session_release(es as *mut c_void);
     surrounding
@@ -1806,13 +1828,14 @@ unsafe fn tsf_replace_suffix(
     }));
     let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
     let mut hr_session: HRESULT = S_OK;
-    let _ = ((*ctx_vtbl).RequestEditSession)(
+    let hr_req = ((*ctx_vtbl).RequestEditSession)(
         pic,
         client_id,
         es as *mut c_void,
         TF_ES_SYNC | TF_ES_READWRITE,
         &mut hr_session,
     );
+    log_edit_session_result(EditSessionKind::ReplaceSuffix, hr_req, hr_session);
     (*es).alive.store(false, Ordering::Release);
     edit_session_release(es as *mut c_void);
 }
@@ -1867,13 +1890,14 @@ unsafe fn tsf_commit_text_and_read(
     }));
     let ctx_vtbl = *(pic as *const *const ITfContextVtbl);
     let mut hr_session: HRESULT = S_OK;
-    let _ = ((*ctx_vtbl).RequestEditSession)(
+    let hr_req = ((*ctx_vtbl).RequestEditSession)(
         pic,
         client_id,
         es as *mut c_void,
         TF_ES_SYNC | TF_ES_READWRITE,
         &mut hr_session,
     );
+    log_edit_session_result(EditSessionKind::CommitAndEnd, hr_req, hr_session);
     (*es).alive.store(false, Ordering::Release);
     edit_session_release(es as *mut c_void);
     (anchor, surrounding)

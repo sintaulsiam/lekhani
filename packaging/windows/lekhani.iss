@@ -51,6 +51,8 @@ Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\lekhani-settings.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\{#MyAppCliName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\lekhani_tsf.dll"; DestDir: "{app}"; Flags: ignoreversion regserver restartreplace uninsrestartdelete
+; Roadmap (WOW64 32-bit host support): build i686-pc-windows-msvc lekhani_tsf.dll and register it with:
+;   Source: "{#SourceDir32}\lekhani_tsf.dll"; DestDir: "{app}\x86"; Flags: ignoreversion regserver 32bit restartreplace uninsrestartdelete; Check: IsWin64
 Source: "..\..\data\layouts\*.json"; DestDir: "{app}\data\layouts"; Flags: ignoreversion
 Source: "..\..\data\dictionaries\*"; DestDir: "{app}\data\dictionaries"; Excludes: "dictionary.json,phonetic_overrides.json,english_dict.bin"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\data\icons\lekhani.ico"; DestDir: "{app}\data\icons"; Flags: ignoreversion
@@ -71,7 +73,9 @@ Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Lekhani.Settings"; ValueTyp
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Lekhani.Settings"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\data\icons\lekhani.ico"; Flags: uninsdeletekey
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; Note: Inno Setup skips `postinstall` entries during silent installs unless triggered separately;
+; `skipifsilent` is omitted so the entry definition stays clean and accurate.
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall runasoriginaluser
 
 [Code]
 procedure CurStepChanged(CurStep: TSetupStep);
