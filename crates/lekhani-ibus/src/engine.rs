@@ -31,6 +31,27 @@ const IBUS_KEY_KP_1: u32 = 0xffb1;
 const IBUS_KEY_KP_5: u32 = 0xffb5;
 const IBUS_RELEASE_MASK: u32 = 1 << 30;
 
+// IBusEnginePreeditFocusMode
+const IBUS_ENGINE_PREEDIT_CLEAR: u32 = 0;
+const IBUS_ENGINE_PREEDIT_COMMIT: u32 = 1;
+
+// IBusOrientation
+const IBUS_ORIENTATION_SYSTEM: i32 = 2;
+
+const IBUS_LOOKUP_PAGE_SIZE: u32 = 5;
+
+pub fn map_engine_name_to_layout(engine_name: &str) -> Option<&'static str> {
+    match engine_name {
+        "lekhani-lps" => Some("Lekhani Phonetic (LPS)"),
+        "lekhani-avro" => Some("Avro Phonetic"),
+        "lekhani-probaho" => Some("Lekhani Probaho"),
+        "lekhani-national" | "lekhani-jatiya" => Some("National (Jatiya)"),
+        "lekhani-probhat" => Some("Probhat"),
+        "lekhani-unijoy" => Some("UniJoy"),
+        _ => None,
+    }
+}
+
 // IBusInputPurpose / IBusInputHints / IBusCapabilite values
 const IBUS_PURPOSE_URL: u32 = 5;
 const IBUS_PURPOSE_EMAIL: u32 = 6;
@@ -49,6 +70,7 @@ pub struct IBusEngineState {
     pub is_sensitive_field: bool,
     pub is_private_field: bool,
     pub client_caps: u32,
+    pub content_type: (u32, u32),
 }
 
 impl IBusEngineState {
@@ -114,7 +136,7 @@ pub struct LekhaniIBusEngine {
 }
 
 impl LekhaniIBusEngine {
-    pub fn new() -> Self {
+    pub fn new_for_engine(engine_name: &str) -> Self {
         let config_mgr = ConfigManager::new();
         let mut layout_mgr = LayoutManager::new();
 
@@ -133,8 +155,10 @@ impl LekhaniIBusEngine {
         // Keep per-process stats starting at 0 so delta-merge flush never doubles on-disk totals.
         config_mgr.config.apply_to_session(&mut session);
 
-        // Load active layout
-        let active_name = config_mgr.config.general.active_layout.clone();
+        // Prefer layout mapped from IBus engine name (e.g. lekhani-avro), else config default.
+        let active_name = map_engine_name_to_layout(engine_name)
+            .map(str::to_string)
+            .unwrap_or_else(|| config_mgr.config.general.active_layout.clone());
         if let Some(json) = layout_mgr.load_layout_json(&active_name) {
             let layout_type = if layout_mgr
                 .get_layout(&active_name)
@@ -159,12 +183,92 @@ impl LekhaniIBusEngine {
             is_sensitive_field: false,
             is_private_field: false,
             client_caps: 0,
+            content_type: (0, 0),
         };
 
         Self {
             state: Arc::new(Mutex::new(state)),
         }
     }
+
+    pub fn service(&self) -> LekhaniIBusService {
+        LekhaniIBusService {
+            state: Arc::clone(&self.state),
+        }
+    }
+}
+
+pub struct LekhaniIBusService {
+    pub state: Arc<Mutex<IBusEngineState>>,
+}
+
+#[interface(name = "org.freedesktop.IBus.Service")]
+impl LekhaniIBusService {
+    async fn destroy(
+        &mut self,
+        #[zbus(object_server)] server: &zbus::ObjectServer,
+        #[zbus(signal_context)] emitter: zbus::object_server::SignalContext<'_>,
+    ) -> zbus::fdo::Result<()> {
+        debug!("IBus Service Destroy");
+        let mut st = self.state.lock().await;
+        lekhani_settings::flush_learned_async(&st.session, &st.config_mgr);
+        st.session.reset();
+        drop(st);
+        let path = emitter.path().to_owned();
+        let _ = server.remove::<LekhaniIBusEngine, _>(&path).await;
+        let _ = server.remove::<Self, _>(&path).await;
+        Ok(())
+    }
+}
+
+async fn emit_commit_text(emitter: &zbus::object_server::SignalContext<'_>, text: &str) {
+    let _ = LekhaniIBusEngine::commit_text(emitter, ibus_text(text)).await;
+}
+
+async fn emit_update_preedit_text(
+    emitter: &zbus::object_server::SignalContext<'_>,
+    text: &str,
+    cursor_pos: u32,
+    visible: bool,
+) {
+    let mode = if visible {
+        IBUS_ENGINE_PREEDIT_COMMIT
+    } else {
+        IBUS_ENGINE_PREEDIT_CLEAR
+    };
+    let _ =
+        LekhaniIBusEngine::update_preedit_text(emitter, ibus_text(text), cursor_pos, visible, mode)
+            .await;
+}
+
+async fn emit_hide_preedit_text(emitter: &zbus::object_server::SignalContext<'_>) {
+    emit_update_preedit_text(emitter, "", 0, false).await;
+}
+
+async fn emit_update_lookup_table(
+    emitter: &zbus::object_server::SignalContext<'_>,
+    candidates: &[String],
+    selected_index: u32,
+    visible: bool,
+) {
+    let table = ibus_lookup_table(candidates, selected_index, IBUS_LOOKUP_PAGE_SIZE, visible);
+    let _ = LekhaniIBusEngine::update_lookup_table(emitter, table, visible).await;
+}
+
+async fn emit_hide_lookup_table(emitter: &zbus::object_server::SignalContext<'_>) {
+    emit_update_lookup_table(emitter, &[], 0, false).await;
+}
+
+async fn emit_update_auxiliary_text(
+    emitter: &zbus::object_server::SignalContext<'_>,
+    text: &str,
+    visible: bool,
+) {
+    let _ = LekhaniIBusEngine::update_auxiliary_text(emitter, ibus_text(text), visible).await;
+}
+
+async fn emit_hide_auxiliary_text(emitter: &zbus::object_server::SignalContext<'_>) {
+    emit_update_auxiliary_text(emitter, "", false).await;
 }
 
 async fn sync_ibus_lookup_and_aux(
@@ -175,15 +279,15 @@ async fn sync_ibus_lookup_and_aux(
     aux: Option<&str>,
 ) {
     if show_candidates && !cands.is_empty() {
-        let _ = LekhaniIBusEngine::update_lookup_table(emitter, cands, sel, true).await;
+        emit_update_lookup_table(emitter, cands, sel, true).await;
         if let Some(a) = aux.filter(|s| !s.is_empty()) {
-            let _ = LekhaniIBusEngine::update_auxiliary_text(emitter, a, true).await;
+            emit_update_auxiliary_text(emitter, a, true).await;
         } else {
-            let _ = LekhaniIBusEngine::hide_auxiliary_text(emitter).await;
+            emit_hide_auxiliary_text(emitter).await;
         }
     } else {
-        let _ = LekhaniIBusEngine::hide_lookup_table(emitter).await;
-        let _ = LekhaniIBusEngine::hide_auxiliary_text(emitter).await;
+        emit_hide_lookup_table(emitter).await;
+        emit_hide_auxiliary_text(emitter).await;
     }
 }
 
@@ -192,45 +296,30 @@ impl LekhaniIBusEngine {
     #[zbus(signal)]
     async fn commit_text(
         emitter: &zbus::object_server::SignalContext<'_>,
-        text: &str,
+        text: Value<'_>,
     ) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn update_preedit_text(
         emitter: &zbus::object_server::SignalContext<'_>,
-        text: &str,
+        text: Value<'_>,
         cursor_pos: u32,
         visible: bool,
-    ) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn hide_preedit_text(
-        emitter: &zbus::object_server::SignalContext<'_>,
+        mode: u32,
     ) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn update_lookup_table(
         emitter: &zbus::object_server::SignalContext<'_>,
-        candidates: &[String],
-        selected_index: u32,
+        table: Value<'_>,
         visible: bool,
-    ) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn hide_lookup_table(
-        emitter: &zbus::object_server::SignalContext<'_>,
     ) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn update_auxiliary_text(
         emitter: &zbus::object_server::SignalContext<'_>,
-        text: &str,
+        text: Value<'_>,
         visible: bool,
-    ) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn hide_auxiliary_text(
-        emitter: &zbus::object_server::SignalContext<'_>,
     ) -> zbus::Result<()>;
 
     #[zbus(signal)]
@@ -272,7 +361,7 @@ impl LekhaniIBusEngine {
         if st.is_sensitive_field {
             if st.session.is_active() {
                 st.session.reset();
-                let _ = Self::hide_preedit_text(&emitter).await;
+                emit_hide_preedit_text(&emitter).await;
                 sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
             }
             return Ok(false);
@@ -300,13 +389,8 @@ impl LekhaniIBusEngine {
                 };
                 let aux = st.session.get_auxiliary_text();
                 let show_cands = st.config_mgr.config.ui.show_candidates;
-                let _ = Self::update_preedit_text(
-                    &emitter,
-                    &preedit,
-                    preedit.chars().count() as u32,
-                    true,
-                )
-                .await;
+                emit_update_preedit_text(&emitter, &preedit, preedit.chars().count() as u32, true)
+                    .await;
                 sync_ibus_lookup_and_aux(&emitter, show_cands, cands, 0, Some(&aux)).await;
                 return Ok(true);
             }
@@ -329,7 +413,7 @@ impl LekhaniIBusEngine {
             if let Some(idx) = cand_idx {
                 if idx < st.session.get_candidates().len() {
                     if let Some(committed) = st.commit(idx) {
-                        let _ = Self::commit_text(&emitter, &committed).await;
+                        emit_commit_text(&emitter, &committed).await;
                         if st.config_mgr.config.ui.show_candidates
                             && st.config_mgr.config.phonetic.enable_predictive_next_words
                         {
@@ -343,7 +427,7 @@ impl LekhaniIBusEngine {
                             sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                         } else {
                             sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
-                            let _ = Self::hide_preedit_text(&emitter).await;
+                            emit_hide_preedit_text(&emitter).await;
                         }
                         return Ok(true);
                     }
@@ -365,7 +449,7 @@ impl LekhaniIBusEngine {
                     };
                     let sel = st.session.get_selected_index() as u32;
                     let show_cands = st.config_mgr.config.ui.show_candidates;
-                    let _ = Self::update_preedit_text(
+                    emit_update_preedit_text(
                         &emitter,
                         &preedit,
                         preedit.chars().count() as u32,
@@ -375,7 +459,7 @@ impl LekhaniIBusEngine {
                     sync_ibus_lookup_and_aux(&emitter, show_cands, cands, sel, None).await;
                     return Ok(handled);
                 } else {
-                    let _ = Self::hide_preedit_text(&emitter).await;
+                    emit_hide_preedit_text(&emitter).await;
                     sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
                     return Ok(handled);
                 }
@@ -383,7 +467,7 @@ impl LekhaniIBusEngine {
             IBUS_KEY_ESCAPE => {
                 if st.session.is_active() || st.session.is_prediction_mode() {
                     st.session.reset();
-                    let _ = Self::hide_preedit_text(&emitter).await;
+                    emit_hide_preedit_text(&emitter).await;
                     sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
                     return Ok(true);
                 }
@@ -394,7 +478,7 @@ impl LekhaniIBusEngine {
                     if st.session.is_prediction_navigated() {
                         let idx = st.session.get_selected_index();
                         if let Some(committed) = st.commit(idx) {
-                            let _ = Self::commit_text(&emitter, &committed).await;
+                            emit_commit_text(&emitter, &committed).await;
                             if st.config_mgr.config.ui.show_candidates
                                 && st.config_mgr.config.phonetic.enable_predictive_next_words
                             {
@@ -410,13 +494,13 @@ impl LekhaniIBusEngine {
                                 sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                             } else {
                                 sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
-                                let _ = Self::hide_preedit_text(&emitter).await;
+                                emit_hide_preedit_text(&emitter).await;
                             }
                         }
                         return Ok(true);
                     } else {
                         st.session.reset();
-                        let _ = Self::hide_preedit_text(&emitter).await;
+                        emit_hide_preedit_text(&emitter).await;
                         sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
                         return Ok(false);
                     }
@@ -424,7 +508,7 @@ impl LekhaniIBusEngine {
                 if st.session.is_active() {
                     let idx = st.session.get_selected_index();
                     if let Some(committed) = st.commit(idx) {
-                        let _ = Self::commit_text(&emitter, &committed).await;
+                        emit_commit_text(&emitter, &committed).await;
                         if st.config_mgr.config.ui.show_candidates
                             && st.config_mgr.config.phonetic.enable_predictive_next_words
                         {
@@ -438,7 +522,7 @@ impl LekhaniIBusEngine {
                             sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                         } else {
                             sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
-                            let _ = Self::hide_preedit_text(&emitter).await;
+                            emit_hide_preedit_text(&emitter).await;
                         }
                     }
                     return Ok(st
@@ -454,7 +538,7 @@ impl LekhaniIBusEngine {
                     if st.session.is_prediction_navigated() {
                         let idx = st.session.get_selected_index();
                         if let Some(committed) = st.commit(idx) {
-                            let _ = Self::commit_text(&emitter, &committed).await;
+                            emit_commit_text(&emitter, &committed).await;
                             if st.config_mgr.config.ui.show_candidates
                                 && st.config_mgr.config.phonetic.enable_predictive_next_words
                             {
@@ -470,13 +554,13 @@ impl LekhaniIBusEngine {
                                 sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                             } else {
                                 sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
-                                let _ = Self::hide_preedit_text(&emitter).await;
+                                emit_hide_preedit_text(&emitter).await;
                             }
                         }
                         return Ok(true);
                     } else {
                         st.session.reset();
-                        let _ = Self::hide_preedit_text(&emitter).await;
+                        emit_hide_preedit_text(&emitter).await;
                         sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
                         return Ok(false);
                     }
@@ -484,7 +568,7 @@ impl LekhaniIBusEngine {
                 if st.session.is_active() {
                     let idx = st.session.get_selected_index();
                     if let Some(committed) = st.commit(idx) {
-                        let _ = Self::commit_text(&emitter, &committed).await;
+                        emit_commit_text(&emitter, &committed).await;
                         if st.config_mgr.config.ui.show_candidates
                             && st.config_mgr.config.phonetic.enable_predictive_next_words
                         {
@@ -498,7 +582,7 @@ impl LekhaniIBusEngine {
                             sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                         } else {
                             sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
-                            let _ = Self::hide_preedit_text(&emitter).await;
+                            emit_hide_preedit_text(&emitter).await;
                         }
                     }
                 }
@@ -508,9 +592,9 @@ impl LekhaniIBusEngine {
                 if st.session.is_active() {
                     let sel = st.session.get_selected_index();
                     if let Some(committed) = st.commit(sel) {
-                        let _ = Self::commit_text(&emitter, &committed).await;
+                        emit_commit_text(&emitter, &committed).await;
                         sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
-                        let _ = Self::hide_preedit_text(&emitter).await;
+                        emit_hide_preedit_text(&emitter).await;
                         st.session.clear_context();
                     }
                 } else if st.session.is_prediction_mode() {
@@ -586,10 +670,10 @@ impl LekhaniIBusEngine {
             if st.session.is_active() {
                 let idx = st.session.get_selected_index();
                 if let Some(committed) = st.commit(idx) {
-                    let _ = Self::commit_text(&emitter, &committed).await;
+                    emit_commit_text(&emitter, &committed).await;
                 }
-                let _ = Self::hide_preedit_text(&emitter).await;
-                let _ = Self::hide_lookup_table(&emitter).await;
+                emit_hide_preedit_text(&emitter).await;
+                emit_hide_lookup_table(&emitter).await;
             }
             return Ok(false);
         }
@@ -608,7 +692,7 @@ impl LekhaniIBusEngine {
             if st.session.is_active() {
                 let idx = st.session.get_selected_index();
                 if let Some(committed) = st.commit(idx) {
-                    let _ = Self::commit_text(&emitter, &committed).await;
+                    emit_commit_text(&emitter, &committed).await;
                     if st.config_mgr.config.ui.show_candidates
                         && st.config_mgr.config.phonetic.enable_predictive_next_words
                     {
@@ -622,7 +706,7 @@ impl LekhaniIBusEngine {
                         sync_ibus_lookup_and_aux(&emitter, true, cands, 0, None).await;
                     } else {
                         sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
-                        let _ = Self::hide_preedit_text(&emitter).await;
+                        emit_hide_preedit_text(&emitter).await;
                     }
                 }
             }
@@ -638,12 +722,11 @@ impl LekhaniIBusEngine {
             let sel = st.session.get_selected_index() as u32;
             let show_cands = st.config_mgr.config.ui.show_candidates;
             let aux = st.session.get_auxiliary_text();
-            let _ =
-                Self::update_preedit_text(&emitter, &preedit, preedit.chars().count() as u32, true)
-                    .await;
+            emit_update_preedit_text(&emitter, &preedit, preedit.chars().count() as u32, true)
+                .await;
             sync_ibus_lookup_and_aux(&emitter, show_cands, cands, sel, Some(&aux)).await;
         } else {
-            let _ = Self::hide_preedit_text(&emitter).await;
+            emit_hide_preedit_text(&emitter).await;
             sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
         }
 
@@ -675,32 +758,42 @@ impl LekhaniIBusEngine {
         st.is_sensitive_field = false;
         st.is_private_field = false;
         st.session.reset();
-        let _ = Self::hide_preedit_text(&emitter).await;
-        let _ = Self::hide_lookup_table(&emitter).await;
-        let _ = Self::hide_auxiliary_text(&emitter).await;
+        emit_hide_preedit_text(&emitter).await;
+        emit_hide_lookup_table(&emitter).await;
+        emit_hide_auxiliary_text(&emitter).await;
         Ok(())
     }
 
-    async fn set_content_type(
+    async fn set_cursor_location(
         &mut self,
-        #[zbus(signal_context)] emitter: zbus::object_server::SignalContext<'_>,
-        purpose: u32,
-        hints: u32,
+        _x: i32,
+        _y: i32,
+        _w: i32,
+        _h: i32,
     ) -> zbus::fdo::Result<()> {
+        Ok(())
+    }
+
+    #[zbus(property(emits_changed_signal = "false"))]
+    async fn content_type(&self) -> (u32, u32) {
+        self.state.lock().await.content_type
+    }
+
+    #[zbus(property)]
+    async fn set_content_type(&mut self, content_type: (u32, u32)) {
+        let (purpose, hints) = content_type;
         let sensitive = matches!(
             purpose,
             IBUS_PURPOSE_URL | IBUS_PURPOSE_EMAIL | IBUS_PURPOSE_PASSWORD | IBUS_PURPOSE_PIN
         );
         let private = sensitive || (hints & IBUS_HINT_PRIVATE) != 0;
         let mut st = self.state.lock().await;
+        st.content_type = content_type;
         st.is_sensitive_field = sensitive;
         st.is_private_field = private;
         if sensitive && st.session.is_active() {
             st.session.reset();
-            let _ = Self::hide_preedit_text(&emitter).await;
-            sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
         }
-        Ok(())
     }
 
     async fn set_capabilities(&mut self, caps: u32) -> zbus::fdo::Result<()> {
@@ -740,8 +833,8 @@ impl LekhaniIBusEngine {
         let mut st = self.state.lock().await;
         if st.session.is_active() || st.session.is_prediction_mode() {
             if let Some(committed) = st.commit(index as usize) {
-                let _ = Self::commit_text(&emitter, &committed).await;
-                let _ = Self::hide_preedit_text(&emitter).await;
+                emit_commit_text(&emitter, &committed).await;
+                emit_hide_preedit_text(&emitter).await;
                 sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
             }
         }
@@ -815,9 +908,9 @@ impl LekhaniIBusEngine {
         debug!("IBus Engine Reset");
         let mut st = self.state.lock().await;
         st.session.reset();
-        let _ = Self::hide_preedit_text(&emitter).await;
-        let _ = Self::hide_lookup_table(&emitter).await;
-        let _ = Self::hide_auxiliary_text(&emitter).await;
+        emit_hide_preedit_text(&emitter).await;
+        emit_hide_lookup_table(&emitter).await;
+        emit_hide_auxiliary_text(&emitter).await;
         Ok(())
     }
 
@@ -896,9 +989,9 @@ impl LekhaniIBusEngine {
         let mut st = self.state.lock().await;
         lekhani_settings::flush_learned_async(&st.session, &st.config_mgr);
         st.session.reset();
-        let _ = Self::hide_preedit_text(&emitter).await;
-        let _ = Self::hide_lookup_table(&emitter).await;
-        let _ = Self::hide_auxiliary_text(&emitter).await;
+        emit_hide_preedit_text(&emitter).await;
+        emit_hide_lookup_table(&emitter).await;
+        emit_hide_auxiliary_text(&emitter).await;
         Ok(())
     }
 }
@@ -925,7 +1018,7 @@ const IBUS_PROP_TYPE_MENU: u32 = 4;
 const IBUS_PROP_STATE_UNCHECKED: u32 = 0;
 const IBUS_PROP_STATE_CHECKED: u32 = 1;
 
-fn ibus_text(text: &str) -> Value<'static> {
+pub fn ibus_text(text: &str) -> Value<'static> {
     let empty_attrs = Value::from(
         StructureBuilder::new()
             .add_field("IBusAttrList")
@@ -939,6 +1032,38 @@ fn ibus_text(text: &str) -> Value<'static> {
             .add_field(HashMap::<String, Value<'static>>::new())
             .add_field(text.to_string())
             .add_field(empty_attrs)
+            .build(),
+    )
+}
+
+/// Serializes an `IBusLookupTable` matching IBus 1.5.35 wire signature `(sa{sv}uubbiavav)`.
+pub fn ibus_lookup_table(
+    candidates: &[String],
+    selected_index: u32,
+    page_size: u32,
+    cursor_visible: bool,
+) -> Value<'static> {
+    let cand_values: Vec<Value<'static>> = candidates.iter().map(|c| ibus_text(c)).collect();
+    let label_count = page_size.min(16) as usize;
+    let label_values: Vec<Value<'static>> = (1..=label_count)
+        .map(|i| ibus_text(&i.to_string()))
+        .collect();
+    let clamped_cursor = if candidates.is_empty() {
+        0
+    } else {
+        selected_index.min(candidates.len().saturating_sub(1) as u32)
+    };
+    Value::from(
+        StructureBuilder::new()
+            .add_field("IBusLookupTable")
+            .add_field(HashMap::<String, Value<'static>>::new())
+            .add_field(page_size)
+            .add_field(clamped_cursor)
+            .add_field(cursor_visible)
+            .add_field(true) // round
+            .add_field(IBUS_ORIENTATION_SYSTEM)
+            .add_field(cand_values)
+            .add_field(label_values)
             .build(),
     )
 }
@@ -1066,6 +1191,37 @@ pub fn build_prop_list(active_layout: &str, classic: bool) -> Value<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_ibus_text_signature() {
+        let text = ibus_text("বাংলা");
+        assert_eq!(text.value_signature().as_str(), "(sa{sv}sv)");
+        assert_eq!(extract_ibus_text(&text).as_deref(), Some("বাংলা"));
+    }
+
+    #[test]
+    fn test_ibus_lookup_table_signature() {
+        let cands = vec!["আমি".to_string(), "তুমি".to_string()];
+        let table = ibus_lookup_table(&cands, 1, 5, true);
+        assert_eq!(table.value_signature().as_str(), "(sa{sv}uubbiavav)");
+    }
+
+    #[test]
+    fn test_map_engine_name_to_layout() {
+        assert_eq!(
+            map_engine_name_to_layout("lekhani-avro"),
+            Some("Avro Phonetic")
+        );
+        assert_eq!(
+            map_engine_name_to_layout("lekhani-probhat"),
+            Some("Probhat")
+        );
+        assert_eq!(
+            map_engine_name_to_layout("lekhani-lps"),
+            Some("Lekhani Phonetic (LPS)")
+        );
+        assert_eq!(map_engine_name_to_layout("lekhani"), None);
+    }
 
     #[test]
     fn test_build_prop_list_signature() {

@@ -5,7 +5,7 @@
 	<license>GPL-3.0-or-later</license>
 	<author>Sintaul Mahdi Siam (Syntenieum)</author>
 	<homepage>https://github.com/sintaulsiam/lekhani</homepage>
-	<exec>/usr/bin/ibus-lekhani</exec>
+	<exec>/usr/bin/ibus-lekhani --ibus</exec>
 	<textdomain>lekhani</textdomain>
 	<engines>
 		<engine>
