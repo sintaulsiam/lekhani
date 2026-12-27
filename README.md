@@ -39,6 +39,8 @@ curl -fsSL https://raw.githubusercontent.com/sintaulsiam/lekhani/main/get.sh | b
 
 `get.sh` detects Debian/Ubuntu (`.deb`), Fedora/RHEL/openSUSE (`.rpm`), Arch/Manjaro (`.pkg.tar.zst`), or falls back to the portable `.tar.gz`, installs all required packages, and reloads active Fcitx5/IBus daemons. Pass `--ibus-only` or `--fcitx5-only` if you only want one framework, or `--dry-run` to preview.
 
+> **Note:** On Linux, **Fcitx5** is the recommended backend right now. The standalone `ibus-lekhani` engine is still undergoing an IBus D-Bus protocol rewrite.
+
 Manual packages are also available on the [Releases page](https://github.com/sintaulsiam/lekhani/releases/latest).
 
 ### Windows (10 / 11)
