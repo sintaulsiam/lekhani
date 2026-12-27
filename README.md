@@ -30,7 +30,11 @@ Fast, offline Bengali input method and desktop suite built in Rust by **Synteniu
 ### Linux (auto-detects your distro)
 
 ```bash
+# Install
 curl -fsSL https://raw.githubusercontent.com/sintaulsiam/lekhani/main/get.sh | bash
+
+# Uninstall
+curl -fsSL https://raw.githubusercontent.com/sintaulsiam/lekhani/main/get.sh | bash -s -- --uninstall
 ```
 
 `get.sh` detects Debian/Ubuntu (`.deb`), Fedora/RHEL/openSUSE (`.rpm`), Arch/Manjaro (`.pkg.tar.zst`), or falls back to the portable `.tar.gz`, installs all required packages, and reloads active Fcitx5/IBus daemons. Pass `--ibus-only` or `--fcitx5-only` if you only want one framework, or `--dry-run` to preview.

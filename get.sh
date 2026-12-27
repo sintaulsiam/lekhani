@@ -7,6 +7,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/sintaulsiam/lekhani/main/get.sh | bash
 #   curl -fsSL https://raw.githubusercontent.com/sintaulsiam/lekhani/main/get.sh | bash -s -- --version v1.2.0
 #   curl -fsSL https://raw.githubusercontent.com/sintaulsiam/lekhani/main/get.sh | bash -s -- --ibus-only
+#   curl -fsSL https://raw.githubusercontent.com/sintaulsiam/lekhani/main/get.sh | bash -s -- --uninstall
 #   ./get.sh --dry-run
 
 set -euo pipefail
@@ -14,6 +15,7 @@ set -euo pipefail
 REPO="sintaulsiam/lekhani"
 RELEASE_VERSION="latest"
 DRY_RUN=0
+UNINSTALL=0
 FRAMEWORK="all" # all | ibus | fcitx5
 
 while [ $# -gt 0 ]; do
@@ -42,9 +44,13 @@ while [ $# -gt 0 ]; do
             DRY_RUN=1
             shift
             ;;
+        --uninstall|uninstall)
+            UNINSTALL=1
+            shift
+            ;;
         --help|-h)
             echo "Lekhani Auto-Installer for Linux"
-            echo "Usage: $0 [--version vX.Y.Z] [--ibus-only | --fcitx5-only | --all] [--dry-run]"
+            echo "Usage: $0 [--version vX.Y.Z] [--ibus-only | --fcitx5-only | --all] [--uninstall] [--dry-run]"
             exit 0
             ;;
         *)
@@ -94,6 +100,64 @@ fi
 
 echo "==> Detected distro: ${PRETTY_NAME:-$DISTRO_ID} ($ARCH_LABEL)"
 echo "==> Selected package format: .$PKG_KIND (framework: $FRAMEWORK)"
+
+SUDO=""
+if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+    SUDO="sudo"
+fi
+
+if [ "$UNINSTALL" -eq 1 ]; then
+    echo "==> Uninstalling Lekhani..."
+    PKGS=(lekhani fcitx5-lekhani ibus-lekhani lekhani-common)
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "==> Dry run: would remove (${PKGS[*]}) via .$PKG_KIND package manager (or /opt/lekhani)."
+        exit 0
+    fi
+    case "$PKG_KIND" in
+        deb)
+            if command -v apt-get >/dev/null 2>&1; then
+                $SUDO apt-get remove -y "${PKGS[@]}" || true
+            else
+                $SUDO dpkg -r "${PKGS[@]}" || true
+            fi
+            ;;
+        rpm)
+            if command -v dnf >/dev/null 2>&1; then
+                $SUDO dnf remove -y "${PKGS[@]}" || true
+            elif command -v zypper >/dev/null 2>&1; then
+                $SUDO zypper --non-interactive remove "${PKGS[@]}" || true
+            else
+                $SUDO rpm -e "${PKGS[@]}" || true
+            fi
+            ;;
+        pkg.tar.zst)
+            INSTALLED=()
+            for p in "${PKGS[@]}"; do
+                pacman -Q "$p" >/dev/null 2>&1 && INSTALLED+=("$p") || true
+            done
+            if [ "${#INSTALLED[@]}" -gt 0 ]; then
+                $SUDO pacman -Rns --noconfirm "${INSTALLED[@]}"
+            fi
+            ;;
+        tar.gz)
+            if [ -d /opt/lekhani ]; then
+                $SUDO rm -rf /opt/lekhani
+                echo "==> Removed /opt/lekhani"
+            fi
+            ;;
+    esac
+    if pgrep -x fcitx5 >/dev/null 2>&1; then
+        echo "==> Reloading Fcitx5..."
+        fcitx5 -r -d >/dev/null 2>&1 || fcitx5-remote -r >/dev/null 2>&1 || true
+    fi
+    if pgrep -x ibus-daemon >/dev/null 2>&1; then
+        echo "==> Restarting IBus..."
+        ibus restart >/dev/null 2>&1 || true
+    fi
+    echo "Lekhani uninstalled. (Your personal words/settings in ~/.config/lekhani were kept.)"
+    exit 0
+fi
+
 echo "==> Fetching release metadata from $API_URL ..."
 
 if ! command -v curl >/dev/null 2>&1; then
