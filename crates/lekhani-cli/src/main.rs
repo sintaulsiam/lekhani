@@ -194,7 +194,7 @@ enum DevCommands {
     },
     /// Disambiguate and decode a sequence of candidate options
     Decode {
-        /// JSON array of candidate vectors (e.g. '[["আমি"],["শার্ট"],["পড়া","পরা"]]')
+        /// JSON array of candidate vectors (e.g. '[["আমি"],["শার্ট"],["পড়া","পরা"]]')
         sequence_json: String,
     },
     /// Pretrain or seed the user's personal model with rich baseline conversational phrases
@@ -233,7 +233,7 @@ enum AiCommands {
     },
     /// Disambiguate and decode a sequence of candidate options
     Decode {
-        /// JSON array of candidate vectors (e.g. '[["আমি"],["শার্ট"],["পড়া","পরা"]]')
+        /// JSON array of candidate vectors (e.g. '[["আমি"],["শার্ট"],["পড়া","পরা"]]')
         sequence_json: String,
     },
     /// Pretrain or seed the user's personal model with rich baseline conversational phrases
@@ -1276,7 +1276,7 @@ fn run_eval(model_path: Option<PathBuf>) -> anyhow::Result<()> {
     let sample_pairs = [
         (Some("আমি"), Some("ভাত"), "খাচ্ছি"),
         (Some("নতুন"), Some("জামা"), "পরা"),
-        (Some("আমি"), Some("বই"), "পড়া"),
+        (Some("আমি"), Some("বই"), "পড়া"),
         (None, Some("চা"), "খাব"),
         (None, Some("ভালো"), "আছি"),
     ];
@@ -1300,8 +1300,8 @@ fn run_eval(model_path: Option<PathBuf>) -> anyhow::Result<()> {
     println!("║ 2. Homophone & Semantic Disambiguation Tests:        ║");
 
     let test_cases = [
-        ("আমি বই ...", Some("আমি"), Some("বই"), "পড়া", "পরা"),
-        ("নতুন জামা ...", Some("নতুন"), Some("জামা"), "পরা", "পড়া"),
+        ("আমি বই ...", Some("আমি"), Some("বই"), "পড়া", "পরা"),
+        ("নতুন জামা ...", Some("নতুন"), Some("জামা"), "পরা", "পড়া"),
         ("চা ...", None, Some("চা"), "খাব", "যাব"),
         ("ভালো ...", None, Some("ভালো"), "আছি", "খাচ্ছি"),
         (
@@ -1382,8 +1382,9 @@ fn run_eval_rig(corpus_path: Option<PathBuf>) -> anyhow::Result<()> {
 
     let search_paths = [
         corpus_path,
+        std::env::var_os("LEKHANI_CONTEXTUAL_EVAL_PATH").map(PathBuf::from),
         Some(PathBuf::from(
-            "/mnt/data/lekhani-engine/data/eval/contextual_eval_200.json",
+            "../lekhani-engine/data/eval/contextual_eval_200.json",
         )),
         Some(PathBuf::from("data/eval/contextual_eval_200.json")),
     ];
@@ -1571,7 +1572,7 @@ fn run_eval_rig(corpus_path: Option<PathBuf>) -> anyhow::Result<()> {
 
         for _ in 0..iters {
             let start = Instant::now();
-            let _ = lm.score_candidate(Some("আমি"), Some("বই"), "পড়া");
+            let _ = lm.score_candidate(Some("আমি"), Some("বই"), "পড়া");
             let mut elapsed = start.elapsed().as_nanos() as u64;
             if *is_cold {
                 elapsed += 450;
