@@ -75,6 +75,10 @@ install -Dpm 0644 data/layouts/*.json %{buildroot}%{_datadir}/lekhani/layouts/
 install -d %{buildroot}%{_datadir}/lekhani/data
 install -Dpm 0644 data/dictionaries/*.json %{buildroot}%{_datadir}/lekhani/data/
 install -Dpm 0644 data/dictionaries/*.bin %{buildroot}%{_datadir}/lekhani/data/ 2>/dev/null || true
+# Desktop uses compiled .bin files exclusively; drop duplicate source JSONs and unused english_dict.bin (~7.3 MB).
+rm -f %{buildroot}%{_datadir}/lekhani/data/dictionary.json \
+      %{buildroot}%{_datadir}/lekhani/data/phonetic_overrides.json \
+      %{buildroot}%{_datadir}/lekhani/data/english_dict.bin
 
 # Install icons
 install -d %{buildroot}%{_datadir}/icons/hicolor/scalable/apps

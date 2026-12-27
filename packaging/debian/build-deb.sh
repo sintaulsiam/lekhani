@@ -151,6 +151,10 @@ install -m755 "$ROOT_DIR/target/release/lekhani" "$COMMON_DIR/usr/bin/"
 install -m644 "$ROOT_DIR"/data/layouts/*.json "$COMMON_DIR/usr/share/lekhani/layouts/"
 install -m644 "$ROOT_DIR"/data/dictionaries/*.json "$COMMON_DIR/usr/share/lekhani/data/"
 install -m644 "$ROOT_DIR"/data/dictionaries/*.bin "$COMMON_DIR/usr/share/lekhani/data/" 2>/dev/null || true
+# Desktop uses compiled .bin files exclusively; drop duplicate source JSONs and unused english_dict.bin (~7.3 MB).
+rm -f "$COMMON_DIR/usr/share/lekhani/data/dictionary.json" \
+      "$COMMON_DIR/usr/share/lekhani/data/phonetic_overrides.json" \
+      "$COMMON_DIR/usr/share/lekhani/data/english_dict.bin"
 
 install -m644 "$ROOT_DIR/data/icons/128.png" "$COMMON_DIR/usr/share/lekhani/icons/lekhani.png"
 if [ -f "$ROOT_DIR/data/icons/lekhani.svg" ]; then

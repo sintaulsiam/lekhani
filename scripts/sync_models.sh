@@ -20,17 +20,19 @@ ENGINE_DIR="${LEKHANI_ENGINE_DATA:-$REPO_ROOT/../lekhani-engine/data}/dictionari
 
 ACTION="${1:---pull}"
 
+# Excluded from desktop sync (~7.3 MB dead weight):
+# - dictionary.json / phonetic_overrides.json: desktop runtime loads compiled
+#   dictionary.bin / phonetic_overrides.bin exclusively (JSONs stay in
+#   lekhani-engine as source files for training/eval tools).
+# - english_dict.bin: unused by desktop crates and lekhani-engine runtime.
 SYNC_FILES=(
     "dictionary.bin"
-    "dictionary.json"
     "bengali_lm.bin"
     "english_lm.bin"
-    "english_dict.bin"
     "bengali_gru_v2.bin"
     "bengali_vocab_v2.json"
     "bengali_embeddings.bin"
     "phonetic_overrides.bin"
-    "phonetic_overrides.json"
     "pragyan_unit_lm.bin"
     "seq2seq_transliterator_int8.bin"
     "autocorrect.json"

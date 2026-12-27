@@ -123,6 +123,10 @@ jobs:
           mkdir -p "$PORTABLE_DIR/bin" "$PORTABLE_DIR/fcitx5" dist
           cp install.sh uninstall.sh "$PORTABLE_DIR/"
           cp -r data "$PORTABLE_DIR/"
+          # Desktop uses compiled .bin files exclusively; drop duplicate source JSONs and unused english_dict.bin (~7.3 MB).
+          rm -f "$PORTABLE_DIR/data/dictionaries/dictionary.json" \
+                "$PORTABLE_DIR/data/dictionaries/phonetic_overrides.json" \
+                "$PORTABLE_DIR/data/dictionaries/english_dict.bin"
           cp target/release/lekhani target/release/lekhani-gui target/release/lekhani-settings target/release/ibus-lekhani "$PORTABLE_DIR/bin/"
           if [ -f crates/lekhani-fcitx5/build/fcitx5-lekhani.so ]; then
             cp crates/lekhani-fcitx5/build/fcitx5-lekhani.so "$PORTABLE_DIR/fcitx5/"
@@ -183,7 +187,7 @@ jobs:
           }
           Copy-Item -Recurse -Force "data/layouts" -Destination "$portable/data/"
           Copy-Item -Recurse -Force "data/dictionaries" -Destination "$portable/data/"
-          Remove-Item -Force -ErrorAction SilentlyContinue "$portable/data/dictionaries/dictionary.json", "$portable/data/dictionaries/phonetic_overrides.json"
+          Remove-Item -Force -ErrorAction SilentlyContinue "$portable/data/dictionaries/dictionary.json", "$portable/data/dictionaries/phonetic_overrides.json", "$portable/data/dictionaries/english_dict.bin"
           Copy-Item -Recurse -Force "data/icons" -Destination "$portable/data/"
           Copy-Item -Force "README.md" -Destination "$portable/README.txt"
           New-Item -ItemType Directory -Force -Path "dist"

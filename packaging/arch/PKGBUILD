@@ -55,6 +55,10 @@ package_lekhani-common() {
     install -d "$pkgdir/usr/share/lekhani/data"
     install -Dm644 data/dictionaries/*.json "$pkgdir/usr/share/lekhani/data/"
     install -Dm644 data/dictionaries/*.bin "$pkgdir/usr/share/lekhani/data/" 2>/dev/null || true
+    # Desktop uses compiled .bin files exclusively; drop duplicate source JSONs and unused english_dict.bin (~7.3 MB).
+    rm -f "$pkgdir/usr/share/lekhani/data/dictionary.json" \
+          "$pkgdir/usr/share/lekhani/data/phonetic_overrides.json" \
+          "$pkgdir/usr/share/lekhani/data/english_dict.bin"
 
     # Icons
     install -d "$pkgdir/usr/share/icons/hicolor/scalable/apps"
