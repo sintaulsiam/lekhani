@@ -677,8 +677,13 @@ pub fn open_settings_tab(tab: Option<&str>) {
     } else {
         cmd.env_remove("LEKHANI_TAB");
     }
-    if let Err(e) = cmd.spawn() {
-        tracing::warn!("Failed to launch lekhani-settings: {e}");
+    match cmd.spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(e) => tracing::warn!("Failed to launch lekhani-settings: {e}"),
     }
 }
 
