@@ -576,8 +576,7 @@ fn check_fonts(checks: &mut Vec<CheckItem>) {
                                 .to_string(),
                         ],
                         Some(
-                            "Install Bengali fonts: `sudo apt install fonts-noto-core`"
-                                .to_string(),
+                            "Install Bengali fonts: `sudo apt install fonts-noto-core`".to_string(),
                         ),
                     ));
                 } else {
