@@ -1169,6 +1169,25 @@ pub fn flush_learned_async(session: &lekhani_core::InputSession, config_mgr: &Co
                     StatsMutexGuard { handle, owned }
                 };
 
+                // Serialize cross-process stats.json read-modify-write on Unix with an advisory file lock.
+                #[cfg(unix)]
+                let _stats_file_guard = {
+                    let lock_path = stats_path.with_file_name("stats.lock");
+                    if let Some(parent) = lock_path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    std::fs::OpenOptions::new()
+                        .create(true)
+                        .truncate(false)
+                        .read(true)
+                        .write(true)
+                        .open(&lock_path)
+                        .ok()
+                        .inspect(|file| {
+                            let _ = file.lock();
+                        })
+                };
+
                 let mut on_disk = lekhani_core::ngram::UserStats::load_from_path(&stats_path);
 
                 let prev = baseline_guard.as_ref();

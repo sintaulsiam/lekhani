@@ -367,9 +367,22 @@ impl LekhaniIBusEngine {
             return Ok(false);
         }
 
-        // Pass modifier hotkeys (Ctrl+C, Ctrl+V, Alt+Tab, etc.) through to app
+        // Pass modifier hotkeys (Ctrl+C, Ctrl+V, Alt+Tab, Super/Meta shortcuts, etc.) through to app
         let is_ctrl = (state_mask & (1 << 2)) != 0;
         let is_alt = (state_mask & (1 << 3)) != 0;
+        let is_super = (state_mask & ((1 << 26) | (1 << 28))) != 0;
+
+        if is_super {
+            if st.session.is_active() {
+                let idx = st.session.get_selected_index();
+                if let Some(committed) = st.commit(idx) {
+                    emit_commit_text(&emitter, &committed).await;
+                }
+                emit_hide_preedit_text(&emitter).await;
+                sync_ibus_lookup_and_aux(&emitter, false, &[], 0, None).await;
+            }
+            return Ok(false);
+        }
 
         // Alt+1 / Alt+2 applies the active LPS letter chip in-flight (opt-in)
         if st.config_mgr.config.phonetic.enable_lps_chip_shortcut
@@ -741,7 +754,7 @@ impl LekhaniIBusEngine {
         let prop_list = {
             let mut st = self.state.lock().await;
             st.reload_if_changed();
-            let active = &st.config_mgr.config.general.active_layout;
+            let active = &st.active_layout_name;
             let classic = st.config_mgr.config.effective_classic_mode(active);
             build_prop_list(active, classic)
         };
@@ -755,8 +768,14 @@ impl LekhaniIBusEngine {
     ) -> zbus::fdo::Result<()> {
         debug!("IBus Engine Focus Out");
         let mut st = self.state.lock().await;
-        st.is_sensitive_field = false;
-        st.is_private_field = false;
+        st.alt_gr = false;
+        let (purpose, hints) = st.content_type;
+        let sensitive = matches!(
+            purpose,
+            IBUS_PURPOSE_URL | IBUS_PURPOSE_EMAIL | IBUS_PURPOSE_PASSWORD | IBUS_PURPOSE_PIN
+        );
+        st.is_sensitive_field = sensitive;
+        st.is_private_field = sensitive || (hints & IBUS_HINT_PRIVATE) != 0;
         st.session.reset();
         emit_hide_preedit_text(&emitter).await;
         emit_hide_lookup_table(&emitter).await;

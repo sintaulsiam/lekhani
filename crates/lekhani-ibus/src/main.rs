@@ -170,7 +170,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    tokio::signal::ctrl_c().await?;
+    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {
+        res = tokio::signal::ctrl_c() => { res?; }
+        _ = sigterm.recv() => {}
+    }
     info!("Shutting down Lekhani IBus engine...");
 
     Ok(())

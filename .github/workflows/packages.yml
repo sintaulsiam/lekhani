@@ -65,7 +65,6 @@ jobs:
   build-arch-pkg:
     name: Build Arch Linux (.pkg.tar.zst)
     runs-on: ubuntu-latest
-    continue-on-error: true
     container:
       image: archlinux:latest
     steps:
@@ -207,6 +206,7 @@ jobs:
       needs.build-windows-package.result == 'success' &&
       needs.build-ubuntu-deb.result == 'success' &&
       needs.build-fedora-rpm.result == 'success' &&
+      needs.build-arch-pkg.result == 'success' &&
       needs.build-portable-tarball.result == 'success'
     needs:
       - build-ubuntu-deb

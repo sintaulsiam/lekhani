@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <string>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
 
@@ -110,9 +111,16 @@ void spawnSettings(const char *tab) {
     const char *argv[] = {"lekhani-settings", nullptr};
     pid_t pid = fork();
     if (pid == 0) {
-        setsid();
-        execvpe("lekhani-settings", const_cast<char *const *>(argv), envp.data());
-        _exit(127);
+        pid_t grandchild = fork();
+        if (grandchild == 0) {
+            setsid();
+            execvpe("lekhani-settings", const_cast<char *const *>(argv), envp.data());
+            _exit(127);
+        }
+        _exit(grandchild < 0 ? 1 : 0);
+    } else if (pid > 0) {
+        int status = 0;
+        waitpid(pid, &status, 0);
     }
 }
 } // namespace

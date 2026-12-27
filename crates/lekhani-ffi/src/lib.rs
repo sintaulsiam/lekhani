@@ -240,11 +240,9 @@ pub extern "C" fn lekhani_engine_set_layout(
     if let Ok(name) = c_str.to_str() {
         let ok = engine.set_layout(name);
         if ok {
+            // Keep per-IC layout overrides in-memory so focusing a per-layout
+            // Fcitx5 entry does not overwrite the global config.toml default.
             engine.manual_layout_override = true;
-            if engine.config_mgr.config.general.active_layout != name {
-                engine.config_mgr.config.general.active_layout = name.to_string();
-                engine.config_mgr.save();
-            }
         }
         ok
     } else {
