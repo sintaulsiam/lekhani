@@ -1,3 +1,9 @@
+lekhani (1.2.2-1) unstable; urgency=medium
+
+  * Sync lekhani-engine crates to 2e90737 (lokkho + 9 homophone rules) and bump version to 1.2.2.
+
+ -- Sintaul Mahdi Siam <sintaulsiam@gmail.com>  Mon, 29 Dec 2026 01:30:00 +0600
+
 lekhani (1.2.1-1) unstable; urgency=medium
 
   * Include standalone lekhani-settings binary and desktop entry in packages.

@@ -1,5 +1,5 @@
 Name:           lekhani
-Version:        1.2.1
+Version:        1.2.2
 Release:        1%{?dist}
 Summary:        Modern pure Rust Bengali input method and desktop suite
 License:        GPL-3.0-or-later
@@ -142,6 +142,9 @@ cargo test --workspace
 %{_datadir}/fcitx5/inputmethod/*.conf
 
 %changelog
+* Mon Dec 29 2026 Sintaul Mahdi Siam (Syntenieum) <sintaulsiam@gmail.com> - 1.2.2-1
+- Sync lekhani-engine crates to 2e90737 (lokkho + 9 homophone rules) and bump version to 1.2.2
+
 * Sun Dec 27 2026 Sintaul Mahdi Siam (Syntenieum) <sintaulsiam@gmail.com> - 1.2.1-1
 - Include lekhani-settings binary in lekhani-common and bump version to 1.2.1
 

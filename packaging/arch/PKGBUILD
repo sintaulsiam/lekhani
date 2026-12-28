@@ -2,7 +2,7 @@
 # Special thanks to Avro Keyboard (OmicronLab) & OpenBangla Keyboard
 pkgbase=lekhani
 pkgname=('lekhani-common' 'ibus-lekhani' 'fcitx5-lekhani' 'lekhani')
-pkgver=1.2.1
+pkgver=1.2.2
 pkgrel=1
 pkgdesc="Modern pure Rust Bengali input method framework and desktop suite"
 arch=('x86_64' 'aarch64')
