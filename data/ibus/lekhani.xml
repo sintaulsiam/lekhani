@@ -1,7 +1,7 @@
 <component>
 	<name>org.freedesktop.IBus.Lekhani</name>
 	<description>Lekhani Bengali Input Method for Linux</description>
-	<version>1.2.1</version>
+	<version>1.2.2</version>
 	<license>GPL-3.0-or-later</license>
 	<author>Sintaul Mahdi Siam (Syntenieum)</author>
 	<homepage>https://github.com/sintaulsiam/lekhani</homepage>

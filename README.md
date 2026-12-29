@@ -43,7 +43,7 @@ Manual packages are also available on the [Releases page](https://github.com/sin
 
 ### Windows (10 / 11)
 
-1. Download **`Lekhani-v1.2.1-Setup.exe`** (or the portable `.zip`) from the [Releases page](https://github.com/sintaulsiam/lekhani/releases/latest).
+1. Download **`Lekhani-v1.2.2-Setup.exe`** (or the portable `.zip`) from the [Releases page](https://github.com/sintaulsiam/lekhani/releases/latest).
 2. Run the installer and switch between English and Bengali anytime with <kbd>F12</kbd>.
 
 ### Local build script (Linux)

@@ -18,6 +18,11 @@
   <url type="homepage">https://github.com/sintaulsiam/lekhani</url>
   <url type="bugtracker">https://github.com/sintaulsiam/lekhani/issues</url>
   <releases>
+    <release version="1.2.2" date="2026-12-29">
+      <description>
+        <p>Lekhani 1.2.2 release syncing lekhani-engine to 2e90737 with improved LPS round-trip accuracy and bidirectional contextual homophone rules (lokkho, kul, din, ak, onno, dhoni, badha, par, tara, shob, ban, ashar, dhor).</p>
+      </description>
+    </release>
     <release version="1.2.1" date="2026-12-27">
       <description>
         <p>Lekhani 1.2.1 release with standalone Settings app packaging, Fcitx5 password/URL/email bypass and UTF-8 retro-correction fixes, and improved installer reliability.</p>
